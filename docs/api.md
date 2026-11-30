@@ -117,6 +117,18 @@ must have it.
 | POST | `/api/v1/instructor-requests/<id>/close` | instructor.requests | Once handled in Airtable: `{"outcome": "done" \| "dismissed", "note": "…"}` (a note is needed to dismiss; the instructor sees it) |
 | GET | `/api/v1/log` | audit.view | The action log: `since` (ISO; default 7 days), `area` (refund, booking, user …) |
 
+### Feeds (bulk, read only)
+
+For a tool that keeps its own copy (the NBC Ops Hub sandbox loads these instead of Enrollware's exports). Paging:
+`limit` (up to 1000) and `after` = the previous page's `next` (null on the last page). Window: `from` / `to`
+(YYYY-MM-DD; default 60 days back to 400 days ahead).
+
+| Method | Path | Needs | What it does |
+|---|---|---|---|
+| GET | `/api/v1/feeds/classes` | class.view | Every class in the window, cancelled ones too: courses with price and seats sold, seat limit, held and Enrollware seats, waiting list, Airtable location name, lead and helper instructors |
+| GET | `/api/v1/feeds/registrations` | student.view | Every seat in classes in the window (not unpaid holds): student, status, price, order total, paid, balance due, add-ons, notes. `since` (ISO time) = only seats changed since |
+| GET | `/api/v1/feeds/payments` | payment.view | Payments (card, invoice, manual) and refunds (negative), with the order's class and buyer; `from` / `to` = when the money moved |
+
 Not in the API yet (fallback pages for the Superadmin): booking questions,
 add-ons, business settings, integrations and test data.
 

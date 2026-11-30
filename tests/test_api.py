@@ -224,3 +224,31 @@ def test_the_superadmin_adds_a_person_with_their_role(client, sign_in, q):
                                   "email": email, "role_code": "manager"})
     assert res.status_code == 302 and "/admin/users/" in res.headers["Location"]       # already there: open them
     assert "Added the account" in text_of(client.get("/admin"))
+
+
+def test_the_feeds_give_classes_seats_and_money_page_by_page(client, sign_in, api):
+    """The Ops Hub (and its sandbox) keeps its own copy of classes, seats and payments from these feeds."""
+    key = make_key(client, sign_in)
+    res = api("GET", "/feeds/classes?from=2020-01-01&to=2030-12-31&limit=2", key, who="ops@example.test")
+    assert res.status_code == 200, res.json
+    first = res.json
+    assert first["count"] == 2 and first["next"]
+    cls = first["data"][0]
+    assert {"public_id", "starts_at", "status", "products", "seat_limit", "sold_seats", "city_name",
+            "state_code", "lead_instructor"} <= set(cls)
+    assert cls["products"] and {"code", "short_name", "price_cents", "sold"} <= set(cls["products"][0])
+    page2 = api("GET", f"/feeds/classes?from=2020-01-01&to=2030-12-31&limit=2&after={first['next']}", key,
+                who="ops@example.test").json["data"]
+    assert {c["public_id"] for c in page2}.isdisjoint({c["public_id"] for c in first["data"]})
+    regs = api("GET", "/feeds/registrations?from=2020-01-01&to=2030-12-31&limit=1000", key, who="cs@example.test")
+    assert regs.status_code == 200 and regs.json["count"] > 0
+    r = regs.json["data"][0]
+    assert {"public_id", "class_id", "product_code", "status", "email", "order_total_cents", "balance_due_cents",
+            "registered_at"} <= set(r)
+    assert all(x["status"] not in ("pending", "expired") for x in regs.json["data"])
+    pay = api("GET", "/feeds/payments?from=2020-01-01&to=2030-12-31", key, who="cs@example.test")
+    assert pay.status_code == 200 and all(p["kind"] in ("payment", "refund") for p in pay.json["data"])
+    assert api("GET", "/feeds/classes?from=2030-01-01&to=2020-01-01", key, who="ops@example.test").status_code == 400
+    # A key without payment.view can't read money.
+    small = make_key(client, sign_in, permissions=["class.view"])
+    assert api("GET", "/feeds/payments", small, who="cs@example.test").status_code == 403
