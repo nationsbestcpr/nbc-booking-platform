@@ -4,38 +4,46 @@
 -- lead instructor marks the offer 'chosen' until someone types the name into Airtable and the sync makes the
 -- assignment, which the database then links to the request ('awarded'). A helper instructor is assigned
 -- by the booking app at once (nothing in Airtable assigns helpers).
+--
+-- Safe to run after Replit's publish step has already copied the new tables, columns, indexes and constraints
+-- from the development database (it does that before the app starts and runs this): every change here checks
+-- first. The functions and triggers below only come from here.
 
 -- Offers: 'chosen' (waiting for Airtable), who chose, and why an offer closed ---------------------------------
-ALTER TABLE class_offers DROP CONSTRAINT class_offers_status_check;
+ALTER TABLE class_offers DROP CONSTRAINT IF EXISTS class_offers_status_check;
 ALTER TABLE class_offers ADD CONSTRAINT class_offers_status_check
   CHECK (status IN ('open', 'chosen', 'awarded', 'cancelled'));
-ALTER TABLE class_offers ADD COLUMN chosen_request_id bigint;
-ALTER TABLE class_offers ADD COLUMN chosen_by_user_id bigint REFERENCES user_accounts (id);
-ALTER TABLE class_offers ADD COLUMN chosen_at timestamptz;
-ALTER TABLE class_offers ADD COLUMN closed_reason text;
+ALTER TABLE class_offers ADD COLUMN IF NOT EXISTS chosen_request_id bigint;
+ALTER TABLE class_offers ADD COLUMN IF NOT EXISTS chosen_by_user_id bigint REFERENCES user_accounts (id);
+ALTER TABLE class_offers ADD COLUMN IF NOT EXISTS chosen_at timestamptz;
+ALTER TABLE class_offers ADD COLUMN IF NOT EXISTS closed_reason text;
+ALTER TABLE class_offers DROP CONSTRAINT IF EXISTS class_offers_chosen_request_fkey;
 ALTER TABLE class_offers ADD CONSTRAINT class_offers_chosen_request_fkey
   FOREIGN KEY (chosen_request_id) REFERENCES class_offer_requests (id);
+ALTER TABLE class_offers DROP CONSTRAINT IF EXISTS class_offers_chosen_complete;
 ALTER TABLE class_offers ADD CONSTRAINT class_offers_chosen_complete
   CHECK (status <> 'chosen' OR (chosen_request_id IS NOT NULL AND chosen_by_user_id IS NOT NULL AND chosen_at IS NOT NULL));
+ALTER TABLE class_offers DROP CONSTRAINT IF EXISTS class_offers_closed_complete;
 ALTER TABLE class_offers ADD CONSTRAINT class_offers_closed_complete
   CHECK (status IN ('open', 'chosen') OR closed_at IS NOT NULL);
-DROP INDEX class_offers_one_open;
+DROP INDEX IF EXISTS class_offers_one_open;
 CREATE UNIQUE INDEX class_offers_one_open ON class_offers (session_id, role) WHERE status IN ('open', 'chosen');
-CREATE INDEX class_offers_status_idx ON class_offers (status, opened_at);
+CREATE INDEX IF NOT EXISTS class_offers_status_idx ON class_offers (status, opened_at);
 COMMENT ON COLUMN class_offers.status IS 'open: instructors may request it; chosen: NBC picked a request (a lead waits for Airtable''s ASSIGN INSTRUCTOR); awarded: the picked instructor is assigned; cancelled: closed without a pick from this offer (closed_reason says why).';
 
 -- Requests: 'chosen' and 'closed', the winner notice, and updated_at for the feeds ----------------------------
-ALTER TABLE class_offer_requests DROP CONSTRAINT class_offer_requests_status_check;
+ALTER TABLE class_offer_requests DROP CONSTRAINT IF EXISTS class_offer_requests_status_check;
 ALTER TABLE class_offer_requests ADD CONSTRAINT class_offer_requests_status_check
   CHECK (status IN ('pending', 'chosen', 'awarded', 'declined', 'withdrawn', 'closed'));
-ALTER TABLE class_offer_requests ADD COLUMN awarded_notice_at timestamptz;   -- the winner's GHL notice was queued
-ALTER TABLE class_offer_requests ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE class_offer_requests ADD COLUMN IF NOT EXISTS awarded_notice_at timestamptz;   -- the winner's GHL notice was queued
+ALTER TABLE class_offer_requests ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+DROP TRIGGER IF EXISTS class_offer_requests_set_updated_at ON class_offer_requests;
 CREATE TRIGGER class_offer_requests_set_updated_at BEFORE UPDATE ON class_offer_requests
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-CREATE INDEX class_offer_requests_instructor_idx ON class_offer_requests (instructor_id, status);
+CREATE INDEX IF NOT EXISTS class_offer_requests_instructor_idx ON class_offer_requests (instructor_id, status);
 
 -- Which instructors were told about which open class (the daily notice lists only new ones) -------------------
-CREATE TABLE class_offer_notices (
+CREATE TABLE IF NOT EXISTS class_offer_notices (
   class_offer_id  bigint NOT NULL REFERENCES class_offers (id) ON DELETE CASCADE,
   instructor_id   bigint NOT NULL REFERENCES instructors (id) ON DELETE CASCADE,
   noticed_at      timestamptz NOT NULL DEFAULT now(),
@@ -46,7 +54,7 @@ COMMENT ON TABLE class_offer_notices IS '[OWNED] Open classes already listed in 
 -- Who may request a class, and who may still be chosen for it ------------------------------------------------
 -- NULL = allowed; otherwise the reason, in the words the instructor sees. p_for_choice: checking a request NBC
 -- is about to choose (the offer may already be 'chosen', and the HUB first-dibs window no longer matters).
-CREATE FUNCTION bid_block_reason(p_instructor_id bigint, p_offer_id bigint, p_for_choice boolean DEFAULT false)
+CREATE OR REPLACE FUNCTION bid_block_reason(p_instructor_id bigint, p_offer_id bigint, p_for_choice boolean DEFAULT false)
 RETURNS text LANGUAGE plpgsql STABLE AS $$
 DECLARE
   o class_offers%ROWTYPE;
@@ -95,7 +103,7 @@ BEGIN
 END $$;
 
 -- A request is made (or made again after withdrawing) only when the instructor may request the class.
-CREATE FUNCTION trg_bid_request_rules() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION trg_bid_request_rules() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE why text;
 BEGIN
   IF TG_OP = 'INSERT' AND NEW.status <> 'pending' THEN
@@ -109,12 +117,13 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+DROP TRIGGER IF EXISTS class_offer_requests_rules ON class_offer_requests;
 CREATE TRIGGER class_offer_requests_rules BEFORE INSERT OR UPDATE OF status ON class_offer_requests
   FOR EACH ROW EXECUTE FUNCTION trg_bid_request_rules();
 
 -- Choosing: the request belongs to this offer and is still live, the instructor still qualifies, and the
 -- person choosing may approve who teaches (lead) or add helper instructors (co) in the class's city.
-CREATE FUNCTION trg_bid_choice_rules() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION trg_bid_choice_rules() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   r class_offer_requests%ROWTYPE;
   metro bigint;
@@ -136,6 +145,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+DROP TRIGGER IF EXISTS class_offers_choice_rules ON class_offers;
 CREATE TRIGGER class_offers_choice_rules BEFORE UPDATE ON class_offers
   FOR EACH ROW WHEN (NEW.status = 'chosen' AND (OLD.status <> 'chosen' OR NEW.chosen_request_id IS DISTINCT FROM OLD.chosen_request_id))
   EXECUTE FUNCTION trg_bid_choice_rules();
@@ -143,7 +153,7 @@ CREATE TRIGGER class_offers_choice_rules BEFORE UPDATE ON class_offers
 -- When an instructor is assigned to a class with an open or chosen offer for that role: if they requested it,
 -- their request is awarded and linked to the assignment (the others are declined); if they didn't, the offer
 -- closes (someone else got the class, e.g. named in Airtable).
-CREATE FUNCTION trg_assignment_settles_offer() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION trg_assignment_settles_offer() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   o class_offers%ROWTYPE;
   r class_offer_requests%ROWTYPE;
@@ -174,6 +184,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+DROP TRIGGER IF EXISTS assignments_settle_offer ON assignments;
 CREATE TRIGGER assignments_settle_offer BEFORE INSERT ON assignments
   FOR EACH ROW WHEN (NEW.status = 'assigned')
   EXECUTE FUNCTION trg_assignment_settles_offer();
