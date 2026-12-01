@@ -28,8 +28,12 @@
   <p class="muted small">Every instructor from Airtable gets a portal account here, with their real name, certifications,
     cities and HUB, so open classes and requests can be tried as each of them. Nobody can be contacted: on the test site
     each instructor's email is replaced by a made-up <code>@{{ domain }}</code> address (it can't receive mail) and their
-    phone is left out, and the Airtable sync keeps it that way. The accounts have no password; open one with
-    <strong>View as</strong> on <a href="{{ url_for('admin.users', q=domain) }}">Users</a>.</p>
+    phone is left out, and the Airtable sync keeps it that way. Each one signs in with that address and the test
+    password, and you can open any of them with <strong>View as</strong> on
+    <a href="{{ url_for('admin.users', q=domain) }}">Users</a>. Making their own password at first sign-in is off here.</p>
+  {% if not password_set %}<p class="notice warn small" role="status">The test password isn't set: add the secret
+    <code>{{ password_secret }}</code> (12 characters or more), publish, then press the button again. Until then the
+    accounts open only with View as.</p>{% endif %}
   <p class="small num">{{ instructors.instructors or 0 }} instructors · {{ instructors.accounts or 0 }} with a test account
     {% if instructors.real_emails or instructors.phones %} · <span class="status wait">{{ instructors.real_emails or 0 }} real emails and {{ instructors.phones or 0 }} phones still to replace</span>{% endif %}</p>
   <div class="toolbar">

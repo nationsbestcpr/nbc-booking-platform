@@ -719,7 +719,8 @@ def test_data():
     from .. import testdata
     return render_template("admin/test_data.html", refused=testdata.refused(), classes=testdata.classes(),
                            kinds=testdata.KINDS, instructors=testdata.instructor_accounts(),
-                           domain=testdata.INSTRUCTOR_DOMAIN,
+                           domain=testdata.INSTRUCTOR_DOMAIN, password_set=bool(testdata.instructor_password()),
+                           password_secret=testdata.PASSWORD_SECRET,
                            can_manage_users=auth.current_user().has_permission("user.manage"))
 
 
@@ -736,7 +737,10 @@ def test_data_post():
             if do == "instructors":
                 r = testdata.load_instructors(user.id)
                 flash(f"{r['linked']} instructors have a test account ({r['made']} made, {r['reopened']} switched back "
-                      f"on); contact details replaced for {r['masked']}. Open one with View as on Users.", "ok")
+                      f"on); contact details replaced for {r['masked']}. "
+                      + ("They sign in with the test password, or open one with View as on Users." if r["password"]
+                         else f"No password yet: add {testdata.PASSWORD_SECRET} to the Secrets, publish, and press "
+                              "this again. Meanwhile open one with View as on Users."), "ok")
             else:
                 r = testdata.remove_instructors(user.id)
                 flash(f"Switched off {r['accounts']} test instructor accounts." if r["accounts"]

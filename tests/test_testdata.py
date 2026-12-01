@@ -175,17 +175,22 @@ def test_never_on_the_live_site(client, sign_in, app, q):
         app.config["APP_ENV"] = "local"
 
 
-def test_test_instructor_accounts_reach_nobody_and_open_with_view_as(client, sign_in, q):
-    """Every active instructor gets a portal account with a made-up .test address; real emails and phones go."""
+def test_test_instructor_accounts_reach_nobody_and_open_with_view_as(client, sign_in, q, monkeypatch):
+    """Every active instructor gets a portal account with a made-up .test address; real emails and phones go. They
+    sign in with the test password from the secret, or open with View as."""
     from app.testdata import INSTRUCTOR_DOMAIN
+    monkeypatch.delenv("TEST_INSTRUCTOR_PASSWORD", raising=False)
     sign_in("admin@example.test")
     before = q("SELECT id, email, phone_e164 FROM instructors WHERE email NOT LIKE :d OR phone_e164 IS NOT NULL",
                d="%@" + INSTRUCTOR_DOMAIN)
     try:
         page = text_of(client.get("/admin/test-data"))
         assert "Test instructor accounts" in page and "Make test instructor accounts" in page
+        assert "The test password isn't set" in page
         res = post(client, "/admin/test-data", "/admin/test-data", {"do": "instructors"})
         assert res.status_code == 302
+        assert not q("""SELECT 1 FROM user_identities i JOIN user_accounts a ON a.id = i.user_account_id
+                         WHERE a.email LIKE :d""", d="%@" + INSTRUCTOR_DOMAIN)        # no password without the secret
         assert not q("SELECT 1 FROM instructors WHERE email NOT LIKE :d OR phone_e164 IS NOT NULL",
                      d="%@" + INSTRUCTOR_DOMAIN)
         rows = q("""SELECT i.id, a.email, a.status, i.user_account_id,
@@ -203,12 +208,22 @@ def test_test_instructor_accounts_reach_nobody_and_open_with_view_as(client, sig
         assert res.status_code == 302
         assert client.get("/teach/open-classes").status_code == 200
         post(client, "/teach/open-classes", "/admin/view-as/stop", {})
+        # With the secret set, pressing again gives every one the test password; an instructor signs in with it.
+        monkeypatch.setenv("TEST_INSTRUCTOR_PASSWORD", "'test-only-pass-123'")          # quotes pasted along are dropped
+        sign_in("admin@example.test")
+        assert "The test password isn't set" not in text_of(client.get("/admin/test-data"))
+        post(client, "/admin/test-data", "/admin/test-data", {"do": "instructors"})
+        sign_in(rows[0]["email"], "test-only-pass-123")
+        assert client.get("/teach").status_code == 200
+        sign_in("admin@example.test")
         # Again: nothing new; then switched off.
         count = q("SELECT count(*) AS n FROM user_accounts WHERE email LIKE :d", d="%@" + INSTRUCTOR_DOMAIN)[0]["n"]
         post(client, "/admin/test-data", "/admin/test-data", {"do": "instructors"})
         assert q("SELECT count(*) AS n FROM user_accounts WHERE email LIKE :d", d="%@" + INSTRUCTOR_DOMAIN)[0]["n"] == count
         post(client, "/admin/test-data", "/admin/test-data", {"do": "instructors_remove"})
         assert not q("SELECT 1 FROM user_accounts WHERE email LIKE :d AND status = 'active'", d="%@" + INSTRUCTOR_DOMAIN)
+        assert not q("""SELECT 1 FROM user_identities i JOIN user_accounts a ON a.id = i.user_account_id
+                         WHERE a.email LIKE :d""", d="%@" + INSTRUCTOR_DOMAIN)
         assert not q("""SELECT 1 FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
                          WHERE a.email LIKE :d""", d="%@" + INSTRUCTOR_DOMAIN)
         # Customer service can't make them.

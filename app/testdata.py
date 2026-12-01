@@ -511,10 +511,22 @@ def _remove(conn: Connection) -> dict:
 # portal can be tried with real shapes), each with a portal account, but no way to reach the real person: on the
 # test site their email is an invented @instructors.example.test address (.test addresses can't receive mail) and
 # their phone is left out. The Airtable sync on the test site does the same on every run
-# (app/integrations/airtable_instructors.py), so the real details never come back. The accounts have no password
-# and the address can't sign in with Microsoft or Google: a Superadmin opens one with "View as" on Users.
+# (app/integrations/airtable_instructors.py), so the real details never come back. They sign in with the test
+# password from the TEST_INSTRUCTOR_PASSWORD secret (every account the same; set again on each load, which also
+# clears a lockout), and a Superadmin can open any of them with "View as" on Users. Without the secret the accounts
+# have no password and only View as opens them. Making a password at first sign-in is not asked for here.
 
 INSTRUCTOR_DOMAIN = "instructors.example.test"
+PASSWORD_SECRET = "TEST_INSTRUCTOR_PASSWORD"
+
+
+def instructor_password() -> str:
+    """The test instructors' password from the secret ('' when it isn't set). Never stored except as a hash."""
+    import os
+    value = os.environ.get(PASSWORD_SECRET, "").strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1].strip()
+    return value
 
 
 def instructor_email(first: str | None, last: str | None, key: str) -> str:
@@ -559,8 +571,14 @@ def load_instructors(user_id: int) -> dict:
     why = refused()
     if why:
         raise TestDataError(why)
+    from werkzeug.security import generate_password_hash
+
     from . import instructor_accounts as links
     made = reopened = 0
+    password = instructor_password()
+    if password and len(password) < 12:
+        raise TestDataError(f"{PASSWORD_SECRET} needs at least 12 characters.")
+    hashed = generate_password_hash(password) if password else None   # one hash for all: same password anyway
     with db.transaction() as conn:
         masked = _mask_instructors(conn)
         people = conn.execute(text("""
@@ -591,10 +609,27 @@ def load_instructors(user_id: int) -> dict:
                                      AND revoked_at IS NULL)
             """), {"u": uid, "by": user_id})
             links.link(conn, uid)
+            if hashed:
+                conn.execute(text("""
+                    INSERT INTO user_identities (user_account_id, provider, subject, password_hash, password_changed_at)
+                    VALUES (:u, 'password', lower(:e), :h, now())
+                    ON CONFLICT (user_account_id, provider) DO UPDATE
+                       SET password_hash = EXCLUDED.password_hash, password_changed_at = now(),
+                           failed_attempts = 0, locked_until = NULL
+                """), {"u": uid, "e": p["email"], "h": hashed})
+        if hashed:          # accounts made on an earlier load, already linked
+            conn.execute(text("""
+                INSERT INTO user_identities (user_account_id, provider, subject, password_hash, password_changed_at)
+                SELECT a.id, 'password', lower(a.email), :h, now() FROM user_accounts a
+                 WHERE a.email LIKE :d AND a.status = 'active'
+                ON CONFLICT (user_account_id, provider) DO UPDATE
+                   SET password_hash = EXCLUDED.password_hash, password_changed_at = now(),
+                       failed_attempts = 0, locked_until = NULL
+            """), {"h": hashed, "d": "%@" + INSTRUCTOR_DOMAIN})
         linked = conn.execute(text("""SELECT count(*) FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
                                        WHERE a.email LIKE :d AND a.status = 'active'"""),
                               {"d": "%@" + INSTRUCTOR_DOMAIN}).scalar_one()
-        result = {"masked": masked, "made": made, "reopened": reopened, "linked": linked}
+        result = {"masked": masked, "made": made, "reopened": reopened, "linked": linked, "password": bool(hashed)}
         _audit(conn, "test_data.instructors_load", result)
     return result
 
@@ -609,6 +644,8 @@ def remove_instructors(user_id: int) -> dict:
         ids = list(conn.execute(text("SELECT id FROM user_accounts WHERE email LIKE :d AND status <> 'deactivated'"),
                                 {"d": "%@" + INSTRUCTOR_DOMAIN}).scalars())
         if ids:
+            conn.execute(text("DELETE FROM user_identities WHERE user_account_id = ANY(:ids) AND provider = 'password'"),
+                         {"ids": ids})
             conn.execute(text("""UPDATE user_roles SET revoked_at = now(), revoked_by_user_id = :by
                                   WHERE user_account_id = ANY(:ids) AND role_code = 'instructor' AND revoked_at IS NULL"""),
                          {"ids": ids, "by": user_id})
