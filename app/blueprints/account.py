@@ -124,6 +124,30 @@ def invite(token: str):
                            providers=oauth.available()), (400 if errors else 200)
 
 
+@bp.route("/welcome/<token>", methods=["GET", "POST"])
+def welcome(token: str):
+    """An instructor's first sign-in on the live site: choose a password from the emailed link
+    (app/password_setup.py). Off on the test site."""
+    from .. import password_setup
+    if not password_setup.enabled():
+        abort(404)
+    found = password_setup.lookup(token)
+    if found is None:
+        return render_template("account/welcome.html", found=None, errors={}), 404
+    errors: dict[str, str] = {}
+    if request.method == "POST":
+        try:
+            password_setup.set_password(found, request.form.get("password", ""),
+                                        request.form.get("confirm_password", ""))
+        except password_setup.SetupError as exc:
+            errors[exc.field] = exc.message
+        else:
+            auth._start_session(found["user_id"])
+            flash("Your password is set. Next time, sign in with your email and this password.", "ok")
+            return redirect(auth.landing())
+    return render_template("account/welcome.html", found=found, errors=errors), (400 if errors else 200)
+
+
 @bp.post("/sign-out")
 def sign_out():
     auth.sign_out()

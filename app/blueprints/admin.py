@@ -19,7 +19,7 @@ from flask import Blueprint, abort, current_app, flash, redirect, render_templat
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from .. import areas, audit, auth, db, instructor_accounts
+from .. import areas, audit, auth, db, instructor_accounts, password_setup
 
 bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -58,6 +58,10 @@ def _describe(entry: dict, role_names: dict[str, str], account_name: str | None 
         return f"Gave the {role_names.get(after.get('role'), after.get('role'))} role{who}"
     if action == "user.role_revoke":
         return f"Removed the {role_names.get(before.get('role'), before.get('role'))} role{who}"
+    if action == "user.password_link_sent":
+        return f"Emailed a new link to choose a password{who}"
+    if action == "user.password_set_by_link":
+        return "Chose their password from the emailed link"
     if action == "user.suspend":
         return f"Suspended the account{who}"
     if action == "user.reactivate":
@@ -225,6 +229,7 @@ def users_new():
                                  after={"email": email, "role": role["code"], "city_id": form["city_id"] or None})
                     if role["code"] == "instructor":
                         instructor_accounts.link(conn, uid)
+                        password_setup.queue(conn, uid)
             except DBAPIError as exc:
                 message = _refusal_message(exc)
                 if message is None:
@@ -301,7 +306,7 @@ def users_detail(uid: int):
     return render_template("admin/user_detail.html", account=account, grants=grants, grantable=grantable,
                            cities=cities, history=history, removed=removed, is_self=uid == me.id,
                            can_view_as=can_view_as, instructor=instructor, is_instructor="instructor" in held,
-                           tabs=areas.tabs_for(me))
+                           password_links=password_setup.enabled(), tabs=areas.tabs_for(me))
 
 
 # --- Instructor accounts ----------------------------------------------------------------------
@@ -368,6 +373,7 @@ def instructor_accounts_grant():
             audit.record(conn, "user.role_grant", "user_account", w["id"],
                          after={"role": "instructor", "city_id": None, "grant_id": gid})
             linked += instructor_accounts.link(conn, w["id"])
+            password_setup.queue(conn, w["id"])
             given += 1
     if given:
         flash(f"Gave the instructor role to {given} account(s); {linked} linked to their Airtable record, so their "
@@ -400,6 +406,7 @@ def users_grant(uid: int):
             audit.record(conn, "user.role_grant", "user_account", uid,
                          after={"role": role["code"], "city_id": city_id, "grant_id": gid})
             linked = instructor_accounts.link(conn, uid) if role["code"] == "instructor" else 0
+            emailed = password_setup.queue(conn, uid) if role["code"] == "instructor" else False
     except DBAPIError as exc:
         message = _refusal_message(exc)
         if message is None:
@@ -409,7 +416,21 @@ def users_grant(uid: int):
     flash(f"{account['display_name']} now has the {role['name']} role." + (
         " Their instructor record from Airtable is linked, so the portal shows their classes." if linked else
         " No instructor record in Airtable has this email yet; it links on the next sync once one does."
-        if role["code"] == "instructor" else ""), "ok")
+        if role["code"] == "instructor" else "")
+        + (" GHL emails them a link to choose their password." if emailed else ""), "ok")
+    return redirect(url_for("admin.users_detail", uid=uid))
+
+
+@bp.post("/users/<int:uid>/password-link")
+@auth.permission_required("user.manage")
+def users_password_link(uid: int):
+    """Send an instructor a fresh "choose your password" link (live site only)."""
+    account = _load_account(uid)
+    if password_setup.resend(uid):
+        flash(f"GHL emails {account['display_name']} a new link to choose their password (the old one stops working).",
+              "ok")
+    else:
+        flash("Password links are off on the test site: test instructors use the test password.", "error")
     return redirect(url_for("admin.users_detail", uid=uid))
 
 

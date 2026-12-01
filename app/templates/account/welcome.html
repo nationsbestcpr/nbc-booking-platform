@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Choose your password' if found else 'Link expired' }}{% endblock %}
+{% macro field_error(name) %}{% if errors[name] %}<span class="error" id="{{ name }}-error">{{ errors[name] }}</span>{% endif %}{% endmacro %}
+{% macro invalid(name) %}{% if errors[name] %}aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}{% endmacro %}
+{% block content %}
+<div class="wrap">
+  {% if not found %}
+  <section class="panel book-result">
+    <span class="eyebrow">Your account</span>
+    <h1 class="title">This Link Has <span class="accent">Expired</span></h1>
+    <p>Password links work once, for a week. If you've already chosen your password, sign in with your email and that password.</p>
+    <p class="muted small">Otherwise ask NBC to send you a new link (info@nationsbestcpr.com).</p>
+    <a class="pill" href="{{ url_for('account.sign_in') }}" style="align-self:flex-start">Sign in <span class="arrow" aria-hidden="true">→</span></a>
+  </section>
+  {% else %}
+  <div class="auth">
+    <div class="auth-side">
+      <span class="eyebrow" style="color:#ffb3b8">Welcome to NBC</span>
+      <h1>Hi {{ found.display_name.split(' ')[0] }}, Set Up Your Account</h1>
+      <ul>
+        <li>See the classes you teach, with directions and the class list</li>
+        <li>Confirm your classes and request open ones</li>
+        <li>Take attendance on class day</li>
+      </ul>
+    </div>
+    <div class="auth-form">
+      <h2>Choose your password</h2>
+      <p class="muted">You'll sign in with your email and this password from now on.</p>
+      {% if errors %}<p class="alert" role="alert">Check the highlighted fields.</p>{% endif %}
+      <form method="post" novalidate class="book-form">
+        {{ csrf_input() }}
+        <div class="field"><span class="label" id="wl-email">Email</span><p class="readonly" aria-labelledby="wl-email">{{ found.email }}</p></div>
+        <div class="field"><label for="password">Password</label>
+          <input type="password" id="password" name="password" autocomplete="new-password" required {{ invalid('password') }}>{{ field_error('password') }}</div>
+        <div class="field"><label for="confirm_password">Type it again</label>
+          <input type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" required {{ invalid('confirm_password') }}>{{ field_error('confirm_password') }}</div>
+        <button class="pill red" type="submit">Save and sign in <span class="arrow" aria-hidden="true">→</span></button>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

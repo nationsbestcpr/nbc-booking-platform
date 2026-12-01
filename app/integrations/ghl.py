@@ -196,6 +196,8 @@ CONTACT_FIELD_KEYS = {
     "contact_open_classes": "contact.nbc_open_classes",
     "contact_awarded_class": "contact.nbc_awarded_class",
     "contact_portal_link": "contact.nbc_portal_link",
+    # An instructor's first sign-in on the live site: the one-time "choose your password" link (app/password_setup.py).
+    "contact_password_link": "contact.nbc_password_link",
 }
 DEFAULT_TAGS = {"student": "nbc-student", "booked_self": "nbc-booked-self",
                 "booked_by_other": "nbc-booked-by-someone-else", "booker": "nbc-booker",
@@ -205,7 +207,8 @@ DEFAULT_TAGS = {"student": "nbc-student", "booked_self": "nbc-booked-self",
                 "waitlist_no_seat": "nbc-waitlist-no-seat",
                 "course_prefix": "nbc-course-", "city_prefix": "nbc-city-", "addon_prefix": "nbc-addon-",
                 "instructor": "nbc-instructor", "instructor_open_classes": "nbc-instructor-open-classes",
-                "instructor_class_awarded": "nbc-instructor-class-awarded"}
+                "instructor_class_awarded": "nbc-instructor-class-awarded",
+                "instructor_set_password": "nbc-instructor-set-password"}
 
 
 def load_custom_fields() -> dict:
@@ -251,6 +254,7 @@ FIELD_NAMES = {
     "contact_offer_link": "NBC Offer Link", "contact_offer_expires": "NBC Offer Expires",
     "contact_open_classes": "NBC Open Classes", "contact_awarded_class": "NBC Awarded Class",
     "contact_portal_link": "NBC Portal Link",
+    "contact_password_link": "NBC Password Link",
 }
 
 
@@ -822,3 +826,37 @@ def instructor_class_awarded(job: dict) -> None:
                     'sent', now())
             ON CONFLICT (dedupe_key) DO NOTHING
         """), {"to": person["email"], "r": r["id"], "k": f"bids-awarded:{r['id']}"})
+
+
+@handler("ghl", "instructor_password_link")
+def instructor_password_link(job: dict) -> None:
+    """A new instructor's "choose your password" link (live site only): the link on their contact, then the tag (a GHL
+    workflow emails it). The link is made here, so a retry or a resend ends the earlier one."""
+    from .. import password_setup
+    if not password_setup.enabled():
+        return
+    with db.engine().connect() as conn:
+        acct = conn.execute(text("""SELECT a.id, a.email, a.display_name, a.status, i.first_name, i.last_name, i.phone_e164
+                                     FROM user_accounts a LEFT JOIN instructors i ON i.user_account_id = a.id
+                                    WHERE a.id = :u"""), {"u": job["payload"]["user_id"]}).mappings().first()
+    if acct is None or acct["status"] != "active":
+        return
+    if not _field_ids().get("contact_password_link"):
+        raise IntegrationError("GHL: no contact field for the password link. Press “Create missing fields in GHL” on "
+                               "the Integrations page (it adds NBC Password Link), then Retry.", retry=False)
+    first, _, last = (acct["display_name"] or "").partition(" ")
+    contact_id, _ = upsert_contact(acct["first_name"] or first, acct["last_name"] or last, acct["email"],
+                                   acct["phone_e164"])
+    with db.transaction() as conn:
+        link = password_setup.new_link(conn, acct["id"])
+    set_contact_fields(contact_id, {"contact_password_link": link})
+    t = tags()
+    add_tags(contact_id, [t["instructor"]])
+    _retag(contact_id, t["instructor_set_password"])
+    with db.transaction() as conn:
+        conn.execute(text("""
+            INSERT INTO notifications (kind, audience, channel, provider, recipient, subject_type, subject_id,
+                                       dedupe_key, status, sent_at)
+            VALUES ('instructor_password_link', 'instructor', 'email', 'ghl', :to, 'user_account', :u, :k, 'sent', now())
+            ON CONFLICT (dedupe_key) DO NOTHING
+        """), {"to": acct["email"], "u": acct["id"], "k": f"ghl:{job.get('idempotency_key') or job.get('id')}"})
