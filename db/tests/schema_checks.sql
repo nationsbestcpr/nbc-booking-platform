@@ -728,5 +728,106 @@ SELECT pg_temp.expect_error($q$INSERT INTO enrollware_import_rows (import_id, ro
                                       'imported', (SELECT max(id) FROM registrations)$q$,
   '23505', 'an Enrollware student is imported once, however many exports are loaded');
 
+-- 0013: instructor bids.
+SELECT pg_temp.check((SELECT count(*) = 4 FROM app_settings WHERE key LIKE 'bids\_%'), 'the four bid settings exist');
+INSERT INTO user_accounts (email, display_name, status) VALUES ('ops@example.test', 'Operations', 'active');
+INSERT INTO user_roles (user_account_id, role_code) SELECT id, 'operations' FROM user_accounts WHERE email = 'ops@example.test';
+INSERT INTO metros (slug, name, state_code, market_code, time_zone, booking_system, cutover_at)
+VALUES ('dallas-tx', 'Dallas', 'TX', 'DFW', 'America/Chicago', 'engine', now());
+-- Two future FA classes in the small room on different days, and one at the same time as B1 in the big room.
+INSERT INTO sessions (metro_id, site_id, room_id, course_family_id, delivery_mode, starts_at, ends_at, time_zone, slug,
+                      is_published, one_instructor_max, room_max_student_count, capacity, location_type, waitlist_limit)
+SELECT m.id, si.id, r.id, cf.id, 'blended', d.st, d.st + interval '4 hours', 'America/New_York', d.slug,
+       true, 12, r.max_student_count, 12, CASE r.name WHEN 'Big' THEN 'co_instructor' ELSE 'one_instructor' END, 0
+FROM metros m, sites si, rooms r, course_families cf,
+     (VALUES ('Small', now() + interval '40 days', 'bids-b1'), ('Small', now() + interval '41 days', 'bids-b2'),
+             ('Big', now() + interval '40 days', 'bids-b3')) AS d (room, st, slug)
+WHERE m.slug = 'richmond-va' AND si.slug = 'henrico' AND r.site_id = si.id AND r.name = d.room AND cf.code = 'FA_CPR_AED';
+INSERT INTO instructors (first_name, last_name, full_name, home_metro_id, hub_metro_id, hub_priority)
+SELECT 'Bid', x.last, 'Bid ' || x.last, CASE x.city WHEN 'rva' THEN (SELECT id FROM metros WHERE slug = 'richmond-va')
+                                                   ELSE (SELECT id FROM metros WHERE slug = 'dallas-tx') END,
+       CASE WHEN x.hub THEN (SELECT id FROM metros WHERE slug = 'richmond-va') END, CASE WHEN x.hub THEN 'primary' END
+FROM (VALUES ('Lead', 'rva', false), ('Hub', 'rva', true), ('NoCert', 'rva', false), ('Texan', 'tx', false))
+     AS x (last, city, hub);
+INSERT INTO instructor_certs (instructor_id, cert_type, expires_on)
+SELECT id, 'ARC_FA_CPR_AED_INSTRUCTOR_R25', current_date + 400 FROM instructors
+ WHERE full_name IN ('Bid Lead', 'Bid Hub', 'Bid Texan');
+CREATE TEMP TABLE b13 AS
+SELECT (SELECT id FROM sessions WHERE slug = 'bids-b1') AS b1, (SELECT id FROM sessions WHERE slug = 'bids-b2') AS b2,
+       (SELECT id FROM sessions WHERE slug = 'bids-b3') AS b3,
+       (SELECT id FROM instructors WHERE full_name = 'Bid Lead') AS lead, (SELECT id FROM instructors WHERE full_name = 'Bid Hub') AS hub,
+       (SELECT id FROM instructors WHERE full_name = 'Bid NoCert') AS nocert,
+       (SELECT id FROM instructors WHERE full_name = 'Bid Texan') AS texan,
+       (SELECT id FROM user_accounts WHERE email = 'cs@example.test') AS cs,
+       (SELECT id FROM user_accounts WHERE email = 'mgr@example.test') AS mgr,
+       (SELECT id FROM user_accounts WHERE email = 'ops@example.test') AS ops;
+INSERT INTO class_offers (session_id, role, rate_cents, priority_until) SELECT b1, 'lead', 9000, now() + interval '7 days' FROM b13;
+INSERT INTO class_offers (session_id, role, rate_cents) SELECT b2, 'lead', 9000 FROM b13;
+SELECT pg_temp.expect_error($q$INSERT INTO class_offers (session_id, role, rate_cents) SELECT b2, 'lead', 9000 FROM b13$q$,
+  '23505', 'one live offer per class and role');
+SELECT pg_temp.expect_error($q$INSERT INTO class_offer_requests (class_offer_id, instructor_id)
+                               SELECT o.id, lead FROM class_offers o, b13 WHERE o.session_id = b1$q$,
+  '23514', 'in a HUB city''s first-dibs window only its HUB instructors may request');
+SELECT pg_temp.check(bid_block_reason(lead, (SELECT id FROM class_offers WHERE session_id = b1)) LIKE '%HUB instructors only%',
+  'the instructor is told why: HUB instructors only, and until when') FROM b13;
+INSERT INTO class_offer_requests (class_offer_id, instructor_id) SELECT o.id, hub FROM class_offers o, b13 WHERE o.session_id = b1;
+SELECT pg_temp.expect_error($q$INSERT INTO class_offer_requests (class_offer_id, instructor_id)
+                               SELECT o.id, nocert FROM class_offers o, b13 WHERE o.session_id = b2$q$,
+  '23514', 'an instructor without a current certification for the course can''t request it');
+SELECT pg_temp.expect_error($q$INSERT INTO class_offer_requests (class_offer_id, instructor_id)
+                               SELECT o.id, texan FROM class_offers o, b13 WHERE o.session_id = b2$q$,
+  '23514', 'an instructor can''t request a class outside the cities they teach in');
+INSERT INTO class_offer_requests (class_offer_id, instructor_id) SELECT o.id, lead FROM class_offers o, b13 WHERE o.session_id = b2;
+INSERT INTO class_offer_requests (class_offer_id, instructor_id) SELECT o.id, hub FROM class_offers o, b13 WHERE o.session_id = b2;
+INSERT INTO time_off (instructor_id, during) SELECT lead, tstzrange(starts_at - interval '1 hour', ends_at) FROM b13, sessions WHERE id = b2;
+SELECT pg_temp.expect_error($q$UPDATE class_offers o SET status = 'chosen', chosen_request_id = r.id, chosen_by_user_id = ops,
+                                                     chosen_at = now()
+                                 FROM class_offer_requests r, b13 WHERE o.session_id = b2 AND r.class_offer_id = o.id
+                                  AND r.instructor_id = lead$q$,
+  '23514', 'an instructor who is now away at that time can''t be chosen');
+DELETE FROM time_off WHERE instructor_id = (SELECT lead FROM b13);
+SELECT pg_temp.expect_error($q$UPDATE class_offers o SET status = 'chosen', chosen_request_id = r.id, chosen_by_user_id = cs,
+                                                     chosen_at = now()
+                                 FROM class_offer_requests r, b13 WHERE o.session_id = b2 AND r.class_offer_id = o.id
+                                  AND r.instructor_id = lead$q$,
+  '42501', 'only someone who approves who teaches may choose a lead instructor');
+SELECT pg_temp.expect_error($q$UPDATE class_offers o SET status = 'chosen', chosen_request_id = r.id, chosen_by_user_id = mgr,
+                                                     chosen_at = now()
+                                 FROM class_offer_requests r, b13 WHERE o.session_id = b2 AND r.class_offer_id = o.id
+                                  AND r.instructor_id = lead$q$,
+  '42501', 'a manager can see bids but not choose (Operations approves who teaches)');
+UPDATE class_offers o SET status = 'chosen', chosen_request_id = r.id, chosen_by_user_id = ops, chosen_at = now()
+  FROM class_offer_requests r, b13 WHERE o.session_id = b2 AND r.class_offer_id = o.id AND r.instructor_id = lead;
+UPDATE class_offer_requests r SET status = 'chosen' FROM b13 WHERE r.instructor_id = lead
+   AND r.class_offer_id = (SELECT id FROM class_offers WHERE session_id = b2);
+-- Airtable names the chosen instructor: the sync's assignment settles the offer.
+INSERT INTO assignments (session_id, instructor_id, role, source) SELECT b2, lead, 'lead', 'airtable' FROM b13;
+SELECT pg_temp.check((SELECT o.status = 'awarded' AND o.closed_at IS NOT NULL AND r.status = 'awarded'
+                             AND a.class_offer_request_id = r.id AND other.status = 'declined'
+                        FROM b13, class_offers o JOIN class_offer_requests r ON r.id = o.chosen_request_id
+                        JOIN assignments a ON a.session_id = o.session_id AND a.role = 'lead' AND a.status = 'assigned'
+                        JOIN class_offer_requests other ON other.class_offer_id = o.id AND other.id <> r.id
+                       WHERE o.session_id = b2),
+  'the chosen instructor''s assignment awards the offer, links the request and declines the others');
+-- Someone who didn't request B1 is assigned: the offer closes.
+INSERT INTO assignments (session_id, instructor_id, role, source) SELECT b1, texan, 'lead', 'airtable' FROM b13;
+SELECT pg_temp.check((SELECT o.status = 'cancelled' AND o.closed_reason LIKE 'Another instructor%' AND r.status = 'closed'
+                        FROM b13, class_offers o JOIN class_offer_requests r ON r.class_offer_id = o.id WHERE o.session_id = b1),
+  'an instructor assigned without a request closes the offer and its requests');
+-- A helper slot at the same time as a class the instructor already leads can't be requested.
+INSERT INTO class_offers (session_id, role, rate_cents) SELECT b3, 'co', 5000 FROM b13;
+SELECT pg_temp.expect_error($q$INSERT INTO class_offer_requests (class_offer_id, instructor_id)
+                               SELECT o.id, texan FROM class_offers o, b13 WHERE o.session_id = b3$q$,
+  '23514', 'an instructor can''t request a class at the same time as one they already teach');
+INSERT INTO class_offer_requests (class_offer_id, instructor_id) SELECT o.id, hub FROM class_offers o, b13 WHERE o.session_id = b3;
+UPDATE class_offer_requests r SET status = 'withdrawn' FROM b13 WHERE r.instructor_id = hub
+   AND r.class_offer_id = (SELECT id FROM class_offers WHERE session_id = b3);
+INSERT INTO time_off (instructor_id, during) SELECT hub, tstzrange(starts_at, ends_at) FROM b13, sessions WHERE id = b3;
+SELECT pg_temp.expect_error($q$UPDATE class_offer_requests r SET status = 'pending' FROM b13 WHERE r.instructor_id = hub
+                                  AND r.class_offer_id = (SELECT id FROM class_offers WHERE session_id = b3)$q$,
+  '23514', 'requesting again after withdrawing is checked like a new request');
+SELECT pg_temp.expect_error($q$UPDATE class_offers SET status = 'awarded' WHERE session_id = (SELECT b3 FROM b13)$q$,
+  '23514', 'a closed offer records when it closed');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

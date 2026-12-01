@@ -1,0 +1,62 @@
+{% extends "dash/layout.html" %}
+{% block title %}Open classes{% endblock %}
+{% block heading %}Open <span class="accent">Classes</span>{% endblock %}
+{% block subhead %}<p>Classes that still need an instructor, in the cities you teach in, for courses you're certified to teach. Request the ones you'd like; NBC chooses who teaches each class.</p>{% endblock %}
+{% block panel %}
+{% if not linked %}
+<section class="panel">
+  <p class="muted">Your instructor profile isn't linked to this account yet. Ask the operations team.</p>
+</section>
+{% else %}
+<section class="panel" aria-labelledby="open-title">
+  <h2 id="open-title">You can request</h2>
+  {% if offers %}
+  <ul class="list">
+    {% for o in offers %}
+    <li>
+      <span><strong>{{ o.course_name }}</strong><br>
+        <span class="meta num">{{ class_date(o.starts_at, o.time_zone) }} · {{ class_time(o.starts_at, o.ends_at, o.time_zone) }}</span><br>
+        <span class="meta">{{ o.site_name }}, {{ o.city_name }}{% if o.rate_cents %} · <span class="num">${{ '%.2f'|format(o.rate_cents / 100) }}</span>{% endif %}</span></span>
+      <span class="stack" style="align-items:flex-end;gap:6px">
+        <span class="status {{ 'ok' if o.role == 'lead' else 'wait' }}">{{ roles[o.role] }}</span>
+        <form method="post" action="{{ url_for('teach.open_class_request', offer_id=o.offer_id) }}">{{ csrf_input() }}
+          <button class="btn-small primary" type="submit">Request this class</button></form>
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="empty">No open classes for you right now. You'll get an email when new ones open.</div>
+  {% endif %}
+  {% if hub_only %}
+  <p class="small muted">{{ hub_only }} more open class{{ 'es' if hub_only != 1 }} in your cities {{ 'are' if hub_only != 1 else 'is' }} with the city's HUB instructors for their first week. If still open after that, {{ 'they' if hub_only != 1 else 'it' }}'ll show here.</p>
+  {% endif %}
+</section>
+
+<section class="panel" aria-labelledby="mine-title">
+  <h2 id="mine-title">Your requests</h2>
+  {% if bids %}
+  <ul class="list">
+    {% for b in bids %}
+    <li>
+      <span><strong>{{ b.course_name }}</strong><br>
+        <span class="meta num">{{ class_date(b.starts_at, b.time_zone) }} · {{ class_time(b.starts_at, b.ends_at, b.time_zone) }}</span><br>
+        <span class="meta">{{ b.site_name }}, {{ b.city_name }} · {{ roles[b.role] }}</span><br>
+        <span class="meta num">Requested {{ b.requested_at|office_time }}</span></span>
+      <span class="stack" style="align-items:flex-end;gap:6px">
+        <span class="status {{ {'pending': 'wait', 'chosen': 'ok', 'awarded': 'ok', 'declined': 'off', 'withdrawn': 'off', 'closed': 'off'}[b.status] }}">{{ b.label }}</span>
+        {% if b.status in ('pending', 'chosen') %}
+        <form method="post" action="{{ url_for('teach.bid_withdraw', request_id=b.request_id) }}">{{ csrf_input() }}
+          <button class="btn-small plain" type="submit">Withdraw</button></form>
+        {% endif %}
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="small muted">"Chosen" means NBC picked you and is confirming it; the class appears under your upcoming classes once it's confirmed.</p>
+  {% else %}
+  <div class="empty">You haven't requested any classes yet.</div>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

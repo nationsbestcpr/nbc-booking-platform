@@ -59,6 +59,7 @@ AREAS: dict[str, tuple[str, str, list[tuple[str, list[Item]]]]] = {
     "instructor": ("Instructor", "teach.home", [
         ("Teaching", [
             ("teach.home", "Dashboard", ()),
+            ("teach.open_classes", "Open classes", ("own.offers_request",)),
             ("teach.availability", "Availability", ("own.availability_manage",)),
             ("teach.certifications", "Certifications", ("own.certs_view",)),
             ("teach.pay", "Pay", ("own.pay_view",)),

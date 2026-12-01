@@ -17,6 +17,12 @@
   {% set expiring = certs|selectattr('days_left', 'lt', 60)|list %}
   <div class="stat{{ ' alert-stat' if expiring }}"><strong class="num">{{ expiring|length }}</strong><span>Certifications expiring within 60 days</span></div>
 </div>
+{% if open_count %}
+<section class="panel" aria-labelledby="open-title">
+  <h2 id="open-title">{{ open_count }} open class{{ 'es' if open_count != 1 }} you can request</h2>
+  <p class="small muted">Classes in your cities that still need an instructor. <a href="{{ url_for('teach.open_classes') }}">See them and request</a>.</p>
+</section>
+{% endif %}
 {% if to_confirm %}
 <section class="panel" aria-labelledby="confirm-title">
   <h2 id="confirm-title">Please confirm</h2>

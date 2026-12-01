@@ -78,6 +78,8 @@ DASHBOARDS = {
     ]),
     "instructor": ("marcus.hale@example.test", [
         ("/teach", "teach.html", "Instructor: dashboard", "Classes they teach (lead or helper), certifications."),
+        ("/teach/open-classes", "teach-open-classes.html", "Instructor: open classes",
+         "Classes that still need an instructor; request one, see what became of requests."),
         ("/teach/certifications", "teach-certifications.html", "Instructor: certifications", "Expiry dates and checks."),
         ("/teach/pay", "teach-pay.html", "Instructor: pay", "One record per completed class."),
         ("/account/profile", "teach-profile.html", "Instructor: profile", "Account plus instructor profile."),

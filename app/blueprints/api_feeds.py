@@ -4,6 +4,8 @@ They let a reporting tool keep its own copy of the booking engine's data, the wa
 Enrollware's exports (the Ops Hub sandbox loads them in place of the Enrollware collector). Read only: nothing here
 changes anything. Each feed is limited to the cities the staff member covers, like every other call.
 
+Bids (`/feeds/bids`) replace Enrollware's instructor bidding on the Ops Hub's Bidding & Assignments desk.
+
 Paging: `limit` (up to 1000) and `after` (the `next` value of the previous page). Every feed takes `from` and `to`
 (class dates, YYYY-MM-DD); registrations and payments also take `since` (ISO time: only rows changed since then).
 """
@@ -14,7 +16,7 @@ from datetime import date, timedelta
 
 from flask import request
 
-from .. import auth, db
+from .. import auth, bidding, db
 from .api import _day, bp, needs, ok, refuse
 
 
@@ -162,4 +164,26 @@ def feed_payments():
     for r in rows:
         r.pop("seq")
         r.pop("metro_id")
+    return ok(rows, count=len(rows), next=nxt)
+
+
+BID_STATUSES = {"live": ["open", "chosen"], "all": ["open", "chosen", "awarded", "cancelled"],
+                "open": ["open"], "chosen": ["chosen"], "awarded": ["awarded"], "cancelled": ["cancelled"]}
+
+
+@bp.get("/feeds/bids")
+@needs("teaching.coverage_view")
+def feed_bids():
+    """Classes open for instructor requests (or chosen, awarded, closed: `status` live | all | open | chosen |
+    awarded | cancelled; default live), each with its class and every request: the instructor, when they asked, its
+    status, and the facts NBC sees beside it (tier, reliability, HUB member, taught or pre-approved here, classes in
+    the next 30 days, certification expiry). Paged by offer (`limit`, `after`)."""
+    statuses = BID_STATUSES.get(request.args.get("status", "live"))
+    if statuses is None:
+        return refuse(400, "status is live, all, open, chosen, awarded or cancelled.")
+    lim, after = _page()
+    rows = bidding.feed(auth.current_user().id, lim, after, statuses)
+    nxt = rows[-1]["seq"] if len(rows) == lim else None
+    for r in rows:
+        r.pop("seq")
     return ok(rows, count=len(rows), next=nxt)

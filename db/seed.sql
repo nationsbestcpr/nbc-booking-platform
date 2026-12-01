@@ -202,3 +202,14 @@ INSERT INTO permissions (code, area, description, own_records_only) VALUES
   ('instructor.requests', 'Teaching', 'See and close instructors'' availability changes and "can''t teach" notices', false);
 INSERT INTO role_permissions (role_code, permission_code)
 SELECT DISTINCT role_code, 'instructor.requests' FROM role_permissions WHERE permission_code = 'instructor.manage';
+
+-- Instructor bids (0013).
+INSERT INTO app_settings (key, value, description) VALUES
+  ('bids_hub_first_days', '7',
+   'HUB cities: a class newly open for bids is shown only to that city''s HUB instructors for this many days, then to every qualified instructor.'),
+  ('bids_days_ahead', '120',
+   'Published classes with no instructor that start within this many days are opened for bids.'),
+  ('bids_notice_hour', '9',
+   'Hour (US Eastern) after which the day''s "new classes open for you" notice is queued to GHL for each instructor.'),
+  ('bids_notice_last_on', 'null',
+   'Set by the worker: the Eastern date of the last "new classes open for you" run.');

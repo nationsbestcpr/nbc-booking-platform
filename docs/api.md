@@ -128,6 +128,28 @@ For a tool that keeps its own copy (the NBC Ops Hub sandbox loads these instead 
 | GET | `/api/v1/feeds/classes` | class.view | Every class in the window, cancelled ones too: courses with price and seats sold, seat limit, held and Enrollware seats, waiting list, Airtable location name, lead and helper instructors |
 | GET | `/api/v1/feeds/registrations` | student.view | Every seat in classes in the window (not unpaid holds): student, status, price, order total, paid, balance due, add-ons, notes. `since` (ISO time) = only seats changed since |
 | GET | `/api/v1/feeds/payments` | payment.view | Payments (card, invoice, manual) and refunds (negative), with the order's class and buyer; `from` / `to` = when the money moved |
+| GET | `/api/v1/feeds/bids` | teaching.coverage_view | Classes open for instructor requests, each with its class and every request (instructor, when, status, chosen, and the facts beside it: tier, reliability, HUB member, taught or pre-approved here, classes in the next 30 days, certification expiry). `status` = live (open and chosen; default), all, open, chosen, awarded, cancelled. Paged by offer |
+
+### Instructor bids
+
+Replaces Enrollware's instructor bidding. The booking app opens a lead offer for every published class with no
+instructor, and a helper offer for a full class at a two-instructor location; in a HUB city only that HUB's
+instructors see it for the first `bids_hub_first_days` (7). Instructors request in the portal (Open classes). The
+database decides who may request (a current certification for the course on the class date, a city they teach in,
+no other class or time off at that time) and who may choose (Operations: teaching.award for a lead,
+teaching.helper_assign for a helper, in the class's city).
+
+Airtable still decides who leads a class and the booking app never writes it: choosing a lead leaves the offer
+`chosen` until someone puts the name in Airtable's ASSIGN INSTRUCTOR; the next sync assigns them and the offer becomes
+`awarded`. A helper is assigned at once. Instructors are told through GHL (never by the booking app): the day's newly
+open classes, and the class they got.
+
+| Method | Path | Needs | What it does |
+|---|---|---|---|
+| POST | `/api/v1/class-offers/<id>/choose` | teaching.award (lead) or teaching.helper_assign (helper) | `{"request_id": n}`. Returns the offer's status and what to do next ("put <name> in ASSIGN INSTRUCTOR"). Choosing another request replaces a choice still waiting |
+| POST | `/api/v1/class-offers/<id>/unchoose` | teaching.award or teaching.helper_assign | Undo a choice still waiting for Airtable; the class is open for requests again |
+| POST | `/api/v1/class-offers/<id>/close` | teaching.post_offer | `{"reason": "…"}` (optional). Its requests close; it isn't opened again by itself |
+| POST | `/api/v1/classes/<id>/offers` | teaching.post_offer | `{"role": "lead" \| "co"}`: open a class for requests by hand (one closed earlier, or a helper slot before it's full) |
 
 Not in the API yet (fallback pages for the Superadmin): booking questions,
 add-ons, business settings, integrations and test data.

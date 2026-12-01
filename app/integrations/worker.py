@@ -4,7 +4,8 @@ The published app starts it beside the web server (scripts/replit-start.sh).
 Every few seconds it:
   * releases checkout holds that ran out (and expires their Stripe pages);
   * delivers due outbox jobs (GHL contacts/opportunities, Stripe expiry and refunds);
-  * runs the Airtable sync when the last one is older than AIRTABLE_SYNC_MINUTES (default 5).
+  * runs the Airtable sync when the last one is older than AIRTABLE_SYNC_MINUTES (default 5);
+  * opens and closes instructor bids and queues instructors' GHL notices (app/bidding.py).
 When it starts (every publish), it also loads the GHL pipeline's stage ids and
 runs a first Airtable sync straight away, so nothing has to be pressed on the
 Integrations page after publishing.
@@ -58,11 +59,12 @@ def tick() -> dict:
     """One pass. Each step is independent: one failing doesn't stop the others."""
     from . import airtable_sync, checkout, outbox
     done: dict = {}
-    from .. import waitlist
+    from .. import bidding, waitlist
     for name, step in (("holds_released", checkout.expire_holds),
                        ("waitlist", waitlist.tick),
                        ("jobs", lambda: {k: v for k, v in outbox.run_due().items() if v}),
-                       ("airtable", lambda: airtable_sync.run("schedule") if airtable_due() else None)):
+                       ("airtable", lambda: airtable_sync.run("schedule") if airtable_due() else None),
+                       ("bids", bidding.tick)):
         try:
             result = step()
             if result:

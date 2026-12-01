@@ -164,3 +164,187 @@ ALTER TABLE instructors
 -- 0012: instructors confirm their classes.
 ALTER TABLE assignments ADD COLUMN IF NOT EXISTS confirmed_at timestamptz;
 ALTER TABLE assignments ADD COLUMN IF NOT EXISTS confirmed_by_user_id bigint REFERENCES user_accounts (id);
+
+-- 0013: instructor bids (columns, constraints, index and rules on tables that already existed).
+ALTER TABLE class_offers ADD COLUMN IF NOT EXISTS chosen_request_id bigint;
+ALTER TABLE class_offers ADD COLUMN IF NOT EXISTS chosen_by_user_id bigint REFERENCES user_accounts (id);
+ALTER TABLE class_offers ADD COLUMN IF NOT EXISTS chosen_at timestamptz;
+ALTER TABLE class_offers ADD COLUMN IF NOT EXISTS closed_reason text;
+ALTER TABLE class_offer_requests ADD COLUMN IF NOT EXISTS awarded_notice_at timestamptz;
+ALTER TABLE class_offer_requests ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'class_offers_status_check'
+                    AND pg_get_constraintdef(oid) LIKE '%chosen%') THEN
+    ALTER TABLE class_offers DROP CONSTRAINT IF EXISTS class_offers_status_check;
+    ALTER TABLE class_offers ADD CONSTRAINT class_offers_status_check
+      CHECK (status IN ('open', 'chosen', 'awarded', 'cancelled'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'class_offer_requests_status_check'
+                    AND pg_get_constraintdef(oid) LIKE '%closed%') THEN
+    ALTER TABLE class_offer_requests DROP CONSTRAINT IF EXISTS class_offer_requests_status_check;
+    ALTER TABLE class_offer_requests ADD CONSTRAINT class_offer_requests_status_check
+      CHECK (status IN ('pending', 'chosen', 'awarded', 'declined', 'withdrawn', 'closed'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'class_offers_chosen_request_fkey') THEN
+    ALTER TABLE class_offers ADD CONSTRAINT class_offers_chosen_request_fkey
+      FOREIGN KEY (chosen_request_id) REFERENCES class_offer_requests (id);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'class_offers_chosen_complete') THEN
+    ALTER TABLE class_offers ADD CONSTRAINT class_offers_chosen_complete
+      CHECK (status <> 'chosen' OR (chosen_request_id IS NOT NULL AND chosen_by_user_id IS NOT NULL AND chosen_at IS NOT NULL));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'class_offers_closed_complete') THEN
+    ALTER TABLE class_offers ADD CONSTRAINT class_offers_closed_complete
+      CHECK (status IN ('open', 'chosen') OR closed_at IS NOT NULL);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'class_offers_one_open'
+                    AND indexdef LIKE '%chosen%') THEN
+    DROP INDEX IF EXISTS class_offers_one_open;
+    CREATE UNIQUE INDEX class_offers_one_open ON class_offers (session_id, role) WHERE status IN ('open', 'chosen');
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS class_offers_status_idx ON class_offers (status, opened_at);
+CREATE INDEX IF NOT EXISTS class_offer_requests_instructor_idx ON class_offer_requests (instructor_id, status);
+CREATE OR REPLACE FUNCTION bid_block_reason(p_instructor_id bigint, p_offer_id bigint, p_for_choice boolean DEFAULT false)
+RETURNS text LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  o class_offers%ROWTYPE;
+  s sessions%ROWTYPE;
+  i instructors%ROWTYPE;
+BEGIN
+  SELECT * INTO o FROM class_offers WHERE id = p_offer_id;
+  IF NOT FOUND OR o.status NOT IN ('open', 'chosen') OR (NOT p_for_choice AND o.status <> 'open') THEN
+    RETURN 'This class is no longer open for requests.';
+  END IF;
+  SELECT * INTO s FROM sessions WHERE id = o.session_id;
+  IF s.status <> 'scheduled' OR s.starts_at <= now() THEN
+    RETURN 'This class has started or is no longer on.';
+  END IF;
+  SELECT * INTO i FROM instructors WHERE id = p_instructor_id;
+  IF NOT FOUND OR i.status <> 'active' OR i.source_deleted_at IS NOT NULL
+     OR coalesce(i.removal_status, '') = 'Removed' THEN
+    RETURN 'Your instructor record isn''t active.';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM instructor_certs c
+                   JOIN cert_type_course_families ct ON ct.cert_type = c.cert_type
+                  WHERE c.instructor_id = i.id AND ct.course_family_id = s.course_family_id
+                    AND c.expires_on >= s.local_date) THEN
+    RETURN 'You need an instructor certification for this course that is current on the class date.';
+  END IF;
+  IF NOT (i.home_metro_id IS NOT DISTINCT FROM s.metro_id OR i.hub_metro_id IS NOT DISTINCT FROM s.metro_id
+          OR EXISTS (SELECT 1 FROM instructor_metros m WHERE m.instructor_id = i.id AND m.metro_id = s.metro_id)) THEN
+    RETURN 'This class is outside the cities you teach in.';
+  END IF;
+  IF NOT p_for_choice AND o.priority_until > now() AND i.hub_metro_id IS DISTINCT FROM s.metro_id THEN
+    RETURN 'For now this class is open to this city''s HUB instructors only (until '
+           || to_char(o.priority_until AT TIME ZONE s.time_zone, 'FMMon FMDD') || ').';
+  END IF;
+  IF EXISTS (SELECT 1 FROM assignments a
+              WHERE a.session_id = s.id AND a.instructor_id = i.id AND a.status = 'assigned') THEN
+    RETURN 'You already teach this class.';
+  END IF;
+  IF EXISTS (SELECT 1 FROM assignments a
+              WHERE a.instructor_id = i.id AND a.status = 'assigned' AND a.session_range && s.time_range) THEN
+    RETURN 'You already teach another class at that time.';
+  END IF;
+  IF EXISTS (SELECT 1 FROM time_off t WHERE t.instructor_id = i.id AND t.during && s.time_range) THEN
+    RETURN 'You''re away (time off) at that time.';
+  END IF;
+  RETURN NULL;
+END $$;
+
+-- A request is made (or made again after withdrawing) only when the instructor may request the class.
+CREATE OR REPLACE FUNCTION trg_bid_request_rules() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE why text;
+BEGIN
+  IF TG_OP = 'INSERT' AND NEW.status <> 'pending' THEN
+    RAISE EXCEPTION 'A new request starts as pending.' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.status = 'pending' AND (TG_OP = 'INSERT' OR OLD.status = 'withdrawn') THEN
+    why := bid_block_reason(NEW.instructor_id, NEW.class_offer_id, false);
+    IF why IS NOT NULL THEN
+      RAISE EXCEPTION '%', why USING ERRCODE = 'check_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS class_offer_requests_rules ON class_offer_requests;
+CREATE TRIGGER class_offer_requests_rules BEFORE INSERT OR UPDATE OF status ON class_offer_requests
+  FOR EACH ROW EXECUTE FUNCTION trg_bid_request_rules();
+
+-- Choosing: the request belongs to this offer and is still live, the instructor still qualifies, and the
+-- person choosing may approve who teaches (lead) or add helper instructors (co) in the class's city.
+CREATE OR REPLACE FUNCTION trg_bid_choice_rules() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  r class_offer_requests%ROWTYPE;
+  metro bigint;
+  why text;
+BEGIN
+  SELECT * INTO r FROM class_offer_requests WHERE id = NEW.chosen_request_id;
+  IF NOT FOUND OR r.class_offer_id <> NEW.id OR r.status NOT IN ('pending', 'chosen') THEN
+    RAISE EXCEPTION 'That request isn''t a live request for this class.' USING ERRCODE = 'check_violation';
+  END IF;
+  why := bid_block_reason(r.instructor_id, NEW.id, true);
+  IF why IS NOT NULL THEN
+    RAISE EXCEPTION 'This instructor can''t be chosen: %', why USING ERRCODE = 'check_violation';
+  END IF;
+  SELECT metro_id INTO metro FROM sessions WHERE id = NEW.session_id;
+  IF NOT user_has_permission(NEW.chosen_by_user_id,
+                             CASE NEW.role WHEN 'lead' THEN 'teaching.award' ELSE 'teaching.helper_assign' END,
+                             metro) THEN
+    RAISE EXCEPTION 'You can''t choose who teaches classes in this city.' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS class_offers_choice_rules ON class_offers;
+CREATE TRIGGER class_offers_choice_rules BEFORE UPDATE ON class_offers
+  FOR EACH ROW WHEN (NEW.status = 'chosen' AND (OLD.status <> 'chosen' OR NEW.chosen_request_id IS DISTINCT FROM OLD.chosen_request_id))
+  EXECUTE FUNCTION trg_bid_choice_rules();
+
+-- When an instructor is assigned to a class with an open or chosen offer for that role: if they requested it,
+-- their request is awarded and linked to the assignment (the others are declined); if they didn't, the offer
+-- closes (someone else got the class, e.g. named in Airtable).
+CREATE OR REPLACE FUNCTION trg_assignment_settles_offer() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  o class_offers%ROWTYPE;
+  r class_offer_requests%ROWTYPE;
+BEGIN
+  SELECT * INTO o FROM class_offers
+   WHERE session_id = NEW.session_id AND role = NEW.role AND status IN ('open', 'chosen') FOR NO KEY UPDATE;
+  IF NOT FOUND THEN
+    RETURN NEW;
+  END IF;
+  SELECT * INTO r FROM class_offer_requests
+   WHERE class_offer_id = o.id AND instructor_id = NEW.instructor_id AND status IN ('pending', 'chosen');
+  IF FOUND THEN
+    NEW.class_offer_request_id := coalesce(NEW.class_offer_request_id, r.id);
+    UPDATE class_offer_requests SET status = 'awarded', decided_at = now() WHERE id = r.id;
+    UPDATE class_offer_requests SET status = 'declined', decided_at = now()
+     WHERE class_offer_id = o.id AND id <> r.id AND status IN ('pending', 'chosen');
+    UPDATE class_offers SET status = 'awarded', chosen_request_id = r.id, chosen_at = coalesce(chosen_at, now()),
+                            closed_at = now(),
+                            closed_reason = CASE WHEN o.chosen_request_id = r.id THEN 'Awarded to the chosen instructor.'
+                                                 ELSE 'Awarded: the instructor who requested it was assigned.' END
+     WHERE id = o.id;
+  ELSE
+    UPDATE class_offer_requests SET status = 'closed', decided_at = now()
+     WHERE class_offer_id = o.id AND status IN ('pending', 'chosen');
+    UPDATE class_offers SET status = 'cancelled', closed_at = now(),
+                            closed_reason = 'Another instructor was assigned.'
+     WHERE id = o.id;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS assignments_settle_offer ON assignments;
+CREATE TRIGGER assignments_settle_offer BEFORE INSERT ON assignments
+  FOR EACH ROW WHEN (NEW.status = 'assigned')
+  EXECUTE FUNCTION trg_assignment_settles_offer();
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'class_offer_requests_set_updated_at') THEN
+    CREATE TRIGGER class_offer_requests_set_updated_at BEFORE UPDATE ON class_offer_requests
+      FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+  END IF;
+END $$;

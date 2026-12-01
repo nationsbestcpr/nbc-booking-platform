@@ -31,11 +31,17 @@ emails sent from the NBC sub-account's templates):
 Opportunity fields say who booked the seat (booked_by, booked_by_email,
 booking_type), its add-ons, and answers to booking questions mapped to a field.
 
+Instructors (instructor bids, 0013): the booking app sends no email itself. An
+instructor's contact (name, email, phone; tag nbc-instructor) gets:
+  nbc-instructor-open-classes   once a day, the classes newly open to them
+                                ({{contact.nbc_open_classes}}, {{contact.nbc_portal_link}});
+  nbc-instructor-class-awarded  the class they got ({{contact.nbc_awarded_class}}).
+Both are re-added each time so the GHL workflow runs again. Nothing else about
+instructors goes to GHL, and the old "Instructor" opportunity field stays empty.
+
 GHL is only for messaging, and data goes one way: the engine sends GHL what
 emails and texts need and never reads data back from it (looking up GHL's own
-contact and opportunity ids so nothing is duplicated is the only read). No
-instructor data goes to GHL: instructors live in Airtable and the booking
-engine, and the old "Instructor" opportunity field is no longer filled.
+contact and opportunity ids so nothing is duplicated is the only read).
 Incoming GHL webhooks (/webhooks/ghl) stay unbuilt.
 """
 
@@ -186,6 +192,10 @@ CONTACT_FIELD_KEYS = {
     # A waiting-list seat offer: the pay link and when it runs out (class's local time).
     "contact_offer_link": "contact.nbc_offer_link",
     "contact_offer_expires": "contact.nbc_offer_expires",
+    # Instructor bids (0013): the classes newly open to an instructor, the class they got, and their portal link.
+    "contact_open_classes": "contact.nbc_open_classes",
+    "contact_awarded_class": "contact.nbc_awarded_class",
+    "contact_portal_link": "contact.nbc_portal_link",
 }
 DEFAULT_TAGS = {"student": "nbc-student", "booked_self": "nbc-booked-self",
                 "booked_by_other": "nbc-booked-by-someone-else", "booker": "nbc-booker",
@@ -193,7 +203,9 @@ DEFAULT_TAGS = {"student": "nbc-student", "booked_self": "nbc-booked-self",
                 "payment_link": "nbc-send-payment-link", "class_moved": "nbc-class-moved", "waitlist": "nbc-waitlist",
                 "waitlist_offer": "nbc-waitlist-offer", "offer_expired": "nbc-offer-expired",
                 "waitlist_no_seat": "nbc-waitlist-no-seat",
-                "course_prefix": "nbc-course-", "city_prefix": "nbc-city-", "addon_prefix": "nbc-addon-"}
+                "course_prefix": "nbc-course-", "city_prefix": "nbc-city-", "addon_prefix": "nbc-addon-",
+                "instructor": "nbc-instructor", "instructor_open_classes": "nbc-instructor-open-classes",
+                "instructor_class_awarded": "nbc-instructor-class-awarded"}
 
 
 def load_custom_fields() -> dict:
@@ -237,6 +249,8 @@ FIELD_NAMES = {
     "contact_invite_link": "NBC Invite Link", "contact_booked_by": "NBC Booked By",
     "contact_payment_link": "NBC Payment Link", "contact_payment_amount": "NBC Payment Amount",
     "contact_offer_link": "NBC Offer Link", "contact_offer_expires": "NBC Offer Expires",
+    "contact_open_classes": "NBC Open Classes", "contact_awarded_class": "NBC Awarded Class",
+    "contact_portal_link": "NBC Portal Link",
 }
 
 
@@ -712,3 +726,99 @@ def waitlist_notice(job: dict) -> None:
             stage = _stage("cancelled")
             _call("PUT", f"/opportunities/{entry['ghl_opportunity_id']}", json_body={
                 "pipelineId": stage["pipeline_id"], "pipelineStageId": stage["stage_id"], "status": "open"})
+
+
+# --- Instructor bids (0013) --------------------------------------------------------------------
+
+def _instructor(instructor_id: int) -> dict | None:
+    with db.engine().connect() as conn:
+        row = conn.execute(text("""SELECT id, first_name, last_name, email, phone_e164, status FROM instructors
+                                    WHERE id = :i"""), {"i": instructor_id}).mappings().first()
+    return dict(row) if row else None
+
+
+def _portal_link() -> str:
+    from flask import current_app
+    return (current_app.config.get("PUBLIC_BASE_URL", "").rstrip("/") or "http://localhost:5000") + "/teach/open-classes"
+
+
+def class_line(c: dict) -> str:
+    """'Sat, Jan 16 · 9 am-1 pm · First Aid / CPR / AED · Henrico (Three Chopt), Richmond · Lead instructor'"""
+    from ..filters import class_date, class_time
+    role = {"lead": "Lead instructor", "co": "Helper instructor"}.get(c["role"], c["role"])
+    day = class_date(c["starts_at"], c["time_zone"]).rsplit(",", 1)[0]
+    return " · ".join([day, class_time(c["starts_at"], c["ends_at"], c["time_zone"]), c["course_name"],
+                       f"{c['site_name']}, {c['city_name']}", role])
+
+
+_OFFER_CLASS = """SELECT o.id, o.role, o.status, s.starts_at, s.ends_at, s.time_zone, cf.name AS course_name,
+                         si.name AS site_name, m.name AS city_name
+                    FROM class_offers o JOIN sessions s ON s.id = o.session_id
+                    JOIN course_families cf ON cf.id = s.course_family_id JOIN sites si ON si.id = s.site_id
+                    JOIN metros m ON m.id = s.metro_id"""
+
+
+@handler("ghl", "instructor_open_classes")
+def instructor_open_classes(job: dict) -> None:
+    """The day's classes newly open to an instructor: the list and the portal link on their contact, then the tag
+    (a GHL workflow emails them). Classes closed since the notice was queued are left out."""
+    p = job["payload"]
+    person = _instructor(p["instructor_id"])
+    if person is None or not person["email"] or person["status"] != "active":
+        return
+    with db.engine().connect() as conn:
+        rows = conn.execute(text(_OFFER_CLASS + " WHERE o.id = ANY(:ids) AND o.status = 'open' ORDER BY s.starts_at"),
+                            {"ids": p["offer_ids"]}).mappings().all()
+    if not rows:
+        return
+    ids = _field_ids()
+    if not ids.get("contact_open_classes"):
+        raise IntegrationError("GHL: no contact field for the open classes list. Press “Create missing fields in GHL” "
+                               "on the Integrations page (it adds NBC Open Classes and NBC Portal Link), then Retry.",
+                               retry=False)
+    contact_id, _ = upsert_contact(person["first_name"], person["last_name"], person["email"], person["phone_e164"])
+    lines = [class_line(dict(r)) for r in rows]
+    set_contact_fields(contact_id, {"contact_open_classes": "\n".join(lines)[:2900],
+                                    "contact_portal_link": _portal_link()})
+    t = tags()
+    add_tags(contact_id, [t["instructor"]])
+    _retag(contact_id, t["instructor_open_classes"])
+    with db.transaction() as conn:
+        conn.execute(text("""
+            INSERT INTO notifications (kind, audience, channel, provider, recipient, subject_type, subject_id,
+                                       dedupe_key, status, sent_at)
+            VALUES ('instructor_open_classes', 'instructor', 'email', 'ghl', :to, 'instructor', :i, :k, 'sent', now())
+            ON CONFLICT (dedupe_key) DO NOTHING
+        """), {"to": person["email"], "i": person["id"], "k": f"ghl:{job.get('idempotency_key') or job.get('id')}"})
+
+
+@handler("ghl", "instructor_class_awarded")
+def instructor_class_awarded(job: dict) -> None:
+    """The instructor got the class they requested: the class on their contact, then the tag."""
+    with db.engine().connect() as conn:
+        r = conn.execute(text("""SELECT r.id, r.status, r.instructor_id, r.class_offer_id FROM class_offer_requests r
+                                  WHERE r.id = :r"""), {"r": job["payload"]["request_id"]}).mappings().first()
+        cls = conn.execute(text(_OFFER_CLASS + " WHERE o.id = :o"), {"o": r["class_offer_id"]}).mappings().first() if r else None
+    if r is None or r["status"] != "awarded" or cls is None:
+        return
+    person = _instructor(r["instructor_id"])
+    if person is None or not person["email"]:
+        return
+    ids = _field_ids()
+    if not ids.get("contact_awarded_class"):
+        raise IntegrationError("GHL: no contact field for the awarded class. Press “Create missing fields in GHL” on "
+                               "the Integrations page (it adds NBC Awarded Class), then Retry.", retry=False)
+    contact_id, _ = upsert_contact(person["first_name"], person["last_name"], person["email"], person["phone_e164"])
+    set_contact_fields(contact_id, {"contact_awarded_class": class_line(dict(cls)),
+                                    "contact_portal_link": _portal_link().replace("/open-classes", "")})
+    t = tags()
+    add_tags(contact_id, [t["instructor"]])
+    _retag(contact_id, t["instructor_class_awarded"])
+    with db.transaction() as conn:
+        conn.execute(text("""
+            INSERT INTO notifications (kind, audience, channel, provider, recipient, subject_type, subject_id,
+                                       dedupe_key, status, sent_at)
+            VALUES ('instructor_class_awarded', 'instructor', 'email', 'ghl', :to, 'class_offer_request', :r, :k,
+                    'sent', now())
+            ON CONFLICT (dedupe_key) DO NOTHING
+        """), {"to": person["email"], "r": r["id"], "k": f"bids-awarded:{r['id']}"})

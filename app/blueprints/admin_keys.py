@@ -20,6 +20,7 @@ DESK_PERMISSIONS = [
     "booking.create_phone", "booking.create_invoice", "booking.transfer", "booking.transfer_bulk",
     "booking.cancel", "booking.attendance", "refund.issue", "refund.approve_large", "class.capacity_override",
     "waitlist.view", "waitlist.manage", "instructor.view", "instructor.requests", "teaching.coverage_view",
+    "teaching.post_offer", "teaching.award", "teaching.helper_assign",       # the Bidding & Assignments desk
     "pay.view_all",
 ]
 

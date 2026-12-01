@@ -31,7 +31,7 @@ from flask import Blueprint, Response, abort, g, jsonify, request
 from sqlalchemy import text
 from werkzeug.exceptions import HTTPException
 
-from .. import apikeys, attendance, audit, auth, db, desk, instructor_portal, refunds, waitlist
+from .. import apikeys, attendance, audit, auth, bidding, db, desk, instructor_portal, refunds, waitlist
 from . import console
 
 bp = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -907,6 +907,78 @@ def instructor_request_close(request_id: int):
         """), {"o": outcome, "u": auth.current_user().id, "n": note, "r": request_id})
         audit.record(conn, f"instructor_request.{outcome}", "instructor_request", request_id, after={"note": note})
     return ok({"id": request_id, "status": outcome})
+
+
+# --- Instructor bids (0013) -------------------------------------------------------------------
+
+def _offer_in_my_cities(offer_id: int, permission: str):
+    row = db.fetch_one("""SELECT o.id, o.role, s.metro_id FROM class_offers o JOIN sessions s ON s.id = o.session_id
+                           WHERE o.id = :o""", o=offer_id)
+    if row is None or not auth.current_user().can(permission, row["metro_id"]):
+        return None
+    return row
+
+
+@bp.post("/class-offers/<int:offer_id>/choose")
+@needs("teaching.award", "teaching.helper_assign")
+def class_offer_choose(offer_id: int):
+    """Choose who teaches: {"request_id": n}. A lead waits for Airtable (put the name in ASSIGN INSTRUCTOR; the
+    next sync assigns them and awards the offer). A helper is assigned at once. Choosing another request replaces
+    a choice still waiting."""
+    row = _offer_in_my_cities(offer_id, "teaching.coverage_view")
+    if row is None:
+        return refuse(404, "No such offer.")
+    rid = body().get("request_id")
+    if not isinstance(rid, int):
+        return refuse(400, "Send request_id (a number from /feeds/bids).")
+    try:
+        return ok(bidding.choose(offer_id, rid))
+    except bidding.BidError as exc:
+        return refuse(403 if "can't choose who teaches" in str(exc) else 400, str(exc))
+
+
+@bp.post("/class-offers/<int:offer_id>/unchoose")
+@needs("teaching.award", "teaching.helper_assign")
+def class_offer_unchoose(offer_id: int):
+    """Undo a choice still waiting for Airtable: the class is open for requests again."""
+    row = _offer_in_my_cities(offer_id, "teaching.award" if _role_of(offer_id) == "lead" else "teaching.helper_assign")
+    if row is None:
+        return refuse(404, "No such offer.")
+    try:
+        return ok(bidding.unchoose(offer_id))
+    except bidding.BidError as exc:
+        return refuse(400, str(exc))
+
+
+def _role_of(offer_id: int) -> str | None:
+    return db.fetch_value("SELECT role FROM class_offers WHERE id = :o", o=offer_id)
+
+
+@bp.post("/class-offers/<int:offer_id>/close")
+@needs("teaching.post_offer")
+def class_offer_close(offer_id: int):
+    """Close an offer: {"reason": "…"} (optional). Its requests close; it isn't opened again by itself."""
+    if _offer_in_my_cities(offer_id, "teaching.post_offer") is None:
+        return refuse(404, "No such offer.")
+    try:
+        return ok(bidding.close(offer_id, str(body().get("reason") or "")))
+    except bidding.BidError as exc:
+        return refuse(400, str(exc))
+
+
+@bp.post("/classes/<public_id>/offers")
+@needs("teaching.post_offer")
+def class_offer_open(public_id: str):
+    """Open a class for requests by hand: {"role": "lead" | "co"} (e.g. one closed earlier, or a helper slot
+    before the class is full)."""
+    metro = db.fetch_value("SELECT metro_id FROM sessions WHERE public_id = CAST(:p AS uuid)", p=public_id) \
+        if re.fullmatch(r"[0-9a-fA-F-]{36}", public_id or "") else None
+    if metro is None or not auth.current_user().can("teaching.post_offer", metro):
+        return refuse(404, "No such class.")
+    try:
+        return ok(bidding.open_by_hand(public_id, str(body().get("role") or "")), status=201)
+    except bidding.BidError as exc:
+        return refuse(400, str(exc))
 
 
 @bp.get("/log")

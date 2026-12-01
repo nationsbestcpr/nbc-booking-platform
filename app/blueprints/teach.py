@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 
-from .. import areas, attendance, auth, db, instructor_portal as portal
+from .. import areas, attendance, auth, bidding, db, instructor_portal as portal
 
 bp = Blueprint("teach", __name__, url_prefix="/teach")
 
@@ -36,10 +36,12 @@ def home():
               FROM instructor_certs WHERE instructor_id = :iid ORDER BY expires_on
         """, iid=instructor["id"])
         requests_ = portal.my_requests(instructor["id"])
+    open_count = len(bidding.open_for(instructor["id"])) if instructor and user.has_permission("own.offers_request") else 0
     to_confirm = [c for c in classes if c["assignment_status"] == "assigned" and not c["confirmed_at"]
                   and not c["notice"] and c["days_away"] <= window]
     return render_template("teach/home.html", instructor=instructor, classes=classes, certs=certs,
                            recent=recent, to_confirm=to_confirm, requests=requests_, window=window,
+                           open_count=open_count,
                            tabs=areas.tabs_for(user))
 
 
@@ -149,6 +151,47 @@ def request_withdraw(request_id: int):
     except portal.PortalError as exc:
         flash(str(exc), "error")
     return redirect(request.form.get("back") or url_for("teach.home"))
+
+
+# --- Open classes: requesting classes (instructor bids, 0013) ----------------------------------------
+
+@bp.get("/open-classes")
+@auth.permission_required("own.offers_request")
+def open_classes():
+    """Classes open for requests that this instructor qualifies for, and what became of their requests."""
+    iid = _my_instructor_id()
+    offers = bidding.open_for(iid) if iid else []
+    return render_template("teach/open_classes.html", linked=iid is not None, offers=offers,
+                           bids=bidding.my_bids(iid) if iid else [], hub_only=bidding.hub_only_count(iid) if iid else 0,
+                           roles=bidding.ROLE_LABEL, tabs=areas.tabs_for(auth.current_user()))
+
+
+@bp.post("/open-classes/<int:offer_id>/request")
+@auth.permission_required("own.offers_request")
+def open_class_request(offer_id: int):
+    iid = _my_instructor_id()
+    if not iid:
+        abort(404)
+    try:
+        bidding.request_class(iid, offer_id)
+        flash("Requested. NBC chooses who teaches each class; you'll see the answer here and by email.", "ok")
+    except bidding.BidError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("teach.open_classes"))
+
+
+@bp.post("/bids/<int:request_id>/withdraw")
+@auth.permission_required("own.offers_request")
+def bid_withdraw(request_id: int):
+    iid = _my_instructor_id()
+    if not iid:
+        abort(404)
+    try:
+        bidding.withdraw(iid, request_id)
+        flash("Your request is withdrawn.", "ok")
+    except bidding.BidError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("teach.open_classes"))
 
 
 @bp.route("/availability", methods=["GET", "POST"])
