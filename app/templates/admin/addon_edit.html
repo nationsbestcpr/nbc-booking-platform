@@ -26,6 +26,12 @@
         <div class="yes-no"><label><input type="radio" name="show_on_booking_page" value="yes"{{ ' checked' if a.show_on_booking_page }}> Shown</label>
           <label><input type="radio" name="show_on_booking_page" value="no"{{ ' checked' if not a.show_on_booking_page }}> Hidden</label></div></fieldset>
     </div>
+    {% if shipping_on %}
+    <fieldset class="field"><legend>Posted to the customer?</legend>
+      <div class="yes-no"><label><input type="radio" name="ships" value="yes"{{ ' checked' if a.ships }}> Yes, we ship it</label>
+        <label><input type="radio" name="ships" value="no"{{ ' checked' if not a.ships }}> No</label></div>
+      <span class="hint">A kit or supplies: the booking page asks where to send it, and it shows on the Ops Hub's kits list until it's marked shipped. Test site only for now.</span></fieldset>
+    {% else %}<input type="hidden" name="ships" value="{{ 'yes' if a.ships else 'no' }}">{% endif %}
     <fieldset class="field"><legend>Courses</legend>
       <div class="check-row">{% for c in courses %}<label><input type="checkbox" name="courses" value="{{ c.id }}"{{ ' checked' if c.id in chosen }}> {{ c.name }}</label>{% endfor %}</div>
       <span class="hint">Leave all unticked to offer it with every course.</span></fieldset>

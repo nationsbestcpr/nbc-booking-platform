@@ -21,6 +21,7 @@ DESK_PERMISSIONS = [
     "booking.cancel", "booking.attendance", "refund.issue", "refund.approve_large", "class.capacity_override",
     "waitlist.view", "waitlist.manage", "instructor.view", "instructor.requests", "teaching.coverage_view",
     "teaching.post_offer", "teaching.award", "teaching.helper_assign",       # the Bidding & Assignments desk
+    "class.red_cross_number", "shipping.manage", "payment.charge_saved_card", "pay.adjust",   # replacing Enrollware
     "pay.view_all",
 ]
 

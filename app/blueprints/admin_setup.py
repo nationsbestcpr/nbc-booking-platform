@@ -181,7 +181,7 @@ def _addon_form(form) -> tuple[dict, dict]:
     a = {"name": " ".join(form.get("name", "").split())[:120],
          "description": form.get("description", "").strip()[:300] or None,
          "per": form.get("per", "seat"), "show_on_booking_page": form.get("show_on_booking_page") == "yes",
-         "sort_order": _int(form.get("sort_order"))}
+         "sort_order": _int(form.get("sort_order")), "ships": form.get("ships") == "yes"}
     a["code"] = re.sub(r"[^a-z0-9]+", "-", (form.get("code") or a["name"]).lower()).strip("-")[:60]
     errors = {}
     raw = form.get("price", "").strip().replace(",", "").lstrip("$")
@@ -212,7 +212,7 @@ def addon_edit(aid: int | None = None):
         "SELECT course_family_id FROM addon_courses WHERE addon_id = :i", i=aid)] if aid else []
     errors: dict[str, str] = {}
     a = dict(current) if current else {"per": "seat", "show_on_booking_page": False, "sort_order": 0,
-                                       "price_cents": None}
+                                       "price_cents": None, "ships": False}
     if request.method == "POST":
         a, errors = _addon_form(request.form)
         chosen = _courses_from(request.form)
@@ -227,15 +227,15 @@ def addon_edit(aid: int | None = None):
                     conn.execute(text("""
                         UPDATE addons SET code = :code, name = :name, description = :description,
                                price_cents = :price_cents, per = :per, show_on_booking_page = :show_on_booking_page,
-                               sort_order = :sort_order, updated_by_user_id = :u
+                               sort_order = :sort_order, ships = :ships, updated_by_user_id = :u
                          WHERE id = :id
                     """), {**params, "id": aid})
                 else:
                     aid = conn.execute(text("""
                         INSERT INTO addons (code, name, description, price_cents, per, show_on_booking_page,
-                                            sort_order, created_by_user_id, updated_by_user_id)
+                                            sort_order, ships, created_by_user_id, updated_by_user_id)
                         VALUES (:code, :name, :description, :price_cents, :per, :show_on_booking_page, :sort_order,
-                                :u, :u)
+                                :ships, :u, :u)
                         RETURNING id
                     """), params).scalar_one()
                 _set_courses(conn, "addon_courses", "addon_id", aid, chosen)
@@ -244,8 +244,9 @@ def addon_edit(aid: int | None = None):
             flash(f"Saved: {a['name']}. " + ("Booking pages show it now." if a["show_on_booking_page"]
                                               else "It's hidden from booking pages until you show it."), "ok")
             return redirect(url_for("admin.addons"))
+    from ..features import replacing_enrollware
     return render_template("admin/addon_edit.html", a=a, chosen=chosen, errors=errors, editing=bool(current),
-                           **_ctx()), (400 if errors else 200)
+                           shipping_on=replacing_enrollware(), **_ctx()), (400 if errors else 200)
 
 
 @bp.post("/addons/<int:aid>/switch")

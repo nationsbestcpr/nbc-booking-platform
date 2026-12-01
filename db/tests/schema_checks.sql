@@ -829,5 +829,31 @@ SELECT pg_temp.expect_error($q$UPDATE class_offer_requests r SET status = 'pendi
 SELECT pg_temp.expect_error($q$UPDATE class_offers SET status = 'awarded' WHERE session_id = (SELECT b3 FROM b13)$q$,
   '23514', 'a closed offer records when it closed');
 
+-- 0014: replacing Enrollware for the Ops Hub.
+SELECT pg_temp.check((SELECT count(*) = 4 FROM permissions WHERE code IN ('class.red_cross_number', 'shipping.manage',
+                                                                       'payment.charge_saved_card', 'pay.adjust')),
+  'the four permissions for replacing Enrollware exist');
+SELECT pg_temp.check(user_has_permission((SELECT id FROM user_accounts WHERE email = 'ops@example.test'), 'pay.adjust')
+                     AND NOT EXISTS (SELECT 1 FROM role_permissions WHERE role_code = 'customer_service'
+                                       AND permission_code = 'pay.adjust'),
+  'operations adds extra pay; customer service doesn''t');
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM role_permissions WHERE role_code = 'customer_service'
+                               AND permission_code = 'shipping.manage'),
+  'customer service marks kits shipped');
+UPDATE sessions SET red_cross_class_numbers = ARRAY['CLS 1'] WHERE id = (SELECT b1 FROM b13);
+SELECT pg_temp.check((SELECT red_cross_class_numbers = ARRAY['CLS 1'] FROM sessions WHERE id = (SELECT b1 FROM b13)),
+  'a class keeps its Red Cross class numbers');
+SELECT pg_temp.expect_error($q$INSERT INTO pay_adjustments (instructor_id, kind, amount_cents, reason, created_by_user_id)
+                               SELECT lead, 'extra_pay', 0, 'nothing', ops FROM b13$q$,
+  '23514', 'extra pay is never $0');
+SELECT pg_temp.expect_error($q$INSERT INTO pay_adjustments (instructor_id, kind, amount_cents, reason, status, created_by_user_id)
+                               SELECT lead, 'extra_pay', 500, 'travel', 'paid', ops FROM b13$q$,
+  '23514', 'extra pay marked paid records when');
+INSERT INTO pay_adjustments (instructor_id, session_id, kind, amount_cents, reason, created_by_user_id)
+SELECT lead, b2, 'travel', 4000, 'Chicago extra pay', ops FROM b13;
+SELECT pg_temp.expect_error($q$INSERT INTO payment_disputes (stripe_dispute_id, amount_cents, status, livemode, raw)
+                               VALUES ('dp_1', 100, 'needs_response', false, '{}'), ('dp_1', 100, 'needs_response', false, '{}')$q$,
+  '23505', 'a Stripe dispute is kept once');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

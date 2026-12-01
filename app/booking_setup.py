@@ -54,7 +54,7 @@ def questions_for(session: Mapping) -> dict[str, list[dict]]:
 
 def addons_for(session: Mapping) -> dict[str, list[dict]]:
     rows = db.fetch_all("""
-        SELECT a.id, a.code, a.name, a.description, a.price_cents, a.per
+        SELECT a.id, a.code, a.name, a.description, a.price_cents, a.per, a.ships
           FROM addons a
          WHERE a.show_on_booking_page
            AND (NOT EXISTS (SELECT 1 FROM addon_courses c WHERE c.addon_id = a.id)

@@ -161,6 +161,29 @@
           </div>
           {% endif %}
 
+          {% if ship_on %}
+          <fieldset class="ship-to" aria-describedby="ship-hint">
+            <legend><h2 style="margin:0">Where to send the kit</h2></legend>
+            <p class="small muted" id="ship-hint">Only needed if you add a kit or supplies above. We post it before class.</p>
+            <div class="field"><label for="ship_name">Name on the package</label>
+              <input type="text" id="ship_name" name="ship_name" value="{{ form.ship_name or '' }}" autocomplete="shipping name" maxlength="120"></div>
+            <div class="field"><label for="ship_line1">Street address</label>
+              <input type="text" id="ship_line1" name="ship_line1" value="{{ form.ship_line1 or '' }}" autocomplete="shipping address-line1" maxlength="120"></div>
+            <div class="field"><label for="ship_line2">Apartment, suite <span class="muted">(optional)</span></label>
+              <input type="text" id="ship_line2" name="ship_line2" value="{{ form.ship_line2 or '' }}" autocomplete="shipping address-line2" maxlength="120"></div>
+            <div class="row-2">
+              <div class="field"><label for="ship_city">City</label>
+                <input type="text" id="ship_city" name="ship_city" value="{{ form.ship_city or '' }}" autocomplete="shipping address-level2" maxlength="120"></div>
+              <div class="row-2">
+                <div class="field"><label for="ship_state">State</label>
+                  <input type="text" id="ship_state" name="ship_state" value="{{ form.ship_state or '' }}" autocomplete="shipping address-level1" maxlength="2" placeholder="VA"></div>
+                <div class="field"><label for="ship_zip">ZIP</label>
+                  <input type="text" inputmode="numeric" id="ship_zip" name="ship_zip" value="{{ form.ship_zip or '' }}" autocomplete="shipping postal-code" maxlength="10"></div>
+              </div>
+            </div>
+          </fieldset>
+          {% endif %}
+
           <div class="total-bar" aria-live="polite">
             <span>Total</span>
             <strong class="num" id="book-total" data-seats="{{ seats }}">{{ (s.offers[0].price_cents * seats)|money if s.offers else '' }}</strong>
@@ -171,6 +194,7 @@
           <button class="pill red" type="submit" style="align-self:flex-start">Book (test, no payment) <span class="arrow" aria-hidden="true">→</span></button>
           {% else %}
           <p class="small muted">Nothing is held yet. When you press Continue, your seat{{ 's are' if seats > 1 }} held for 15 minutes while you pay on Stripe's secure page.</p>
+          {% if card_note %}<p class="small muted">Stripe keeps your card (NBC never sees the number), so if you change to a class that costs more, we can charge the difference without sending you a new payment page.</p>{% endif %}
           <button class="pill red" type="submit" style="align-self:flex-start">Continue to payment <span class="arrow" aria-hidden="true">→</span></button>
           {% endif %}
         </div>

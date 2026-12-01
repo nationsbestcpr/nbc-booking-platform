@@ -151,6 +151,29 @@ open classes, and the class they got.
 | POST | `/api/v1/class-offers/<id>/close` | teaching.post_offer | `{"reason": "…"}` (optional). Its requests close; it isn't opened again by itself |
 | POST | `/api/v1/classes/<id>/offers` | teaching.post_offer | `{"role": "lead" \| "co"}`: open a class for requests by hand (one closed earlier, or a helper slot before it's full) |
 
+### Replacing Enrollware for the Ops Hub (test site only for now)
+
+What the Ops Hub still read from or wrote to Enrollware (migration 0014, 12/2). **Switched on on the test site and
+local copies only** (`app/features.py`): on the live site these answer 404 until `REPLACING_ENROLLWARE=1` is set there.
+
+| Method | Path | Needs | What it does |
+|---|---|---|---|
+| PUT | `/api/v1/classes/<id>/red-cross-numbers` | class.red_cross_number | `{"numbers": ["CLS …"]}`: the class's Red Cross class number(s) (`[]` clears). The classes feed returns `red_cross_class_numbers` |
+| POST | `/api/v1/red-cross-numbers` | class.red_cross_number | `{"classes": [{"class_id", "numbers"}]}` (up to 2000): the hub's nightly match against the Red Cross class list. Unknown classes are listed, not fatal |
+| GET | `/api/v1/shipments` | student.view | Kits and supplies to post (paid): `status` to_ship (default) \| shipped \| all; address, item, booking, class. Paged |
+| POST | `/api/v1/shipments/<id>/shipped` | shipping.manage | `{"tracking_number", "carrier", "shipped_on"}` (replaces Enrollware's Delivery / Date Shipped / Tracking #) |
+| POST | `/api/v1/shipments/<id>/address` | shipping.manage | Fix the address before it goes (`ship_name`, `ship_line1`, `ship_line2`, `ship_city`, `ship_state`, `ship_zip`) |
+| GET | `/api/v1/bookings/<id>/saved-card` | payment.view | The card saved at checkout (brand, last 4) and what it could pay now |
+| POST | `/api/v1/bookings/<id>/charge-saved-card` | payment.charge_saved_card | Charge the saved card for what the booking owes (a class change's price difference, or its own unpaid order): `{"order": n}` optional. 402 when the bank refuses |
+| GET | `/api/v1/disputes` | payment.view | Card disputes (chargebacks) from Stripe: `status` open (default) \| closed \| all, with the payment, buyer and bookings (class, attendance) for the evidence. Paged |
+| GET | `/api/v1/feeds/pay` | pay.view_all | Each class's instructor pay record and every extra pay line, `from` / `to`. Paged |
+| POST | `/api/v1/pay-adjustments` | pay.adjust | Extra pay (the hub's Special Pay): `{"instructor_id", "class_id" (optional), "kind" (extra_pay \| travel \| helper \| correction \| other), "amount_cents", "reason"}` |
+| POST | `/api/v1/pay-adjustments/<id>/paid` or `/void` | pay.adjust | Mark an extra pay line paid (it's in a pay run) or void |
+
+Also on the test site: an add-on marked **ships** (Admin → Add-ons) makes the booking page ask where to send it; the
+registrations feed shows each add-on's `shipping`. Checkout saves the card with Stripe (`setup_future_usage`), and
+Stripe's `charge.dispute.*` webhooks are kept in `payment_disputes` and flag the payment `disputed`.
+
 Not in the API yet (fallback pages for the Superadmin): booking questions,
 add-ons, business settings, integrations and test data.
 

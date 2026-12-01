@@ -70,10 +70,14 @@ def _extras(s: dict) -> dict:
 def _render(s: dict, *, seats: int, form, buyer: dict, error: str | None, product_id, status: int = 200,
             wl_form=None, wl_error: str | None = None):
     from .. import waitlist
+    from ..features import replacing_enrollware
+    extras = _extras(s)
+    ship_on = replacing_enrollware() and any(a.get("ships") for a in extras["addons"]["seat"] + extras["addons"]["booking"])
     return render_template("public/book.html", s=s, seats=seats, form=form, buyer=buyer, error=error,
+                           ship_on=ship_on, card_note=replacing_enrollware(),
                            product_id=product_id, online=checkout.online_booking(),
                            testing=checkout.test_checkout(), wait=waitlist.terms(s), wl_form=wl_form or {},
-                           wl_error=wl_error, **_extras(s)), status
+                           wl_error=wl_error, **extras), status
 
 
 @bp.get("/<public_id>")
@@ -143,13 +147,25 @@ def submit(public_id: str):
             booking_answers, error = booking_setup.read_answers(f, extras["questions"]["booking"], "b",
                                                                 "About this booking")
     product_id = f.get("product_id", type=int)
+    ship_to = None
+    booking_addon_ids = booking_setup.read_addons(f, extras["addons"]["booking"], "b")
+    if not error:
+        from .. import replacing
+        from ..features import replacing_enrollware
+        shipped = {a["id"] for a in extras["addons"]["seat"] + extras["addons"]["booking"] if a.get("ships")}
+        if replacing_enrollware() and (shipped & {aid for a in attendees for aid in a.addon_ids}
+                                       or shipped & set(booking_addon_ids)):
+            try:
+                ship_to = replacing.read_address(f)
+            except replacing.ReplacingError as exc:
+                error = f"Where to send the kit: {exc}"
     if not error:
         try:
             url = checkout.start(session_public_id=public_id, product_id=product_id or 0, buyer=me,
                                  attendees=attendees, base_url=_base_url(), buyer_user_id=user.id,
                                  client_ip=request.remote_addr, user_agent=request.headers.get("User-Agent"),
-                                 booking_answers=booking_answers,
-                                 booking_addon_ids=booking_setup.read_addons(f, extras["addons"]["booking"], "b"))
+                                 booking_answers=booking_answers, booking_addon_ids=booking_addon_ids,
+                                 ship_to=ship_to)
             return redirect(url, code=303)
         except checkout.BookingError as exc:
             error = str(exc)

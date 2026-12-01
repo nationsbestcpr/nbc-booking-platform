@@ -62,7 +62,7 @@ def _call(method: str, path: str, data: Any = None, *, idempotency_key: str | No
 
 def create_checkout_session(*, order_public_id: str, hold_public_id: str | None, line_items: list[dict],
                             customer_email: str, expires_at: int, success_url: str, cancel_url: str,
-                            allow_codes: bool = True) -> dict:
+                            allow_codes: bool = True, save_card: bool = False) -> dict:
     """line_items: [{name, description, unit_amount_cents, quantity}] (seats, a friend's seat, add-ons).
     hold_public_id is None for a page that collects money without holding a seat (a transfer's price
     difference); discount codes are off there (allow_codes=False)."""
@@ -83,7 +83,7 @@ def create_checkout_session(*, order_public_id: str, hold_public_id: str | None,
     data += [
         ("allow_promotion_codes", "true" if allow_codes else "false"),
         ("customer_email", customer_email),
-        ("customer_creation", "if_required"),
+        ("customer_creation", "always" if save_card else "if_required"),
         ("expires_at", str(expires_at)),
         ("success_url", success_url),
         ("cancel_url", cancel_url),
@@ -93,6 +93,9 @@ def create_checkout_session(*, order_public_id: str, hold_public_id: str | None,
         ("payment_intent_data[metadata][order]", order_public_id),
         ("payment_intent_data[description]", summary[:1000]),
     ]
+    if save_card:
+        # The card is kept at Stripe for a later price difference (Checkout tells the customer); app/replacing.py.
+        data.append(("payment_intent_data[setup_future_usage]", "off_session"))
     return _call("POST", "checkout/sessions", data,
                  idempotency_key=f"checkout-{hold_public_id or 'order-' + order_public_id}")
 

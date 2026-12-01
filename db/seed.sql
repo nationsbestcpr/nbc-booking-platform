@@ -77,6 +77,7 @@ INSERT INTO permissions (code, area, description, own_records_only) VALUES
   ('class.roster_export',      'Classes',     'Export a class list for the Red Cross', false),
   ('class.capacity_override',  'Classes',     'Add seats beyond a class''s limit (with a reason)', false),
   ('class.sync_now',           'Classes',     'Pull a class from the planning spreadsheet right now', false),
+  ('class.red_cross_number',   'Classes',     'Record a class''s Red Cross class number (CLS)', false),
   -- Students and bookings
   ('student.view',             'Students',    'Find students; see their bookings, payments, transfers, notes and messages', false),
   ('student.edit',             'Students',    'Fix a student''s name, email or phone; resend the confirmation', false),
@@ -87,10 +88,12 @@ INSERT INTO permissions (code, area, description, own_records_only) VALUES
   ('booking.transfer_bulk',    'Bookings',    'Move all students of a cancelled class, or send pick-a-date links', false),
   ('booking.cancel',           'Bookings',    'Cancel a booking', false),
   ('booking.attendance',       'Bookings',    'Check students in and mark Complete / No Show on any class', false),
+  ('shipping.manage',          'Bookings',    'Mark kits and supplies shipped, with tracking; fix a shipping address', false),
   -- Money
   ('payment.view',             'Money',       'See payments and refunds', false),
   ('refund.issue',             'Money',       'Refund within the written policy, below the large-refund threshold', false),
   ('refund.approve_large',     'Money',       'Approve refunds above the large-refund threshold', false),
+  ('payment.charge_saved_card', 'Money',      'Charge the card a customer saved at checkout (a price difference)', false),
   -- Waiting lists
   ('waitlist.view',            'Waiting lists', 'See waiting lists and offers', false),
   ('waitlist.manage',          'Waiting lists', 'Remove people; re-offer a seat after "Offer expired"', false),
@@ -103,6 +106,7 @@ INSERT INTO permissions (code, area, description, own_records_only) VALUES
   ('teaching.helper_assign',   'Teaching',    'Add or remove a helper instructor', false),
   ('pay.view_all',             'Teaching',    'See every instructor pay record', false),
   ('pay.approve',              'Teaching',    'Approve pay records for export to bookkeeping', false),
+  ('pay.adjust',               'Teaching',    'Add extra pay for an instructor (special pay) and mark it paid', false),
   -- Alerts (who receives them)
   ('alert.coverage',           'Alerts',      'Receive 21 / 14 / 7-day "no instructor yet" alerts', false),
   ('alert.helper_demand',      'Alerts',      'Receive "waiting list justifies a helper instructor" alerts', false),
@@ -141,7 +145,8 @@ INSERT INTO role_permissions (role_code, permission_code)
 SELECT 'customer_service', unnest(ARRAY[
   'class.view', 'student.view', 'student.edit', 'student.note',
   'booking.create_phone', 'booking.create_invoice', 'booking.transfer', 'booking.transfer_bulk', 'booking.cancel',
-  'payment.view', 'refund.issue', 'waitlist.view', 'waitlist.manage']);
+  'payment.view', 'refund.issue', 'waitlist.view', 'waitlist.manage',
+  'shipping.manage', 'payment.charge_saved_card']);
 
 -- manager = customer service + the manager-only decisions
 INSERT INTO role_permissions (role_code, permission_code)
@@ -149,7 +154,8 @@ SELECT 'manager', permission_code FROM role_permissions WHERE role_code = 'custo
 UNION
 SELECT 'manager', unnest(ARRAY[
   'refund.approve_large', 'class.capacity_override', 'class.packet_view', 'booking.attendance',
-  'teaching.coverage_view', 'audit.view', 'report.view', 'content.approve']);
+  'teaching.coverage_view', 'audit.view', 'report.view', 'content.approve',
+  'class.red_cross_number', 'pay.adjust']);
 
 -- operations
 INSERT INTO role_permissions (role_code, permission_code)
@@ -157,7 +163,7 @@ SELECT 'operations', unnest(ARRAY[
   'class.view', 'class.packet_view', 'class.roster_export', 'class.sync_now', 'booking.attendance',
   'waitlist.view', 'instructor.view', 'instructor.manage',
   'teaching.coverage_view', 'teaching.post_offer', 'teaching.award', 'teaching.helper_assign',
-  'pay.view_all', 'alert.coverage', 'content.edit']);
+  'pay.view_all', 'alert.coverage', 'content.edit', 'class.red_cross_number', 'pay.adjust']);
 
 -- helper_recruiting
 INSERT INTO role_permissions (role_code, permission_code)

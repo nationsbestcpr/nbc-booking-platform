@@ -550,7 +550,11 @@ CREATE TABLE sessions (
   FOREIGN KEY (site_id, metro_id) REFERENCES sites (id, metro_id),
   -- A room cannot hold two live classes at once.
   CONSTRAINT sessions_no_room_overlap
-    EXCLUDE USING gist (room_id WITH =, time_range WITH &&) WHERE (status <> 'cancelled')
+    EXCLUDE USING gist (room_id WITH =, time_range WITH &&) WHERE (status <> 'cancelled'),
+  -- 0014: the Red Cross class number(s) (CLS), from the Red Cross class list or typed by staff
+  red_cross_class_numbers   text[] NOT NULL DEFAULT '{}',
+  red_cross_numbers_set_at  timestamptz,
+  red_cross_numbers_set_by_user_id bigint REFERENCES user_accounts (id)
 );
 CREATE INDEX sessions_search_idx ON sessions (metro_id, course_family_id, starts_at)
   WHERE status = 'scheduled' AND is_published;
@@ -729,7 +733,12 @@ CREATE TABLE orders (
   CHECK (status <> 'awaiting_payment' OR invoice_due_on IS NOT NULL),
   CHECK (status <> 'paid' OR paid_at IS NOT NULL),
   CHECK (channel NOT IN ('phone', 'invoice', 'admin') OR created_by_user_id IS NOT NULL),
-  CONSTRAINT orders_parent_not_self CHECK (parent_order_id IS NULL OR parent_order_id <> id)
+  CONSTRAINT orders_parent_not_self CHECK (parent_order_id IS NULL OR parent_order_id <> id),
+  -- 0014: the card the buyer agreed to save at checkout (the card stays at Stripe; the customer is stripe_customer_id)
+  saved_payment_method_id   text,
+  saved_card_brand          text,
+  saved_card_last4          text,
+  card_saved_at             timestamptz
 );
 CREATE INDEX orders_buyer_email_idx ON orders (buyer_email);
 CREATE INDEX orders_parent_idx ON orders (parent_order_id) WHERE parent_order_id IS NOT NULL;
@@ -1103,7 +1112,8 @@ CREATE TABLE addons (
   created_by_user_id    bigint REFERENCES user_accounts (id),
   updated_by_user_id    bigint REFERENCES user_accounts (id),
   created_at            timestamptz NOT NULL DEFAULT now(),
-  updated_at            timestamptz NOT NULL DEFAULT now()
+  updated_at            timestamptz NOT NULL DEFAULT now(),
+  ships                 boolean NOT NULL DEFAULT false   -- 0014: posted to the customer (asks for an address)
 );
 COMMENT ON TABLE addons IS '[OWNED] Extras sold with a seat or a booking (wallet card, kit, ...). Staff create them and choose whether booking pages show them; no course rows = every course.';
 
@@ -1131,6 +1141,53 @@ CREATE TABLE order_addons (
   CONSTRAINT order_addons_one_per_seat UNIQUE NULLS NOT DISTINCT (order_id, addon_id, registration_id),
   CONSTRAINT order_addons_discount_check CHECK (discount_cents <= unit_price_cents * quantity)
 );
+
+-- 0014: where a shipped add-on goes, and whether it went (replaces Enrollware's Delivery / Date Shipped / Tracking #)
+CREATE TABLE addon_shipments (
+  id                  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  order_addon_id      bigint NOT NULL UNIQUE REFERENCES order_addons (id),
+  ship_to_name        text NOT NULL CHECK (length(trim(ship_to_name)) > 0),
+  address_line1       text NOT NULL CHECK (length(trim(address_line1)) > 0),
+  address_line2       text,
+  city                text NOT NULL CHECK (length(trim(city)) > 0),
+  state_code          text NOT NULL CHECK (state_code ~ '^[A-Z]{2}$'),
+  postal_code         text NOT NULL CHECK (postal_code ~ '^[0-9]{5}(-[0-9]{4})?$'),
+  status              text NOT NULL DEFAULT 'to_ship' CHECK (status IN ('to_ship', 'shipped', 'delivered', 'cancelled')),
+  carrier             text,
+  tracking_number     text,
+  shipped_on          date,
+  shipped_by_user_id  bigint REFERENCES user_accounts (id),
+  note                text,
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  updated_at          timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT addon_shipments_shipped_complete CHECK (status NOT IN ('shipped', 'delivered') OR shipped_on IS NOT NULL)
+);
+CREATE INDEX addon_shipments_status_idx ON addon_shipments (status, created_at);
+COMMENT ON TABLE addon_shipments IS '[OWNED] Where a shipped add-on (kit, supplies) goes, and whether it went (replaces Enrollware''s Delivery / Date Shipped / Tracking # fields).';
+
+-- 0014: card disputes (chargebacks) as Stripe reports them
+CREATE TABLE payment_disputes (
+  id                  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  stripe_dispute_id   text NOT NULL UNIQUE,          -- 'dp_...'
+  payment_id          bigint REFERENCES payments (id),
+  order_id            bigint REFERENCES orders (id),
+  stripe_charge_id    text,
+  amount_cents        integer NOT NULL CHECK (amount_cents >= 0),
+  reason              text,                          -- Stripe's: fraudulent, product_not_received, ...
+  status              text NOT NULL,                 -- Stripe's: needs_response, under_review, won, lost, ...
+  evidence_due_by     timestamptz,
+  opened_at           timestamptz NOT NULL DEFAULT now(),
+  closed_at           timestamptz,
+  livemode            boolean NOT NULL,
+  raw                 jsonb NOT NULL,
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  updated_at          timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX payment_disputes_order_idx ON payment_disputes (order_id);
+COMMENT ON TABLE payment_disputes IS '[MIRROR of Stripe] Card disputes (chargebacks) as Stripe reports them; the evidence is sent in Stripe.';
+COMMENT ON COLUMN sessions.red_cross_class_numbers IS 'The Red Cross Learning Center class number(s) (CLS) of this class, from the Red Cross class list (the Ops Hub sends them) or typed by staff.';
+COMMENT ON COLUMN addons.ships IS 'A physical item NBC posts (a kit, supplies): the booking page asks where to send it.';
+COMMENT ON COLUMN orders.saved_payment_method_id IS 'Stripe''s id for the card the buyer agreed to save at checkout (the card itself stays at Stripe).';
 CREATE INDEX order_addons_registration_idx ON order_addons (registration_id);
 COMMENT ON TABLE order_addons IS '[SNAPSHOT + OWNED status] Add-ons bought in an order, with the name and price as sold. registration_id is the seat for per-seat add-ons.';
 
@@ -1475,6 +1532,27 @@ CREATE TABLE pay_records (
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now()
 );
+
+-- 0014: extra pay beside a class's pay record (the Ops Hub's Special Pay lines)
+CREATE TABLE pay_adjustments (
+  id                  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  instructor_id       bigint NOT NULL REFERENCES instructors (id),
+  session_id          bigint REFERENCES sessions (id),
+  pay_record_id       bigint REFERENCES pay_records (id),
+  kind                text NOT NULL CHECK (kind IN ('extra_pay', 'travel', 'helper', 'correction', 'other')),
+  amount_cents        integer NOT NULL CHECK (amount_cents <> 0),
+  reason              text NOT NULL CHECK (length(trim(reason)) > 0),
+  status              text NOT NULL DEFAULT 'to_pay' CHECK (status IN ('to_pay', 'paid', 'void')),
+  paid_at             timestamptz,
+  created_by_user_id  bigint NOT NULL REFERENCES user_accounts (id),
+  decided_by_user_id  bigint REFERENCES user_accounts (id),
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  updated_at          timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT pay_adjustments_paid_complete CHECK (status <> 'paid' OR paid_at IS NOT NULL)
+);
+CREATE INDEX pay_adjustments_status_idx ON pay_adjustments (status, created_at);
+CREATE INDEX pay_adjustments_instructor_idx ON pay_adjustments (instructor_id);
+COMMENT ON TABLE pay_adjustments IS '[OWNED] Extra pay beside a class''s pay record (the Ops Hub''s Special Pay lines; replaces adding it to Enrollware''s Hours field).';
 CREATE INDEX pay_records_status_idx ON pay_records (status, created_at);
 CREATE INDEX pay_records_instructor_idx ON pay_records (instructor_id, created_at);
 COMMENT ON TABLE pay_records IS '[OWNED until export; then REF: QuickBooks Online] One pay record per instructor per completed class.';

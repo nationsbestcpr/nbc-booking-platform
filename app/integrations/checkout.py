@@ -148,13 +148,14 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
            base_url: str, buyer_user_id: int | None = None, client_ip: str | None = None,
            user_agent: str | None = None, booking_answers: dict[int, str] | None = None,
            booking_addon_ids: list[int] | None = None, parent_order_id: int | None = None,
-           staff_user_id: int | None = None) -> dict:
+           staff_user_id: int | None = None, ship_to: dict | None = None) -> dict:
     """Hold the seats and open Stripe Checkout.
 
     attendees may include one friend's seat (is_friend: priced with the bring-a-friend
     discount), each with their question answers and per-seat add-ons;
     booking_answers / booking_addon_ids are the once-per-booking ones. With
-    staff_user_id it's a phone booking: a longer 'phone_link' hold, made by that person."""
+    staff_user_id it's a phone booking: a longer 'phone_link' hold, made by that person. ship_to is the address for
+    add-ons that ship (a kit), required when one is chosen and the test-site switch is on (app/replacing.py)."""
     testing = test_checkout()
     if not testing and stripe_api.check_key_for_environment():
         raise BookingError("Online booking isn't open yet. Call us to book this class.")
@@ -189,6 +190,12 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
         raise BookingError("An add-on you picked isn't offered any more. Check your choices and try again.")
     questions = {q["id"]: q for kind in booking_setup.questions_for(s).values() for q in kind}
     livemode = False if testing else stripe_api.is_live_key()
+    from ..features import replacing_enrollware
+    replacing = replacing_enrollware()
+    ships = replacing and any((seat_addons.get(aid) or {}).get("ships") for a in attendees for aid in a.addon_ids) \
+        or replacing and any((order_addons_.get(aid) or {}).get("ships") for aid in booking_addon_ids or [])
+    if ships and not ship_to:
+        raise BookingError("Enter where we should send the kit.")
 
     price = offer["price_cents"]
     friend_price = booking_setup.friend_price(price)
@@ -239,6 +246,9 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
                 _add_addon(conn, order["id"], order_addons_[aid], None)
             for qid, answer in (booking_answers or {}).items():
                 _answer(conn, order["id"], None, questions.get(qid), answer)
+            if ships:
+                from ..replacing import add_shipments
+                add_shipments(conn, order["id"], ship_to)
     except DBAPIError as exc:
         if "same course within" in str(exc.orig):
             raise BookingError(_clash_message(booking_setup.same_course_clashes(s["id"], emails)
@@ -277,7 +287,7 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
             order_public_id=str(order["public_id"]), hold_public_id=str(hold["public_id"]), line_items=items,
             customer_email=buyer.email, expires_at=expires_at,
             success_url=f"{base_url}/book/done?order={order['public_id']}",
-            cancel_url=f"{base_url}/book/cancelled?order={order['public_id']}")
+            cancel_url=f"{base_url}/book/cancelled?order={order['public_id']}", save_card=replacing)
     except IntegrationError as exc:
         with db.transaction() as conn:
             _release(conn, order["id"], hold["id"], "checkout_error", "cancelled")
@@ -443,6 +453,9 @@ def handle_event(event: dict) -> str:
         return _stripe_expired(obj)
     if kind == "invoice.paid":
         return _invoice_paid(obj)
+    if kind.startswith("charge.dispute."):
+        from ..replacing import dispute_event
+        return dispute_event(kind, obj, bool(event.get("livemode")))
     return "ignored"
 
 
@@ -538,6 +551,11 @@ def _paid(cs: dict) -> str:
             found = _find(conn, cs_id)
             if found["order_status"] not in paid_states:     # another delivery may have won the race
                 _confirm(conn, found, cs, amounts)
+        try:                                    # the saved card (test site); never undoes the booking
+            from ..replacing import remember_card
+            remember_card(found["order_id"], cs)
+        except Exception:  # noqa: BLE001
+            pass
         return "processed"
     except (DBAPIError, NoSeat) as exc:
         reason = _no_seat_reason(exc)

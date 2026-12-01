@@ -348,3 +348,13 @@ BEGIN
       FOR EACH ROW EXECUTE FUNCTION set_updated_at();
   END IF;
 END $$;
+
+-- 0014: replacing Enrollware for the Ops Hub (columns on existing tables).
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS red_cross_class_numbers text[] NOT NULL DEFAULT '{}';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS red_cross_numbers_set_at timestamptz;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS red_cross_numbers_set_by_user_id bigint REFERENCES user_accounts (id);
+ALTER TABLE addons ADD COLUMN IF NOT EXISTS ships boolean NOT NULL DEFAULT false;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS saved_payment_method_id text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS saved_card_brand text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS saved_card_last4 text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS card_saved_at timestamptz;

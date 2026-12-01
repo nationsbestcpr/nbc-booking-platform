@@ -48,6 +48,7 @@ def feed_classes():
     rows = db.fetch_all("""
         SELECT s.id AS seq, s.public_id, s.starts_at, s.ends_at, s.time_zone, s.local_date, s.status, s.is_published,
                s.cancel_reason, s.delivery_mode, s.updated_at, cf.code AS course_family, cf.name AS course_family_name,
+               s.red_cross_class_numbers,
                si.name AS site_name, si.city AS site_city, m.name AS city_name, m.state_code,
                lis.location_name AS airtable_location_name,
                av.seat_limit, av.sold_seats, av.held_seats, av.external_seats, av.waitlist_count,
@@ -105,8 +106,14 @@ def feed_registrations():
                CASE WHEN o.status = 'awaiting_payment' THEN greatest(o.total_cents - o.amount_paid_cents, 0) ELSE 0 END
                  AS balance_due_cents,
                o.promotion_code, o.buyer_first_name, o.buyer_last_name, o.buyer_email, o.buyer_company,
-               (SELECT json_agg(json_build_object('name', oa.name, 'cents', oa.unit_price_cents * oa.quantity - oa.discount_cents))
-                  FROM order_addons oa WHERE oa.order_id = o.id AND (oa.registration_id IS NULL OR oa.registration_id = r.id)
+               (SELECT json_agg(json_build_object('name', oa.name, 'cents', oa.unit_price_cents * oa.quantity - oa.discount_cents,
+                                                  'shipping', CASE WHEN sh.id IS NOT NULL THEN json_build_object(
+                                                    'shipment_id', sh.id, 'status', sh.status, 'ship_to_name', sh.ship_to_name,
+                                                    'address_line1', sh.address_line1, 'address_line2', sh.address_line2,
+                                                    'city', sh.city, 'state', sh.state_code, 'zip', sh.postal_code,
+                                                    'carrier', sh.carrier, 'tracking_number', sh.tracking_number,
+                                                    'shipped_on', sh.shipped_on) END))
+                  FROM order_addons oa LEFT JOIN addon_shipments sh ON sh.order_addon_id = oa.id WHERE oa.order_id = o.id AND (oa.registration_id IS NULL OR oa.registration_id = r.id)
                    AND oa.status IN ('paid', 'pending')) AS addons,
                (SELECT string_agg(n.body, ' | ' ORDER BY n.id) FROM notes n WHERE n.registration_id = r.id) AS notes
           FROM registrations r
