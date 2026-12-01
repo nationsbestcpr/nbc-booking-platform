@@ -173,3 +173,58 @@ def test_never_on_the_live_site(client, sign_in, app, q):
         assert ">Test data<" not in text_of(client.get("/admin"))
     finally:
         app.config["APP_ENV"] = "local"
+
+
+def test_test_instructor_accounts_reach_nobody_and_open_with_view_as(client, sign_in, q):
+    """Every active instructor gets a portal account with a made-up .test address; real emails and phones go."""
+    from app.testdata import INSTRUCTOR_DOMAIN
+    sign_in("admin@example.test")
+    before = q("SELECT id, email, phone_e164 FROM instructors WHERE email NOT LIKE :d OR phone_e164 IS NOT NULL",
+               d="%@" + INSTRUCTOR_DOMAIN)
+    try:
+        page = text_of(client.get("/admin/test-data"))
+        assert "Test instructor accounts" in page and "Make test instructor accounts" in page
+        res = post(client, "/admin/test-data", "/admin/test-data", {"do": "instructors"})
+        assert res.status_code == 302
+        assert not q("SELECT 1 FROM instructors WHERE email NOT LIKE :d OR phone_e164 IS NOT NULL",
+                     d="%@" + INSTRUCTOR_DOMAIN)
+        rows = q("""SELECT i.id, a.email, a.status, i.user_account_id,
+                           EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_account_id = a.id AND ur.role_code = 'instructor'
+                                     AND ur.revoked_at IS NULL AND ur.granted_by_user_id IS NOT NULL) AS instructor
+                      FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
+                     WHERE i.source_deleted_at IS NULL AND i.status = 'active' AND a.email LIKE :d""",
+                 d="%@" + INSTRUCTOR_DOMAIN)
+        unlinked = q("""SELECT count(*) AS n FROM instructors WHERE source_deleted_at IS NULL AND status = 'active'
+                          AND user_account_id IS NULL""")[0]["n"]
+        assert rows and unlinked == 0 and all(r["instructor"] and r["status"] == "active" for r in rows)
+        # A Superadmin opens one with View as and sees the instructor portal.
+        uid = rows[0]["user_account_id"]
+        res = post(client, f"/admin/users?q={INSTRUCTOR_DOMAIN}", f"/admin/users/{uid}/view-as", {})
+        assert res.status_code == 302
+        assert client.get("/teach/open-classes").status_code == 200
+        post(client, "/teach/open-classes", "/admin/view-as/stop", {})
+        # Again: nothing new; then switched off.
+        count = q("SELECT count(*) AS n FROM user_accounts WHERE email LIKE :d", d="%@" + INSTRUCTOR_DOMAIN)[0]["n"]
+        post(client, "/admin/test-data", "/admin/test-data", {"do": "instructors"})
+        assert q("SELECT count(*) AS n FROM user_accounts WHERE email LIKE :d", d="%@" + INSTRUCTOR_DOMAIN)[0]["n"] == count
+        post(client, "/admin/test-data", "/admin/test-data", {"do": "instructors_remove"})
+        assert not q("SELECT 1 FROM user_accounts WHERE email LIKE :d AND status = 'active'", d="%@" + INSTRUCTOR_DOMAIN)
+        assert not q("""SELECT 1 FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
+                         WHERE a.email LIKE :d""", d="%@" + INSTRUCTOR_DOMAIN)
+        # Customer service can't make them.
+        sign_in("cs@example.test")
+        assert post(client, "/admin/test-data", "/admin/test-data", {"do": "instructors"}).status_code in (302, 403)
+        assert not q("SELECT 1 FROM user_accounts WHERE email LIKE :d AND status = 'active'", d="%@" + INSTRUCTOR_DOMAIN)
+    finally:
+        _restore(client, before)          # the demo's instructors as they were (other tests use their emails)
+
+
+def _restore(client, before):
+    from sqlalchemy import text as sql
+    with client.application.app_context(), db.transaction() as conn:
+        conn.execute(sql("UPDATE user_accounts SET status = 'deactivated' WHERE email LIKE '%@instructors.example.test'"))
+        conn.execute(sql("UPDATE instructors SET user_account_id = NULL WHERE user_account_id IN "
+                         "(SELECT id FROM user_accounts WHERE email LIKE '%@instructors.example.test')"))
+        for b in before:
+            conn.execute(sql("UPDATE instructors SET email = :e, phone_e164 = :p WHERE id = :i"),
+                         {"e": b["email"], "p": b["phone_e164"], "i": b["id"]})

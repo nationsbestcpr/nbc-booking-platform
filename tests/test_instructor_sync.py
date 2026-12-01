@@ -285,3 +285,17 @@ def test_an_instructor_account_links_when_airtable_has_its_email(base, run_sync,
     stats = run_sync()
     assert stats["instructor_accounts_linked"] >= 1
     assert q("SELECT user_account_id FROM instructors WHERE airtable_record_id = :r", r=base.member)[0]["user_account_id"] == uid
+
+
+def test_the_test_site_keeps_no_real_instructor_contact_details(base, run_sync, q, app, monkeypatch):
+    """On the test site (APP_ENV=staging) the sync stores a made-up .test address and no phone, every time."""
+    from app.testdata import instructor_email
+    monkeypatch.setitem(app.config, "APP_ENV", "staging")
+    run_sync()
+    lead = q("SELECT first_name, last_name, email, phone_e164, city FROM instructors WHERE airtable_record_id = :r",
+             r=base.lead)[0]
+    assert lead["email"] == instructor_email(lead["first_name"], lead["last_name"], base.lead)
+    assert lead["email"].endswith("@instructors.example.test") and lead["phone_e164"] is None
+    assert lead["city"] == "Norfolk"                                           # everything else as Airtable has it
+    run_sync()                                                                 # and the next sync doesn't bring it back
+    assert q("SELECT email FROM instructors WHERE airtable_record_id = :r", r=base.lead)[0]["email"] == lead["email"]

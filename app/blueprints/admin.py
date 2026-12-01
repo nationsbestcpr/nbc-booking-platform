@@ -718,7 +718,9 @@ def integrations():
 def test_data():
     from .. import testdata
     return render_template("admin/test_data.html", refused=testdata.refused(), classes=testdata.classes(),
-                           kinds=testdata.KINDS)
+                           kinds=testdata.KINDS, instructors=testdata.instructor_accounts(),
+                           domain=testdata.INSTRUCTOR_DOMAIN,
+                           can_manage_users=auth.current_user().has_permission("user.manage"))
 
 
 @bp.post("/test-data")
@@ -726,8 +728,20 @@ def test_data():
 def test_data_post():
     from .. import testdata
     user = auth.current_user()
+    do = request.form.get("do")
     try:
-        if request.form.get("do") == "remove":
+        if do in ("instructors", "instructors_remove"):
+            if not user.has_permission("user.manage"):
+                abort(403)
+            if do == "instructors":
+                r = testdata.load_instructors(user.id)
+                flash(f"{r['linked']} instructors have a test account ({r['made']} made, {r['reopened']} switched back "
+                      f"on); contact details replaced for {r['masked']}. Open one with View as on Users.", "ok")
+            else:
+                r = testdata.remove_instructors(user.id)
+                flash(f"Switched off {r['accounts']} test instructor accounts." if r["accounts"]
+                      else "There were no test instructor accounts to switch off.", "ok")
+        elif do == "remove":
             r = testdata.remove(user.id)
             flash(f"Removed {r['classes']} test classes and everything booked in them." if r["classes"]
                   else "There was no test data to remove.", "ok")

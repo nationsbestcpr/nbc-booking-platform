@@ -22,6 +22,27 @@
   </div>
 </section>
 
+{% if can_manage_users %}
+<section class="panel" aria-labelledby="ti-title">
+  <h2 id="ti-title">Test instructor accounts</h2>
+  <p class="muted small">Every instructor from Airtable gets a portal account here, with their real name, certifications,
+    cities and HUB, so open classes and requests can be tried as each of them. Nobody can be contacted: on the test site
+    each instructor's email is replaced by a made-up <code>@{{ domain }}</code> address (it can't receive mail) and their
+    phone is left out, and the Airtable sync keeps it that way. The accounts have no password; open one with
+    <strong>View as</strong> on <a href="{{ url_for('admin.users', q=domain) }}">Users</a>.</p>
+  <p class="small num">{{ instructors.instructors or 0 }} instructors · {{ instructors.accounts or 0 }} with a test account
+    {% if instructors.real_emails or instructors.phones %} · <span class="status wait">{{ instructors.real_emails or 0 }} real emails and {{ instructors.phones or 0 }} phones still to replace</span>{% endif %}</p>
+  <div class="toolbar">
+    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="instructors">
+      <button class="pill red" type="submit">{{ 'Bring the accounts up to date' if instructors.accounts else 'Make test instructor accounts' }} <span class="arrow" aria-hidden="true">→</span></button></form>
+    {% if instructors.accounts %}
+    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="instructors_remove">
+      <button class="btn-small plain" type="submit">Switch the test instructor accounts off</button></form>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+
 {% if classes %}
 <section class="panel" aria-labelledby="list-title">
   <h2 id="list-title">What to try in each</h2>

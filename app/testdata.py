@@ -14,6 +14,7 @@ addresses. Acting on them later (cancel, move, offer a seat) sends the usual GHL
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -502,3 +503,119 @@ def _remove(conn: Connection) -> dict:
          WHERE slug LIKE :pp AND slug NOT LIKE :r
     """), {"p": PREFIX, "pp": PREFIX + "%", "retired": RETIRED, "r": RETIRED + "%"})
     return {"classes": count, "how": "taken_off_sale"}
+
+
+# --- Test instructor accounts (test site only) ------------------------------------------------------
+#
+# Every instructor the test site has from Airtable (real names, certifications, cities and HUBs, so bids and the
+# portal can be tried with real shapes), each with a portal account, but no way to reach the real person: on the
+# test site their email is an invented @instructors.example.test address (.test addresses can't receive mail) and
+# their phone is left out. The Airtable sync on the test site does the same on every run
+# (app/integrations/airtable_instructors.py), so the real details never come back. The accounts have no password
+# and the address can't sign in with Microsoft or Google: a Superadmin opens one with "View as" on Users.
+
+INSTRUCTOR_DOMAIN = "instructors.example.test"
+
+
+def instructor_email(first: str | None, last: str | None, key: str) -> str:
+    """The test site's stand-in address for an instructor: name for reading, the Airtable record (or row) for
+    uniqueness. 'Dana Whitfield', 'recAbC123' -> 'dana.whitfield.recabc123@instructors.example.test'."""
+    def part(s: str | None) -> str:
+        return re.sub(r"[^a-z0-9]+", "", (s or "").lower()) or "x"
+    return f"{part(first)}.{part(last)}.{part(key)}@{INSTRUCTOR_DOMAIN}"
+
+
+def _mask_instructors(conn: Connection) -> int:
+    """Replace every instructor's email and phone with the test site's stand-ins. Returns how many changed."""
+    rows = conn.execute(text("""
+        SELECT id, first_name, last_name, coalesce(airtable_record_id, 'i' || id) AS k, email, phone_e164
+          FROM instructors
+    """)).mappings().all()
+    changed = 0
+    for r in rows:
+        want = instructor_email(r["first_name"], r["last_name"], r["k"])
+        if (r["email"] or "").lower() != want or r["phone_e164"] is not None:
+            conn.execute(text("UPDATE instructors SET email = :e, phone_e164 = NULL, updated_at = now() WHERE id = :i"),
+                         {"e": want, "i": r["id"]})
+            changed += 1
+    return changed
+
+
+def instructor_accounts() -> dict:
+    """What the Test data page shows: instructors, and how many have a test account."""
+    return db.fetch_one("""
+        SELECT count(*) FILTER (WHERE i.source_deleted_at IS NULL AND i.status IN ('active', 'onboarding'))
+                 AS instructors,
+               count(*) FILTER (WHERE a.email LIKE :d AND a.status = 'active') AS accounts,
+               count(*) FILTER (WHERE i.email IS NOT NULL AND i.email NOT LIKE :d) AS real_emails,
+               count(*) FILTER (WHERE i.phone_e164 IS NOT NULL) AS phones
+          FROM instructors i LEFT JOIN user_accounts a ON a.id = i.user_account_id
+    """, d="%@" + INSTRUCTOR_DOMAIN) or {}
+
+
+def load_instructors(user_id: int) -> dict:
+    """Mask every instructor's contact details, then give each active instructor a portal account (made, or
+    switched back on) with the instructor role, linked to their record. Returns counts."""
+    why = refused()
+    if why:
+        raise TestDataError(why)
+    from . import instructor_accounts as links
+    made = reopened = 0
+    with db.transaction() as conn:
+        masked = _mask_instructors(conn)
+        people = conn.execute(text("""
+            SELECT i.id, i.email, coalesce(nullif(trim(i.full_name), ''), i.first_name || ' ' || i.last_name) AS name
+              FROM instructors i
+             WHERE i.source_deleted_at IS NULL AND i.status IN ('active', 'onboarding') AND i.user_account_id IS NULL
+             ORDER BY i.id
+        """)).mappings().all()
+        for p in people:
+            acct = conn.execute(text("SELECT id, status FROM user_accounts WHERE email = :e"),
+                                {"e": p["email"]}).mappings().first()
+            if acct is None:
+                uid = conn.execute(text("""INSERT INTO user_accounts (email, display_name, status)
+                                           VALUES (:e, :n, 'active') RETURNING id"""),
+                                   {"e": p["email"], "n": p["name"]}).scalar_one()
+                conn.execute(text("INSERT INTO user_roles (user_account_id, role_code) VALUES (:u, 'user')"), {"u": uid})
+                made += 1
+            else:
+                uid = acct["id"]
+                if acct["status"] != "active":
+                    conn.execute(text("UPDATE user_accounts SET status = 'active', updated_at = now() WHERE id = :u"),
+                                 {"u": uid})
+                    reopened += 1
+            conn.execute(text("""
+                INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
+                SELECT :u, 'instructor', :by
+                 WHERE NOT EXISTS (SELECT 1 FROM user_roles WHERE user_account_id = :u AND role_code = 'instructor'
+                                     AND revoked_at IS NULL)
+            """), {"u": uid, "by": user_id})
+            links.link(conn, uid)
+        linked = conn.execute(text("""SELECT count(*) FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
+                                       WHERE a.email LIKE :d AND a.status = 'active'"""),
+                              {"d": "%@" + INSTRUCTOR_DOMAIN}).scalar_one()
+        result = {"masked": masked, "made": made, "reopened": reopened, "linked": linked}
+        _audit(conn, "test_data.instructors_load", result)
+    return result
+
+
+def remove_instructors(user_id: int) -> dict:
+    """Switch the test instructor accounts off: the instructor role is taken back, the account deactivated and
+    unlinked. The instructor records stay (Airtable's), with their stand-in contact details."""
+    why = refused()
+    if why:
+        raise TestDataError(why)
+    with db.transaction() as conn:
+        ids = list(conn.execute(text("SELECT id FROM user_accounts WHERE email LIKE :d AND status <> 'deactivated'"),
+                                {"d": "%@" + INSTRUCTOR_DOMAIN}).scalars())
+        if ids:
+            conn.execute(text("""UPDATE user_roles SET revoked_at = now(), revoked_by_user_id = :by
+                                  WHERE user_account_id = ANY(:ids) AND role_code = 'instructor' AND revoked_at IS NULL"""),
+                         {"ids": ids, "by": user_id})
+            conn.execute(text("UPDATE instructors SET user_account_id = NULL, updated_at = now() "
+                              "WHERE user_account_id = ANY(:ids)"), {"ids": ids})
+            conn.execute(text("UPDATE user_accounts SET status = 'deactivated', updated_at = now() WHERE id = ANY(:ids)"),
+                         {"ids": ids})
+        result = {"accounts": len(ids)}
+        _audit(conn, "test_data.instructors_remove", result)
+    return result

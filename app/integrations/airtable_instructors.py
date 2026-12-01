@@ -14,6 +14,8 @@ Part of every full Airtable sync (app/integrations/airtable_sync.py):
 Airtable is the source (decided 11/16); GHL holds no instructor data (11/20), so the Instructors table's GHL
 fields are never read. An instructor with no email in Airtable is kept; one whose email another instructor
 already has is kept without it, and listed as a problem. Names are matched case- and space-insensitively.
+On the test site (APP_ENV=staging) an instructor's email is replaced by an invented @instructors.example.test
+address and the phone is left out, so nothing there can reach the real person (app/testdata.py).
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from sqlalchemy.exc import DBAPIError
 from .. import db, instructor_accounts
 from . import airtable, runs
 from .airtable_sync import (SOURCE, RowProblem, _cents, _hash, _is_record_ids, _number, _problem, _register,
-                            _text, _truthy, _values, parse_day, parse_metro, slugify)
+                            _text, _truthy, _values, parse_day, parse_metro, slugify, test_site)
 
 CERTS = {"cert_fa": "ARC_FA_CPR_AED_INSTRUCTOR_R25", "cert_bls": "ARC_BLS_INSTRUCTOR_R25",
          "cert_it": "ARC_INSTRUCTOR_TRAINER_R25"}
@@ -198,10 +200,15 @@ def _save_instructor(record: dict, m: dict, v: dict, run_id: int, stats: dict) -
         "approval_url": _text(v.get("approval_link")), "other_ew": _text(v.get("other_enrollware")),
         "inactive": (removal or "").lower() == "removed",
     }
+    if test_site():
+        # The test site never holds an instructor's real email or phone (app/testdata.py: test instructor accounts).
+        from ..testdata import instructor_email
+        params["email"], params["phone"] = instructor_email(first, last.strip(), record["id"]), None
     problem = False
     with db.transaction() as conn:
         _register(conn, record, m["table"], v)
-        if email:
+        if params["email"]:
+            email = params["email"]
             other = conn.execute(text("""SELECT id, airtable_record_id FROM instructors WHERE email = :e"""),
                                  {"e": email}).mappings().first()
             if other and other["airtable_record_id"] is None:
