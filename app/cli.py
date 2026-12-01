@@ -428,6 +428,39 @@ def testdata_remove() -> None:
     click.echo(f"Removed {r['classes']} test classes ({r['how']}).")
 
 
+@testdata_cli.command("instructors")
+def testdata_instructors() -> None:
+    """Test instructor accounts: every active instructor, with a made-up .test address and the test password
+    (TEST_INSTRUCTOR_PASSWORD). Test site only; runs on every test-site start (scripts/replit-start.sh)."""
+    from . import testdata
+    uid = testdata.default_admin()
+    if not uid:
+        raise click.ClickException("No active admin account to record as the one who gave the instructor role.")
+    try:
+        r = testdata.load_instructors(uid)
+    except testdata.TestDataError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"{r['linked']} test instructor accounts ({r['made']} new, {r['reopened']} switched back on); "
+               f"contact details replaced for {r['masked']}; "
+               + ("test password set." if r["password"] else f"no password ({testdata.PASSWORD_SECRET} isn't set)."))
+
+
+@testdata_cli.command("bids")
+@click.option("--offers", default=12, show_default=True, help="How many open classes get requests.")
+@click.option("--per-class", default=3, show_default=True, help="Test instructors requesting each one, at most.")
+def testdata_bids(offers: int, per_class: int) -> None:
+    """Some requests from test instructors on the soonest open classes (only when they have none live)."""
+    from . import testdata
+    try:
+        r = testdata.seed_bids(offers, per_class)
+    except testdata.TestDataError as exc:
+        raise click.ClickException(str(exc)) from exc
+    if r["already"]:
+        click.echo(f"Test instructors already have {r['already']} live requests; none added.")
+    else:
+        click.echo(f"{r['requests']} requests on {r['offers']} open classes ({r['opened']} classes newly opened).")
+
+
 enrollware_cli = AppGroup("enrollware", help="Leaving Enrollware.")
 
 

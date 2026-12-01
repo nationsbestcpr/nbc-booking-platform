@@ -180,6 +180,7 @@ def test_test_instructor_accounts_reach_nobody_and_open_with_view_as(client, sig
     sign in with the test password from the secret, or open with View as."""
     from app.testdata import INSTRUCTOR_DOMAIN
     monkeypatch.delenv("TEST_INSTRUCTOR_PASSWORD", raising=False)
+    extra = _extra_instructor(client.application)
     sign_in("admin@example.test")
     before = q("SELECT id, email, phone_e164 FROM instructors WHERE email NOT LIKE :d OR phone_e164 IS NOT NULL",
                d="%@" + INSTRUCTOR_DOMAIN)
@@ -202,6 +203,7 @@ def test_test_instructor_accounts_reach_nobody_and_open_with_view_as(client, sig
         unlinked = q("""SELECT count(*) AS n FROM instructors WHERE source_deleted_at IS NULL AND status = 'active'
                           AND user_account_id IS NULL""")[0]["n"]
         assert rows and unlinked == 0 and all(r["instructor"] and r["status"] == "active" for r in rows)
+        assert extra in {r["id"] for r in rows}
         # A Superadmin opens one with View as and sees the instructor portal.
         uid = rows[0]["user_account_id"]
         res = post(client, f"/admin/users?q={INSTRUCTOR_DOMAIN}", f"/admin/users/{uid}/view-as", {})
@@ -234,12 +236,77 @@ def test_test_instructor_accounts_reach_nobody_and_open_with_view_as(client, sig
         _restore(client, before)          # the demo's instructors as they were (other tests use their emails)
 
 
+def _extra_instructor(app) -> int:
+    """An Airtable-style Richmond HUB instructor with a real-looking email and phone and no account yet."""
+    import uuid as _uuid
+    with app.app_context(), db.transaction() as conn:
+        iid = conn.execute(text("""
+            INSERT INTO instructors (first_name, last_name, full_name, home_metro_id, hub_metro_id, hub_priority,
+                                     email, phone_e164)
+            SELECT 'Olive', 'Real', 'Olive Real', id, id, 'primary', :e, '+18045550199' FROM metros
+             WHERE slug = 'richmond-va' RETURNING id
+        """), {"e": f"olive.{_uuid.uuid4().hex[:6]}@gmail.example"}).scalar_one()
+        conn.execute(text("""INSERT INTO instructor_certs (instructor_id, cert_type, expires_on)
+                             VALUES (:i, 'ARC_FA_CPR_AED_INSTRUCTOR_R25', current_date + 400)"""), {"i": iid})
+    return iid
+
+
 def _restore(client, before):
     from sqlalchemy import text as sql
     with client.application.app_context(), db.transaction() as conn:
         conn.execute(sql("UPDATE user_accounts SET status = 'deactivated' WHERE email LIKE '%@instructors.example.test'"))
         conn.execute(sql("UPDATE instructors SET user_account_id = NULL WHERE user_account_id IN "
                          "(SELECT id FROM user_accounts WHERE email LIKE '%@instructors.example.test')"))
+        conn.execute(sql("DELETE FROM user_identities WHERE user_account_id IN "
+                         "(SELECT id FROM user_accounts WHERE email LIKE '%@instructors.example.test')"))
+        conn.execute(sql("UPDATE instructors SET status = 'inactive' WHERE full_name = 'Olive Real'"))
         for b in before:
             conn.execute(sql("UPDATE instructors SET email = :e, phone_e164 = :p WHERE id = :i"),
                          {"e": b["email"], "p": b["phone_e164"], "i": b["id"]})
+
+
+def test_the_test_site_start_makes_instructor_accounts_and_sample_bids(app, client, q, monkeypatch):
+    """What scripts/replit-start.sh runs on the test site: accounts for every instructor, then some requests."""
+    from app.testdata import INSTRUCTOR_DOMAIN
+    _extra_instructor(app)
+    before = q("SELECT id, email, phone_e164 FROM instructors WHERE email NOT LIKE :d OR phone_e164 IS NOT NULL",
+               d="%@" + INSTRUCTOR_DOMAIN)
+    monkeypatch.setenv("TEST_INSTRUCTOR_PASSWORD", "test-only-pass-123")
+    runner = app.test_cli_runner()
+    try:
+        # Classes the test instructors can request: certifications for First Aid, and a free class soon.
+        with app.app_context(), db.transaction() as conn:
+            conn.execute(text("""INSERT INTO instructor_certs (instructor_id, cert_type, expires_on)
+                                 SELECT id, 'ARC_FA_CPR_AED_INSTRUCTOR_R25', current_date + 400 FROM instructors
+                                  WHERE status = 'active' ON CONFLICT DO NOTHING"""))
+        res = runner.invoke(args=["testdata", "instructors"])
+        assert res.exit_code == 0 and "test password set" in res.output, res.output
+        res = runner.invoke(args=["testdata", "bids", "--offers", "3", "--per-class", "2"])
+        assert res.exit_code == 0, res.output
+        made = q("""SELECT r.id, a.email FROM class_offer_requests r JOIN instructors i ON i.id = r.instructor_id
+                      JOIN user_accounts a ON a.id = i.user_account_id
+                     WHERE r.status = 'pending' AND a.email LIKE :d""", d="%@" + INSTRUCTOR_DOMAIN)
+        assert made and "requests on" in res.output
+        res = runner.invoke(args=["testdata", "bids"])                     # again: nothing added
+        assert "none added" in res.output
+        # No GHL notices for the made-up addresses.
+        from datetime import datetime
+        from app import bidding
+        with app.app_context(), db.transaction() as conn:
+            conn.execute(text("UPDATE app_settings SET value = 'null' WHERE key = 'bids_notice_last_on'"))
+        started = q("SELECT now() AS t")[0]["t"]
+        with app.app_context():
+            bidding.queue_open_class_notices(datetime.now(bidding.ET).replace(year=2099, hour=10))
+        assert not q("""SELECT 1 FROM outbox_jobs j JOIN instructors i ON i.id = j.entity_id
+                         WHERE j.operation = 'instructor_open_classes' AND j.entity_type = 'instructor'
+                           AND i.email LIKE :d AND j.created_at >= :t""", d="%@" + INSTRUCTOR_DOMAIN, t=started)
+    finally:
+        with app.app_context(), db.transaction() as conn:
+            conn.execute(text("""UPDATE class_offer_requests SET status = 'closed', decided_at = now()
+                                  WHERE status IN ('pending', 'chosen')"""))
+            conn.execute(text("""UPDATE class_offers SET status = 'cancelled', closed_at = now(), closed_reason = 'Test finished.'
+                                  WHERE status IN ('open', 'chosen')"""))
+            conn.execute(text("DELETE FROM instructor_certs WHERE cert_type = 'ARC_FA_CPR_AED_INSTRUCTOR_R25' "
+                              "AND created_at > now() - interval '10 minutes'"))
+            conn.execute(text("UPDATE app_settings SET value = 'null' WHERE key = 'bids_notice_last_on'"))
+        _restore(client, before)

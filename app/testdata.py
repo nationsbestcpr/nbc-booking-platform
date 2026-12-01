@@ -656,3 +656,42 @@ def remove_instructors(user_id: int) -> dict:
         result = {"accounts": len(ids)}
         _audit(conn, "test_data.instructors_remove", result)
     return result
+
+
+def seed_bids(max_offers: int = 12, per_offer: int = 3) -> dict:
+    """Some instructor requests to try the Bidding desk with: classes are opened for requests (as the worker does),
+    then up to `per_offer` test instructors who qualify (the database decides) request each of the soonest
+    `max_offers` open classes. Does nothing when test instructors already have live requests. Test site only."""
+    why = refused()
+    if why:
+        raise TestDataError(why)
+    from . import bidding
+    with db.transaction() as conn:
+        bidding.close_stale(conn)
+        opened = bidding.open_offers(conn, bidding.settings())
+    live = db.fetch_value("""
+        SELECT count(*) FROM class_offer_requests r JOIN instructors i ON i.id = r.instructor_id
+          JOIN user_accounts a ON a.id = i.user_account_id
+         WHERE r.status IN ('pending', 'chosen') AND a.email LIKE :d
+    """, d="%@" + INSTRUCTOR_DOMAIN) or 0
+    if live:
+        return {"opened": opened, "requests": 0, "already": live, "offers": 0}
+    offers = db.fetch_all("""
+        SELECT o.id FROM class_offers o JOIN sessions s ON s.id = o.session_id
+         WHERE o.status = 'open' ORDER BY s.starts_at LIMIT :n
+    """, n=max_offers)
+    made, used = 0, 0
+    for o in offers:
+        who = db.fetch_all("""
+            SELECT i.id FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
+             WHERE a.email LIKE :d AND a.status = 'active' AND bid_block_reason(i.id, :o) IS NULL
+             ORDER BY md5(CAST(i.id AS text) || CAST(:o AS text)) LIMIT :k
+        """, d="%@" + INSTRUCTOR_DOMAIN, o=o["id"], k=per_offer)
+        for w in who:
+            try:
+                bidding.request_class(w["id"], o["id"])
+                made += 1
+            except bidding.BidError:
+                continue
+        used += bool(who)
+    return {"opened": opened, "requests": made, "already": 0, "offers": used}

@@ -20,7 +20,8 @@ one for someone else); staff close it (it isn't reopened by itself).
 
 Notices go through GHL, never from the booking app: once a day after `bids_notice_hour` (Eastern) each instructor
 with a portal account gets the open classes newly open to them (outbox 'instructor_open_classes'), and a winner
-gets 'instructor_class_awarded'. GHL workflows started by the tags send the emails.
+gets 'instructor_class_awarded'. GHL workflows started by the tags send the emails. Test instructors (the test
+site's made-up @instructors.example.test addresses, app/testdata.py) get no notices: those addresses reach nobody.
 """
 
 from __future__ import annotations
@@ -180,6 +181,7 @@ def queue_open_class_notices(now: datetime | None = None) -> int:
               JOIN sessions s ON s.id = o.session_id
               JOIN instructors i ON i.status = 'active' AND i.source_deleted_at IS NULL
                                 AND i.user_account_id IS NOT NULL AND i.email IS NOT NULL
+                                AND i.email NOT ILIKE '%@instructors.example.test'
                                 AND (i.home_metro_id = s.metro_id OR i.hub_metro_id = s.metro_id
                                      OR EXISTS (SELECT 1 FROM instructor_metros m
                                                  WHERE m.instructor_id = i.id AND m.metro_id = s.metro_id))
@@ -209,6 +211,7 @@ def queue_winner_notices() -> int:
               FROM instructors i
              WHERE r.status = 'awarded' AND r.awarded_notice_at IS NULL AND r.decided_at > now() - interval '7 days'
                AND i.id = r.instructor_id AND i.email IS NOT NULL
+               AND i.email NOT ILIKE '%@instructors.example.test'
             RETURNING r.id
         """)).scalars())
         for rid in ids:

@@ -87,6 +87,14 @@ step 30 $PY -m flask --app wsgi db label --auto || true
 say "checking the preset admin account"
 step 30 $PY -m flask --app wsgi users ensure-superadmin || fail "the preset admin account (see the message above)"
 
+# The test site only: every instructor has a test account (made-up .test address, the test password), and some
+# test instructors have requested open classes, so bids can be tried at once (app/testdata.py). Never live.
+if [ "${APP_ENV:-local}" = "staging" ]; then
+  say "test site: test instructor accounts and sample bids"
+  step 180 $PY -m flask --app wsgi testdata instructors || say "WARNING: test instructor accounts weren't made (see above)"
+  step 120 $PY -m flask --app wsgi testdata bids || say "WARNING: sample bids weren't made (see above)"
+fi
+
 # The background worker (Airtable sync, lapsed holds, GHL/Stripe queue) runs
 # beside the web server; if it ever stops, it starts again after 10 seconds.
 # Its lines start with "[worker]" in the Logs tab.
