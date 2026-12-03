@@ -8,8 +8,9 @@ class running today (attendance) and a cancelled class whose students need movin
 The classes are made here, not in Airtable, so the Airtable sync leaves them alone. Their web
 address starts with `nbc-test-`; "Remove" deletes them with every booking, waiting-list entry,
 payment and refund that hangs off them (moves to and from them included), and "Load" removes the
-previous set first. Nothing is sent to GHL or Stripe while loading: attendees have @example.test
-addresses. Acting on them later (cancel, move, offer a seat) sends the usual GHL updates.
+previous set first. Nothing is sent to GHL or Stripe, while loading or after: attendees have made-up
+@students.example.test addresses, which GHL is never sent (outbox.is_practice_address). To see the GHL
+messages, book or join a waiting list with your own email.
 """
 
 from __future__ import annotations
@@ -308,7 +309,7 @@ class _Maker:
     # -- bookings --
     def _person(self) -> tuple[str, str, str]:
         first, last = next(self.people)
-        return first, last, f"test.{first.lower()}.{last.lower()}.{uuid.uuid4().hex[:4]}@example.test"
+        return first, last, f"test.{first.lower()}.{last.lower()}.{uuid.uuid4().hex[:4]}@students.example.test"
 
     def _order(self, *, channel: str, buyer: tuple[str, str, str], total: int, status: str, paid: int,
                extra: dict | None = None) -> int:

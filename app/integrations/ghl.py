@@ -54,7 +54,7 @@ from sqlalchemy import text
 
 from .. import db
 from .http import IntegrationError, NotConfigured, request
-from .outbox import handler
+from .outbox import NotSent, handler, is_practice_address
 
 API = "https://services.leadconnectorhq.com"
 API_VERSION = "2021-07-28"
@@ -453,7 +453,11 @@ def seat_tags(reg: dict) -> list[str]:
 
 
 def upsert_contact(first: str, last: str, email: str, phone: str | None) -> tuple[str, bool]:
-    body = {"locationId": location_id(), "firstName": first, "lastName": last, "email": email,
+    # Every GHL message goes through a contact, so a made-up address (practice students, test instructors) stops here:
+    # no contact, no tag, no workflow, no email or text.
+    if is_practice_address(email):
+        raise NotSent(f"{email} is a made-up test address; GHL is never sent one.")
+    body ={"locationId": location_id(), "firstName": first, "lastName": last, "email": email,
             "source": "NBC booking engine"}
     if phone:
         body["phone"] = phone

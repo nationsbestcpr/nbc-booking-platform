@@ -36,7 +36,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.exc import DBAPIError
 
 from .. import booking_setup, db
-from . import runs, stripe_api
+from . import outbox, runs, stripe_api
 from .http import IntegrationError
 from .outbox import enqueue, handler
 
@@ -862,6 +862,8 @@ def _invoice_job(job: dict) -> None:
     """, o=job["payload"]["order_id"])
     if not order or order["stripe_invoice_id"] or order["status"] != "awaiting_payment":
         return
+    if outbox.is_practice_address(order["buyer_email"]):
+        raise outbox.NotSent(f"{order['buyer_email']} is a made-up test address; Stripe is never asked to email it.")
     lines = db.fetch_all("""
         SELECT r.attendee_first_name, r.attendee_last_name, r.unit_price_cents - r.discount_cents AS amount,
                p.name AS product_name, s.starts_at, s.time_zone, si.name AS site_name
@@ -920,10 +922,15 @@ def _refund_job(job: dict) -> None:
     refund_id = job["payload"]["refund_id"]
     with db.engine().connect() as conn:
         r = conn.execute(text("""
-            SELECT f.id, f.amount_cents, f.status, f.order_id, p.stripe_payment_intent_id
-              FROM refunds f JOIN payments p ON p.id = f.payment_id WHERE f.id = :id
+            SELECT f.id, f.amount_cents, f.status, f.order_id, p.stripe_payment_intent_id, p.livemode, o.buyer_email
+              FROM refunds f JOIN payments p ON p.id = f.payment_id JOIN orders o ON o.id = f.order_id WHERE f.id = :id
         """), {"id": refund_id}).mappings().first()
     if not r or r["status"] == "succeeded":
+        return
+    if not r["stripe_payment_intent_id"] and not r["livemode"] and outbox.is_practice_address(r["buyer_email"]):
+        from .. import refunds          # a practice booking (app/practice.py): its money never went through Stripe
+        with db.transaction() as conn:
+            refunds.settle(conn, refund_id, stripe_refund_id=None)
         return
     if not r["stripe_payment_intent_id"]:
         raise IntegrationError("Stripe: the payment has no payment id to refund.", retry=False)

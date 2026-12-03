@@ -235,7 +235,9 @@ def charge_saved_card(r: dict, target_order_id: int | None) -> dict:
     if target is None:
         raise ReplacingError("Nothing is waiting to be paid on this booking.")
     card = saved_card(r["order_id"])
-    testing = checkout.test_checkout()
+    from .integrations.outbox import is_practice_address
+    buyer = db.fetch_value("SELECT buyer_email FROM orders WHERE id = :o", o=r["order_id"])
+    testing = checkout.test_checkout() or is_practice_address(buyer)    # practice bookings never reach Stripe
     if card is None and not testing:
         raise ReplacingError("No card was saved for this booking. Send a payment link instead.")
     amount = target["due_cents"]

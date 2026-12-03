@@ -9,8 +9,9 @@
 <section class="panel" aria-labelledby="td-title">
   <h2 id="td-title">{{ 'The test classes' if classes else 'Load the test classes' }}</h2>
   <p class="muted small">Seven invented classes at a real location from the schedule, with paid, group and invoice
-    bookings and people waiting. Attendees have made-up <code>@example.test</code> addresses, so nothing is emailed
-    while loading; changing their bookings afterwards sends the usual GHL updates. Loading again replaces the set
+    bookings and people waiting. Attendees have made-up <code>@students.example.test</code> addresses, so nothing
+    is ever emailed or texted to them, now or when their bookings are changed (book with your own email to see the GHL
+    messages). Loading again replaces the set
     (classes on later dates, today's class moved to today). Airtable leaves these classes alone.</p>
   <div class="toolbar">
     <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}
@@ -18,6 +19,28 @@
     {% if classes %}
     <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="remove">
       <button class="btn-small plain" type="submit">Remove the test data</button></form>
+    {% endif %}
+  </div>
+</section>
+
+<section class="panel" aria-labelledby="pr-title">
+  <h2 id="pr-title">Practice students on the real schedule</h2>
+  <p class="muted small">Made-up students booked on the classes Airtable gives the test site (real cities, locations,
+    courses, prices and instructors), so every Ops Hub desk has something to show: paid, phone and invoice seats, people
+    waiting for full classes, kits and cards to post, finished classes with attendance, cancellations and refunds,
+    students in cancelled classes, moves between dates, card disputes and extra pay. They have made-up
+    <code>@{{ practice_domain }}</code> addresses and 555-01xx phone numbers: GHL and Stripe are never sent them, so no
+    email, text or charge goes out, now or when you change their bookings. The test site loads them once when it starts.</p>
+  <p class="small num">{% if practice.seats %}{{ practice.seats }} seats in {{ practice.classes }} classes ·
+    {{ practice.waiting }} waiting · {{ practice.shipments }} kits and cards to post · {{ practice.disputes }} card disputes ·
+    {{ practice.pay_lines }} extra pay lines{% else %}Not loaded.{% endif %}</p>
+  <div class="toolbar">
+    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}
+      <input type="hidden" name="do" value="{{ 'practice_again' if practice.seats else 'practice' }}">
+      <button class="pill red" type="submit">{{ 'Load a fresh set' if practice.seats else 'Load practice students' }} <span class="arrow" aria-hidden="true">→</span></button></form>
+    {% if practice.seats %}
+    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="practice_remove">
+      <button class="btn-small plain" type="submit">Remove the practice students</button></form>
     {% endif %}
   </div>
 </section>

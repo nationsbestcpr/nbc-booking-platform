@@ -461,6 +461,36 @@ def testdata_bids(offers: int, per_class: int) -> None:
         click.echo(f"{r['requests']} requests on {r['offers']} open classes ({r['opened']} classes newly opened).")
 
 
+@testdata_cli.command("practice")
+@click.option("--again", is_flag=True, help="Remove the practice bookings first, then load them afresh.")
+@click.option("--remove", "remove_", is_flag=True, help="Only remove them.")
+@click.option("--days-back", default=45, show_default=True, help="Finished classes this many days back get students.")
+@click.option("--days-ahead", default=60, show_default=True, help="Upcoming classes this many days ahead get students.")
+@click.option("--per-city", default=14, show_default=True, help="Classes per city, at most.")
+def testdata_practice(again: bool, remove_: bool, days_back: int, days_ahead: int, per_city: int) -> None:
+    """Practice students on the real (Airtable) schedule: paid, phone and invoice seats, waiting lists, kits to post,
+    attendance, cancellations, refunds, disputes and extra pay (app/practice.py). Made-up .test addresses: GHL and
+    Stripe are never sent them. Already loaded: nothing changes without --again. Test site only."""
+    from . import practice, testdata
+    uid = testdata.default_admin()
+    if not uid:
+        raise click.ClickException("No active admin account to record the practice bookings against.")
+    try:
+        if remove_:
+            r = practice.remove(uid)
+            click.echo(f"Removed {r['seats'] or 0} practice seats, {r['waiting'] or 0} waiting." if r["removed"]
+                       else "There were no practice bookings to remove.")
+            return
+        r = practice.load(uid, days_back=days_back, days_ahead=days_ahead, per_city=per_city, again=again)
+    except testdata.TestDataError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(("Practice bookings already loaded (use --again to reload): " if r["skipped"] else "Practice bookings: ")
+               + f"{r['seats']} seats in {r['classes']} classes, {r['waiting']} waiting, {r['shipments']} kits and "
+                 f"cards to post, {r['disputes']} disputes, {r['pay_lines']} extra pay lines.")
+    if r.get("skipped_classes"):
+        click.echo(f"  {r['skipped_classes']} classes left out (the database refused them: {r.get('first_refusal')}).")
+
+
 enrollware_cli = AppGroup("enrollware", help="Leaving Enrollware.")
 
 

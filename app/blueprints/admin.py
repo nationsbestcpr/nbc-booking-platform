@@ -58,6 +58,10 @@ def _describe(entry: dict, role_names: dict[str, str], account_name: str | None 
         return f"Gave the {role_names.get(after.get('role'), after.get('role'))} role{who}"
     if action == "user.role_revoke":
         return f"Removed the {role_names.get(before.get('role'), before.get('role'))} role{who}"
+    if action == "test_data.practice_load":
+        return f"Loaded practice students on the test site ({after.get('seats', 0)} seats in {after.get('classes', 0)} classes)"
+    if action == "test_data.practice_remove":
+        return f"Removed the practice students from the test site ({after.get('seats') or 0} seats)"
     if action == "user.password_link_sent":
         return f"Emailed a new link to choose a password{who}"
     if action == "user.password_set_by_link":
@@ -737,8 +741,9 @@ def integrations():
 @bp.get("/test-data")
 @auth.permission_required("system.health_view")
 def test_data():
-    from .. import testdata
+    from .. import practice, testdata
     return render_template("admin/test_data.html", refused=testdata.refused(), classes=testdata.classes(),
+                           practice=practice.summary(), practice_domain=practice.DOMAIN,
                            kinds=testdata.KINDS, instructors=testdata.instructor_accounts(),
                            domain=testdata.INSTRUCTOR_DOMAIN, password_set=bool(testdata.instructor_password()),
                            password_secret=testdata.PASSWORD_SECRET,
@@ -752,7 +757,19 @@ def test_data_post():
     user = auth.current_user()
     do = request.form.get("do")
     try:
-        if do in ("instructors", "instructors_remove"):
+        if do in ("practice", "practice_again", "practice_remove"):
+            from .. import practice
+            if do == "practice_remove":
+                r = practice.remove(user.id)
+                flash(f"Removed the practice bookings ({r['seats'] or 0} seats, {r['waiting'] or 0} waiting)." if r["removed"]
+                      else "There were no practice bookings to remove.", "ok")
+            else:
+                r = practice.load(user.id, again=do == "practice_again")
+                flash(f"Practice bookings: {r['seats']} seats in {r['classes']} classes, {r['waiting']} waiting, "
+                      f"{r['shipments']} kits and cards to post, {r['disputes']} card disputes, "
+                      f"{r['pay_lines']} extra pay lines." + (" (Already loaded: nothing changed.)" if r["skipped"] else ""),
+                      "ok")
+        elif do in ("instructors", "instructors_remove"):
             if not user.has_permission("user.manage"):
                 abort(403)
             if do == "instructors":

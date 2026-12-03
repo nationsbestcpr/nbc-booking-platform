@@ -35,6 +35,20 @@ _HANDLERS: dict[tuple[str, str], Handler] = {}
 WORKER_NAME = f"{socket.gethostname()}:{os.getpid()}"
 
 
+class NotSent(Exception):
+    """A handler decided this must not go out (a made-up .test address): the job is closed as 'cancelled' with the
+    reason, never retried and never listed as a failure."""
+
+
+# The test site's made-up people: practice students (app/practice.py, app/testdata.py) and test instructors.
+PRACTICE_DOMAINS = ("students.example.test", "instructors.example.test")
+
+
+def is_practice_address(email: str | None) -> bool:
+    """A made-up test-site address: nothing addressed to one is ever sent to GHL or Stripe."""
+    return bool(email) and str(email).strip().lower().rsplit("@", 1)[-1] in PRACTICE_DOMAINS
+
+
 def handler(target: str, operation: str) -> Callable[[Handler], Handler]:
     def register(fn: Handler) -> Handler:
         _HANDLERS[(target, operation)] = fn
@@ -89,7 +103,7 @@ def run_due(limit: int = 25, targets: list[str] | None = None) -> dict[str, int]
                    last_error = 'The worker stopped while sending; trying again.'
              WHERE status = 'running' AND locked_at < now() - interval '10 minutes'
         """))
-    counts = {"succeeded": 0, "failed": 0, "dead": 0}
+    counts = {"succeeded": 0, "failed": 0, "dead": 0, "cancelled": 0}
     for _ in range(limit):
         with db.transaction() as conn:
             job = conn.execute(text("""
@@ -115,6 +129,8 @@ def _run_one(job: dict) -> str:
     else:
         try:
             fn(job)
+        except NotSent as exc:
+            status, error = "cancelled", f"Not sent: {exc}"[:1000]
         except NotConfigured as exc:
             # Not counted as an attempt: it waits for the secret, then runs.
             status, error = "failed", str(exc)
