@@ -71,6 +71,8 @@ def load(user_id: int) -> dict:
             _account(conn, email, name, role, user_id, hashed)
         sid = _account(conn, STUDENT, "Demo Student", None, user_id, hashed)
     booked = _book_student(user_id)
+    from .practice import add_pay_records
+    add_pay_records()                       # instructors' pay for finished practice classes
     with db.transaction() as conn:
         conn.execute(text("SELECT grant_student_role_if_booked(:u)"), {"u": sid})
         _audit(conn, "test_data.demo_load", {"staff": len(STAFF), "student_bookings": booked, "password": bool(hashed)})

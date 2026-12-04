@@ -66,6 +66,15 @@ def test_finished_practice_classes_have_pay_lines(demo_loaded, q):
     assert rows and all(r["amount_cents"] >= 0 for r in rows)
 
 
+def test_missing_pay_lines_are_added_later(app, demo_loaded, q):
+    q_rows = q("SELECT count(*) AS n FROM pay_records WHERE qbo_reference = :m", m=practice.PAY_MARK)[0]["n"]
+    with app.app_context(), db.transaction() as conn:
+        conn.execute(text("DELETE FROM pay_records WHERE qbo_reference = :m"), {"m": practice.PAY_MARK})
+    with app.app_context():
+        assert practice.add_pay_records() == q_rows
+        assert practice.add_pay_records() == 0            # once only
+
+
 def test_the_test_data_page_lists_the_demo_sign_ins(demo_loaded, client, sign_in):
     sign_in("admin@example.test")
     page = client.get("/admin/test-data").get_data(as_text=True)

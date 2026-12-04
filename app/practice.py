@@ -88,7 +88,8 @@ def load(user_id: int, *, days_back: int = 45, days_ahead: int = 60, per_city: i
         raise TestDataError("No admin account to record the practice bookings against.")
     before = summary()
     if before.get("seats") and not again:
-        return {**before, "skipped": True}
+        add_pay_records()
+        return {**summary(), "skipped": True}
     removed = remove(user_id)["seats"] if before.get("seats") else 0
 
     with db.transaction() as conn:
@@ -492,6 +493,30 @@ def _moves(conn: Connection, user_id: int) -> None:
             VALUES (:r, :f, :fp, :t, :tp, 'customer_request', 'console', :u)
         """), {"r": r["id"], "f": r["other"], "fp": r["other_product"], "t": r["session_id"], "tp": r["product_id"],
                "u": user_id})
+
+
+def add_pay_records() -> int:
+    """Pay records for finished practice classes that have a lead instructor but no pay yet (a set loaded before
+    pay records were added, or a lead named in Airtable since). Returns how many were added."""
+    import random
+    rows = db.fetch_all("""
+        SELECT a.id, coalesce(a.rate_cents, rc.rate_cents, 7500) AS amt
+          FROM assignments a JOIN sessions s ON s.id = a.session_id
+          LEFT JOIN rate_card rc ON rc.course_family_id = s.course_family_id AND rc.role = a.role
+                                AND rc.effective @> s.local_date
+         WHERE a.role = 'lead' AND a.status IN ('assigned', 'completed') AND s.starts_at < now()
+           AND EXISTS (SELECT 1 FROM registrations r WHERE r.session_id = s.id AND r.attendee_email LIKE :d)
+           AND NOT EXISTS (SELECT 1 FROM pay_records p WHERE p.assignment_id = a.id)
+    """, d="%@" + DOMAIN)
+    with db.transaction() as conn:
+        for r in rows:
+            conn.execute(text("""
+                INSERT INTO pay_records (assignment_id, instructor_id, session_id, role, amount_cents, status, qbo_reference)
+                SELECT a.id, a.instructor_id, a.session_id, a.role, :amt, :st, :ref FROM assignments a WHERE a.id = :a
+                ON CONFLICT (assignment_id) DO NOTHING
+            """), {"a": r["id"], "amt": r["amt"], "st": random.Random(r["id"]).choice(["pending", "approved", "paid", "paid"]),
+                   "ref": PAY_MARK})
+    return len(rows)
 
 
 # --- Removing -------------------------------------------------------------------------------------------------
