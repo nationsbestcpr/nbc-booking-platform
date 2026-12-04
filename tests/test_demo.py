@@ -81,6 +81,18 @@ def test_the_test_data_page_lists_the_demo_sign_ins(demo_loaded, client, sign_in
     assert "Demo sign-ins" in page and f"demo.ops@{demo.STAFF_DOMAIN}" in page and demo.STUDENT in page
 
 
+def test_instructors_have_requests_for_the_ops_hub(demo_loaded, q, client, app):
+    rows = q("""SELECT r.kind, r.status FROM instructor_requests r JOIN instructors i ON i.id = r.instructor_id
+                  JOIN user_accounts a ON a.id = i.user_account_id WHERE a.email LIKE :d AND r.status = 'open'""",
+             d="%@instructors.example.test")
+    if not q("""SELECT 1 FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
+                 WHERE a.email LIKE :d AND a.status = 'active'""", d="%@instructors.example.test"):
+        pytest.skip("no test instructor accounts in this database")
+    assert {"availability"} <= {r["kind"] for r in rows}, rows
+    with app.app_context():
+        assert demo._instructor_requests() == 0                 # only while none are open
+
+
 def test_switching_them_off(app, demo_loaded, q):
     with app.app_context():
         assert demo.remove(demo_loaded["uid"])["accounts"] == len(demo.STAFF) + 1

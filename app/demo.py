@@ -4,6 +4,8 @@
     made-up @staff.example.test accounts with that one role; they see the practice bookings (app/practice.py);
   * a student: demo.student@students.example.test, booked on an upcoming class (with a kit), a finished class
     and a waiting list;
+  * instructors' requests: a few "can't teach" notices and availability changes from test instructors, for the Ops
+    Hub's Instructors - 1099 desk;
   * instructors: two of the test instructor accounts (app/testdata.py), picked because they have classes,
     requests for open classes, and (the helper) a helper class; the demo instructor's own classes get practice
     students, so their rosters, seat counts and pay show something.
@@ -78,10 +80,84 @@ def load(user_id: int) -> dict:
         filled = _fill_instructor(user_id, lead["id"])
     from .practice import add_pay_records
     add_pay_records()                       # instructors' pay for finished practice classes
+    requests = _instructor_requests()
     with db.transaction() as conn:
         conn.execute(text("SELECT grant_student_role_if_booked(:u)"), {"u": sid})
         _audit(conn, "test_data.demo_load", {"staff": len(STAFF), "student_bookings": booked, "password": bool(hashed)})
-    return {"staff": len(STAFF), "student_bookings": booked, "password": bool(hashed), "instructor_classes": filled}
+    return {"staff": len(STAFF), "student_bookings": booked, "password": bool(hashed), "instructor_classes": filled,
+            "instructor_requests": requests}
+
+
+CANT_TEACH = ["Family emergency that weekend.", "My car is in the shop until the 20th.",
+              "Double-booked with my day job's training.", "Medical appointment I can't move."]
+AVAILABILITY = [
+    {"available_days": ["Sat", "Sun"], "available_times": ["Morning", "Afternoon"], "classes_per_month": 4,
+     "notice_needed": "1 week", "locations_to_avoid": None, "away_from": None, "away_to": None,
+     "note": "New weekday job from January, so weekends only."},
+    {"available_days": ["Mon", "Tue", "Wed", "Thu", "Fri"], "available_times": ["Evening"], "classes_per_month": 6,
+     "notice_needed": "2+ weeks", "locations_to_avoid": "Anything over 45 minutes away", "away_from": None,
+     "away_to": None, "note": None},
+    {"available_days": ["Tue", "Thu", "Sat"], "available_times": ["Morning", "Afternoon", "Evening"],
+     "classes_per_month": 8, "notice_needed": "Same week", "locations_to_avoid": None, "away_from": None,
+     "away_to": None, "note": "Happy to pick up more classes."},
+]
+
+
+def _instructor_requests() -> int:
+    """Requests the Ops Hub's Vendor Relations works from Instructors - 1099: some "can't teach" notices on test
+    instructors' upcoming classes and some availability changes, as the portal makes them. Only when test
+    instructors have none open."""
+    if db.fetch_value("""SELECT count(*) FROM instructor_requests r JOIN instructors i ON i.id = r.instructor_id
+                          JOIN user_accounts a ON a.id = i.user_account_id
+                         WHERE r.status = 'open' AND a.email LIKE :d""", d="%@" + INSTRUCTOR_DOMAIN):
+        return 0
+    lead = _lead_instructor()
+    classes = db.fetch_all("""
+        SELECT DISTINCT ON (x.instructor_id) x.id AS assignment_id, x.instructor_id, i.user_account_id
+          FROM assignments x JOIN sessions s ON s.id = x.session_id
+          JOIN instructors i ON i.id = x.instructor_id JOIN user_accounts a ON a.id = i.user_account_id
+         WHERE x.status = 'assigned' AND s.starts_at BETWEEN now() + interval '3 days' AND now() + interval '40 days'
+           AND a.email LIKE :d AND a.status = 'active' AND (CAST(:lead AS bigint) IS NULL OR x.instructor_id <> CAST(:lead AS bigint))
+         ORDER BY x.instructor_id, s.starts_at LIMIT 4""", d="%@" + INSTRUCTOR_DOMAIN, lead=lead["id"] if lead else None)
+    others = db.fetch_all("""
+        SELECT i.id AS instructor_id, i.user_account_id FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
+         WHERE a.email LIKE :d AND a.status = 'active' AND (CAST(:lead AS bigint) IS NULL OR i.id <> CAST(:lead AS bigint))
+         ORDER BY md5(CAST(i.id AS text)) LIMIT 3""", d="%@" + INSTRUCTOR_DOMAIN, lead=lead["id"] if lead else None)
+    import json
+    from sqlalchemy.exc import DBAPIError
+    made = 0
+    for n, c in enumerate(classes):
+        try:
+            with db.transaction() as conn:
+                conn.execute(text("""
+                    INSERT INTO instructor_requests (instructor_id, kind, assignment_id, reason, created_by_user_id,
+                                                     created_at)
+                    VALUES (:i, 'cant_teach', :a, :why, :u, now() - make_interval(hours => :h))
+                """), {"i": c["instructor_id"], "a": c["assignment_id"], "why": CANT_TEACH[n % len(CANT_TEACH)],
+                       "u": c["user_account_id"], "h": 3 + n * 7})
+                conn.execute(text("UPDATE assignments SET confirmed_at = NULL, confirmed_by_user_id = NULL WHERE id = :a"),
+                             {"a": c["assignment_id"]})
+            made += 1
+        except DBAPIError:
+            continue                        # the database refused it (the class changed meanwhile): skip
+    for n, o in enumerate(others):
+        change = dict(AVAILABILITY[n % len(AVAILABILITY)])
+        # As the portal asks: for each assigned class the change rules out, the instructor says they'll still teach it.
+        clashes = db.fetch_all("""
+            SELECT assignment_id FROM instructor_availability_conflicts(:i, CAST(:d AS text[]), CAST(:t AS text[]),
+                                                                        CAST(NULL AS date), CAST(NULL AS date))
+        """, i=o["instructor_id"], d=change["available_days"], t=change["available_times"])
+        change["classes"] = {str(r["assignment_id"]): "keep" for r in clashes}
+        try:
+            with db.transaction() as conn:
+                conn.execute(text("""
+                    INSERT INTO instructor_requests (instructor_id, kind, details, created_by_user_id, created_at)
+                    VALUES (:i, 'availability', CAST(:d AS jsonb), :u, now() - make_interval(hours => :h))
+                """), {"i": o["instructor_id"], "d": json.dumps(change), "u": o["user_account_id"], "h": 5 + n * 11})
+            made += 1
+        except DBAPIError:
+            continue
+    return made
 
 
 def _lead_instructor() -> dict | None:
