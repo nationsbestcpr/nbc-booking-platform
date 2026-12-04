@@ -478,7 +478,8 @@ def testdata_demo(remove_: bool) -> None:
         r = demo.load(uid)
     except testdata.TestDataError as exc:
         raise click.ClickException(str(exc)) from exc
-    click.echo(f"Demo sign-ins: {r['staff']} staff and a student ({r['student_bookings']} new bookings for the student)"
+    click.echo(f"Demo sign-ins: {r['staff']} staff and a student ({r['student_bookings']} new bookings for the student; "
+               f"{r['instructor_classes']} of the demo instructor's classes filled)"
                + ("." if r["password"] else "; no test password set, so use View as."))
 
 

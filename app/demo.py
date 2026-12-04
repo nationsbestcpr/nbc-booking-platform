@@ -5,7 +5,8 @@
   * a student: demo.student@students.example.test, booked on an upcoming class (with a kit), a finished class
     and a waiting list;
   * instructors: two of the test instructor accounts (app/testdata.py), picked because they have classes,
-    requests for open classes, and (the helper) a helper class.
+    requests for open classes, and (the helper) a helper class; the demo instructor's own classes get practice
+    students, so their rosters, seat counts and pay show something.
 
 All sign in with the test password (secret TEST_INSTRUCTOR_PASSWORD), or open them with "View as". The addresses
 are made up and on outbox.PRACTICE_DOMAINS, so GHL and Stripe are never sent them. Test site only; "Remove" takes
@@ -71,12 +72,55 @@ def load(user_id: int) -> dict:
             _account(conn, email, name, role, user_id, hashed)
         sid = _account(conn, STUDENT, "Demo Student", None, user_id, hashed)
     booked = _book_student(user_id)
+    filled = 0
+    lead = _lead_instructor()
+    if lead:
+        filled = _fill_instructor(user_id, lead["id"])
     from .practice import add_pay_records
     add_pay_records()                       # instructors' pay for finished practice classes
     with db.transaction() as conn:
         conn.execute(text("SELECT grant_student_role_if_booked(:u)"), {"u": sid})
         _audit(conn, "test_data.demo_load", {"staff": len(STAFF), "student_bookings": booked, "password": bool(hashed)})
-    return {"staff": len(STAFF), "student_bookings": booked, "password": bool(hashed)}
+    return {"staff": len(STAFF), "student_bookings": booked, "password": bool(hashed), "instructor_classes": filled}
+
+
+def _lead_instructor() -> dict | None:
+    """The demo instructor: the test instructor with the most upcoming classes who also asked for open classes."""
+    return db.fetch_one("""
+        SELECT i.id, a.email FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
+         WHERE a.email LIKE :d AND a.status = 'active'
+           AND EXISTS (SELECT 1 FROM class_offer_requests r WHERE r.instructor_id = i.id AND r.status IN ('pending', 'chosen'))
+         ORDER BY (SELECT count(*) FROM assignments x JOIN sessions s ON s.id = x.session_id
+                    WHERE x.instructor_id = i.id AND x.status = 'assigned' AND s.starts_at > now()) DESC, i.id
+         LIMIT 1""", d="%@" + INSTRUCTOR_DOMAIN)
+
+
+def _fill_instructor(user_id: int, instructor_id: int) -> int:
+    """Practice students on the demo instructor's own classes (finished ones from 45 days back, upcoming ones up
+    to 60 days ahead) that have none yet, so their rosters, seat counts and pay have something to show."""
+    from .practice import KIT, LAMCARD, _addon
+    from sqlalchemy.exc import DBAPIError
+    classes = db.fetch_all("""
+        SELECT s.id, s.public_id, s.starts_at, s.ends_at, s.status, s.delivery_mode, s.course_family_id, s.metro_id,
+               m.name AS city, m.state_code, m.booking_system, av.seat_limit, av.seats_left
+          FROM assignments x JOIN sessions s ON s.id = x.session_id
+          JOIN metros m ON m.id = s.metro_id JOIN session_availability av ON av.session_id = s.id
+         WHERE x.instructor_id = :i AND x.status IN ('assigned', 'completed')
+           AND s.starts_at BETWEEN now() - interval '45 days' AND now() + interval '60 days'
+           AND EXISTS (SELECT 1 FROM session_products sp WHERE sp.session_id = s.id AND sp.is_offered)
+           AND NOT EXISTS (SELECT 1 FROM registrations r WHERE r.session_id = s.id AND r.attendee_email LIKE :d)
+         ORDER BY s.starts_at""", i=instructor_id, d="%@" + DOMAIN)
+    with db.transaction() as conn:
+        kit, lam = _addon(conn, KIT, user_id), _addon(conn, LAMCARD, user_id)
+    filled = 0
+    for c in classes:
+        try:
+            with db.transaction() as conn:
+                _Filler(conn, c, user_id, kit, lam, disputes_left=0).fill()
+            filled += 1
+        except DBAPIError:
+            continue                        # the database refused this class: leave it
+    return filled
 
 
 class _Student(_Filler):
@@ -139,14 +183,7 @@ def sign_ins() -> list[dict]:
     rows.append({"who": "Demo Student", "email": STUDENT, "shows": "My classes, a kit on its way, a waiting list",
                  "ok": bool(db.fetch_value("SELECT 1 FROM user_accounts WHERE email = :e AND status = 'active'",
                                            e=STUDENT))})
-    lead = db.fetch_one("""
-        SELECT a.email FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
-         WHERE a.email LIKE :d AND a.status = 'active'
-           AND EXISTS (SELECT 1 FROM class_offer_requests r WHERE r.instructor_id = i.id AND r.status IN ('pending', 'chosen'))
-         ORDER BY (SELECT count(*) FROM assignments x JOIN sessions s ON s.id = x.session_id
-                    WHERE x.instructor_id = i.id AND x.status = 'assigned' AND s.starts_at > now()) DESC,
-                  (SELECT count(*) FROM pay_records p WHERE p.instructor_id = i.id) DESC, i.id
-         LIMIT 1""", d="%@" + INSTRUCTOR_DOMAIN)
+    lead = _lead_instructor()
     helper = db.fetch_one("""
         SELECT a.email FROM assignments x JOIN instructors i ON i.id = x.instructor_id
           JOIN user_accounts a ON a.id = i.user_account_id JOIN sessions s ON s.id = x.session_id
