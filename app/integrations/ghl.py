@@ -497,6 +497,9 @@ def sync_registration(job: dict) -> None:
     state = STATE_FOR_STATUS.get(reg["status"])
     if state is None:
         return              # an unpaid or lapsed seat: nothing to tell GHL
+    email = reg["email"] or reg["attendee_email"]
+    if is_practice_address(email):          # before anything else touches GHL
+        raise NotSent(f"{email} is a made-up test address; GHL is never sent one.")
     stage = _stage(state)
 
     contact_id, is_new = upsert_contact(reg["first_name"] or reg["attendee_first_name"],

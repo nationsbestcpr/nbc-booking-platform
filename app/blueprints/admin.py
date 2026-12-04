@@ -58,6 +58,10 @@ def _describe(entry: dict, role_names: dict[str, str], account_name: str | None 
         return f"Gave the {role_names.get(after.get('role'), after.get('role'))} role{who}"
     if action == "user.role_revoke":
         return f"Removed the {role_names.get(before.get('role'), before.get('role'))} role{who}"
+    if action == "test_data.demo_load":
+        return "Made the test site's demo sign-ins (one for each kind of user)"
+    if action == "test_data.demo_remove":
+        return f"Switched off the test site's demo sign-ins ({after.get('accounts', 0)} accounts)"
     if action == "test_data.practice_load":
         return f"Loaded practice students on the test site ({after.get('seats', 0)} seats in {after.get('classes', 0)} classes)"
     if action == "test_data.practice_remove":
@@ -741,9 +745,10 @@ def integrations():
 @bp.get("/test-data")
 @auth.permission_required("system.health_view")
 def test_data():
-    from .. import practice, testdata
+    from .. import demo, practice, testdata
     return render_template("admin/test_data.html", refused=testdata.refused(), classes=testdata.classes(),
                            practice=practice.summary(), practice_domain=practice.DOMAIN,
+                           demo_sign_ins=demo.sign_ins() if not testdata.refused() else [],
                            kinds=testdata.KINDS, instructors=testdata.instructor_accounts(),
                            domain=testdata.INSTRUCTOR_DOMAIN, password_set=bool(testdata.instructor_password()),
                            password_secret=testdata.PASSWORD_SECRET,
@@ -757,7 +762,21 @@ def test_data_post():
     user = auth.current_user()
     do = request.form.get("do")
     try:
-        if do in ("practice", "practice_again", "practice_remove"):
+        if do in ("demo", "demo_remove", "demo_bids"):
+            from .. import demo
+            if do != "demo_bids" and not user.has_permission("user.manage"):    # demo staff accounts carry roles
+                abort(403)
+            if do == "demo_remove":
+                flash(f"Switched off {demo.remove(user.id)['accounts']} demo sign-ins.", "ok")
+            elif do == "demo_bids":
+                r = testdata.seed_bids()
+                flash(f"{r['requests']} requests on {r['offers']} more open classes ({r['already']} already had some): "
+                      f"{r['chosen']} chosen, {r['helpers']} helper classes won, {r['withdrawn']} withdrawn.", "ok")
+            else:
+                r = demo.load(user.id)
+                flash("Demo sign-ins are ready" + (" (sign in with the test password)." if r["password"]
+                                                   else "; no test password is set, so open them with View as."), "ok")
+        elif do in ("practice", "practice_again", "practice_remove"):
             from .. import practice
             if do == "practice_remove":
                 r = practice.remove(user.id)

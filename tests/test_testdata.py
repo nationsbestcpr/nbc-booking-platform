@@ -287,8 +287,8 @@ def test_the_test_site_start_makes_instructor_accounts_and_sample_bids(app, clie
                       JOIN user_accounts a ON a.id = i.user_account_id
                      WHERE r.status = 'pending' AND a.email LIKE :d""", d="%@" + INSTRUCTOR_DOMAIN)
         assert made and "requests on" in res.output
-        res = runner.invoke(args=["testdata", "bids"])                     # again: nothing added
-        assert "none added" in res.output
+        res = runner.invoke(args=["testdata", "bids", "--offers", "1"])    # already that many: nothing added
+        assert res.output.startswith("0 requests on 0 more open classes"), res.output
         # No GHL notices for the made-up addresses.
         from datetime import datetime
         from app import bidding

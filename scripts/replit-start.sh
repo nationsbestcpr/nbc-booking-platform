@@ -93,11 +93,11 @@ step 30 $PY -m flask --app wsgi users ensure-superadmin || fail "the preset admi
 if [ "${APP_ENV:-local}" = "staging" ]; then
   say "test site: test instructor accounts and sample bids"
   step 180 $PY -m flask --app wsgi testdata instructors || say "WARNING: test instructor accounts weren't made (see above)"
-  step 120 $PY -m flask --app wsgi testdata bids || say "WARNING: sample bids weren't made (see above)"
-  # Practice students on the real schedule (made-up .test addresses; loaded once, kept after that). In the background,
+  # Practice students on the real schedule, then the demo sign-ins (made-up .test addresses; loaded once, kept after
+  # that). In the background,
   # so the web server isn't kept waiting the first time; its lines start with "[practice]" in the Logs tab.
   say "test site: practice bookings (in the background)"
-  ( sleep 15; timeout 1200 $PY -m flask --app wsgi testdata practice 2>&1 | sed 's/^/[practice] /' | tee -a "$LOG" ) &
+  ( sleep 15; { timeout 1200 $PY -m flask --app wsgi testdata practice; timeout 600 $PY -m flask --app wsgi testdata bids; timeout 300 $PY -m flask --app wsgi testdata demo; } 2>&1 | sed 's/^/[practice] /' | tee -a "$LOG" ) &
 fi
 
 # The background worker (Airtable sync, lapsed holds, GHL/Stripe queue) runs

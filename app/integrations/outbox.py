@@ -40,8 +40,9 @@ class NotSent(Exception):
     reason, never retried and never listed as a failure."""
 
 
-# The test site's made-up people: practice students (app/practice.py, app/testdata.py) and test instructors.
-PRACTICE_DOMAINS = ("students.example.test", "instructors.example.test")
+# The test site's made-up people: practice students and demo staff (app/practice.py, app/testdata.py) and test
+# instructors.
+PRACTICE_DOMAINS = ("students.example.test", "instructors.example.test", "staff.example.test")
 
 
 def is_practice_address(email: str | None) -> bool:

@@ -659,40 +659,84 @@ def remove_instructors(user_id: int) -> dict:
     return result
 
 
-def seed_bids(max_offers: int = 12, per_offer: int = 3) -> dict:
-    """Some instructor requests to try the Bidding desk with: classes are opened for requests (as the worker does),
-    then up to `per_offer` test instructors who qualify (the database decides) request each of the soonest
-    `max_offers` open classes. Does nothing when test instructors already have live requests. Test site only."""
+def seed_bids(max_offers: int = 80, per_offer: int = 4, days: int = 56) -> dict:
+    """Requests for open classes, to show the Bidding desk and the instructors' Open classes page. Classes are opened
+    for requests (as the worker does); then up to `max_offers` open classes, those in the next `days` days first, get 1 to
+    `per_offer` requests from test instructors who qualify (the database decides), and the rest stay open with
+    none. Some requests are withdrawn, some lead classes are chosen (waiting for Airtable) and some helper slots are
+    won (the helper is assigned). Tops up to `max_offers` each run (old ones close as classes start). Test site only."""
     why = refused()
     if why:
         raise TestDataError(why)
+    import random
     from . import bidding
     with db.transaction() as conn:
         bidding.close_stale(conn)
         opened = bidding.open_offers(conn, bidding.settings())
     live = db.fetch_value("""
-        SELECT count(*) FROM class_offer_requests r JOIN instructors i ON i.id = r.instructor_id
-          JOIN user_accounts a ON a.id = i.user_account_id
-         WHERE r.status IN ('pending', 'chosen') AND a.email LIKE :d
+        SELECT count(DISTINCT r.class_offer_id) FROM class_offer_requests r
+          JOIN class_offers o ON o.id = r.class_offer_id
+          JOIN instructors i ON i.id = r.instructor_id JOIN user_accounts a ON a.id = i.user_account_id
+         WHERE r.status IN ('pending', 'chosen') AND o.status IN ('open', 'chosen') AND a.email LIKE :d
     """, d="%@" + INSTRUCTOR_DOMAIN) or 0
-    if live:
-        return {"opened": opened, "requests": 0, "already": live, "offers": 0}
+    want = max_offers - live
+    if want <= 0:
+        return {"opened": opened, "requests": 0, "already": live, "offers": 0, "chosen": 0, "helpers": 0,
+                "withdrawn": 0}
     offers = db.fetch_all("""
-        SELECT o.id FROM class_offers o JOIN sessions s ON s.id = o.session_id
-         WHERE o.status = 'open' ORDER BY s.starts_at LIMIT :n
-    """, n=max_offers)
-    made, used = 0, 0
+        SELECT o.id, o.role FROM class_offers o JOIN sessions s ON s.id = o.session_id
+         WHERE o.status = 'open' AND s.starts_at > now() + interval '1 day'
+           AND NOT EXISTS (SELECT 1 FROM class_offer_requests r WHERE r.class_offer_id = o.id)
+         ORDER BY s.starts_at < now() + make_interval(days => :days) DESC, (o.role = 'co') DESC,
+                  md5(CAST(o.id AS text)) LIMIT :n
+    """, days=days, n=want)
+    admin = default_admin()
+    made = used = chosen = helpers = withdrawn = 0
     for o in offers:
+        rng = random.Random(o["id"] * 31 + 7)
         who = db.fetch_all("""
             SELECT i.id FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
              WHERE a.email LIKE :d AND a.status = 'active' AND bid_block_reason(i.id, :o) IS NULL
              ORDER BY md5(CAST(i.id AS text) || CAST(:o AS text)) LIMIT :k
-        """, d="%@" + INSTRUCTOR_DOMAIN, o=o["id"], k=per_offer)
+        """, d="%@" + INSTRUCTOR_DOMAIN, o=o["id"], k=rng.randint(1, per_offer))
+        reqs = []
         for w in who:
             try:
-                bidding.request_class(w["id"], o["id"])
+                reqs.append((w["id"], bidding.request_class(w["id"], o["id"])))
                 made += 1
             except bidding.BidError:
                 continue
-        used += bool(who)
-    return {"opened": opened, "requests": made, "already": 0, "offers": used}
+        if not reqs:
+            continue
+        used += 1
+        if len(reqs) > 1 and rng.random() < 0.15:                  # someone changed their mind
+            iid, rid = reqs.pop()
+            bidding.withdraw(iid, rid)
+            withdrawn += 1
+        roll = rng.random()
+        if admin and ((o["role"] == "co" and roll < 0.5) or (o["role"] == "lead" and roll < 0.1)):
+            try:
+                _choose(o["id"], reqs[0][1], admin)
+                helpers += o["role"] == "co"
+                chosen += o["role"] == "lead"
+            except Exception:  # noqa: BLE001  (a clash the database refused: leave it open)
+                pass
+    return {"opened": opened, "requests": made, "already": live, "offers": used, "chosen": chosen,
+            "helpers": helpers, "withdrawn": withdrawn}
+
+
+def _choose(offer_id: int, request_id: int, by: int) -> None:
+    """NBC's choice, as the Ops Hub makes it (bidding.choose) but without a signed-in user: a lead waits for
+    Airtable's ASSIGN INSTRUCTOR, a helper is assigned at once."""
+    with db.transaction() as conn:
+        o = conn.execute(text("SELECT id, session_id, role, rate_cents FROM class_offers WHERE id = :o FOR NO KEY UPDATE"),
+                         {"o": offer_id}).mappings().one()
+        conn.execute(text("""UPDATE class_offers SET status = 'chosen', chosen_request_id = :r, chosen_by_user_id = :u,
+                                    chosen_at = now() WHERE id = :o"""), {"o": offer_id, "r": request_id, "u": by})
+        conn.execute(text("UPDATE class_offer_requests SET status = 'chosen' WHERE id = :r"), {"r": request_id})
+        if o["role"] == "co":
+            conn.execute(text("""
+                INSERT INTO assignments (session_id, instructor_id, role, source, rate_cents, awarded_by_user_id,
+                                         class_offer_request_id)
+                SELECT :s, instructor_id, 'co', 'console', :rate, :u, id FROM class_offer_requests WHERE id = :r
+            """), {"s": o["session_id"], "rate": o["rate_cents"], "u": by, "r": request_id})

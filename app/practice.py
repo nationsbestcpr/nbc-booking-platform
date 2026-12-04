@@ -34,6 +34,7 @@ PRACTICE = "Practice:"                    # start of every note and extra-pay re
 DISPUTE_PREFIX = "dp_practice_"
 KIT, LAMCARD = "practice-kit", "practice-lamcard"
 MAX_DISPUTES = 6
+PAY_MARK = "practice"                     # pay_records.qbo_reference of the pay lines made here
 
 FIRST = ["Avery", "Jordan", "Riley", "Casey", "Morgan", "Taylor", "Jamie", "Drew", "Skyler", "Rowan", "Emerson",
          "Hayden", "Parker", "Reese", "Sage", "Quinn", "Blair", "Dakota", "Finley", "Harper", "Kendall", "Logan",
@@ -69,8 +70,9 @@ def summary() -> dict:
                (SELECT count(*) FROM addon_shipments sh JOIN order_addons oa ON oa.id = sh.order_addon_id
                   JOIN orders o ON o.id = oa.order_id WHERE o.buyer_email LIKE :d) AS shipments,
                (SELECT count(*) FROM payment_disputes WHERE stripe_dispute_id LIKE :dp) AS disputes,
-               (SELECT count(*) FROM pay_adjustments WHERE reason LIKE :pr) AS pay_lines
-    """, d="%@" + DOMAIN, dp=DISPUTE_PREFIX + "%", pr=PRACTICE + "%") or {}
+               (SELECT count(*) FROM pay_adjustments WHERE reason LIKE :pr) AS pay_lines,
+               (SELECT count(*) FROM pay_records WHERE qbo_reference = :pm) AS pay_records
+    """, d="%@" + DOMAIN, dp=DISPUTE_PREFIX + "%", pr=PRACTICE + "%", pm=PAY_MARK) or {}
 
 
 # --- Loading --------------------------------------------------------------------------------------------------
@@ -197,8 +199,10 @@ class _Filler:
                   FROM sessions s WHERE s.id = :s"""), {"s": c["id"]}).scalar() or 0
             for _ in range(min(rng.randint(1, 3), space)):
                 space -= self._wait(max_party=space)
-        if self.past and self.lead and rng.random() < 0.08:
-            self._pay_line()
+        if self.past and self.lead:
+            self._pay_record()
+            if rng.random() < 0.08:
+                self._pay_line()
 
     # -- people --
     def _who(self) -> tuple[str, str, str, str]:
@@ -341,7 +345,7 @@ class _Filler:
 
     def _addons(self, order_id: int, rid: int, status: str, who) -> None:
         """A kit for some blended seats, a LamCard for some others; posted ones have an address."""
-        r = self.rng.random()
+        r = self._addon_roll()
         addon = self.kit if self.c["delivery_mode"] == "blended" and r < 0.35 else self.lamcard if r > 0.9 else None
         if addon is None or status in ("displaced", "cancelled", "forfeited"):
             return
@@ -375,6 +379,9 @@ class _Filler:
                "status": "shipped" if sent else "to_ship", "sent": sent, "trk": f"{self.rng.randint(10**9, 10**10 - 1)}",
                "on": (min(self.c["starts_at"], self.now) - timedelta(days=self.rng.randint(1, 5))).date(),
                "u": self.uid})
+
+    def _addon_roll(self) -> float:
+        return self.rng.random()
 
     def _refund(self, order_id: int, rid: int | None, cents: int, *, done: bool) -> None:
         pay = self.conn.execute(text("SELECT min(id) FROM payments WHERE order_id = :o"), {"o": order_id}).scalar()
@@ -435,6 +442,20 @@ class _Filler:
                "e": email, "ph": phone, "n": party, "m": mins})
         self.waiting += 1
         return party
+
+    def _pay_record(self) -> None:
+        """The instructor's pay for a finished class (normally made when they finish it in the portal)."""
+        rate = self.conn.execute(text("""
+            SELECT coalesce(a.rate_cents, rc.rate_cents) FROM assignments a JOIN sessions s ON s.id = a.session_id
+              LEFT JOIN rate_card rc ON rc.course_family_id = s.course_family_id AND rc.role = a.role
+                                    AND rc.effective @> s.local_date
+             WHERE a.id = :a"""), {"a": self.lead["id"]}).scalar()
+        status = self.rng.choice(["pending", "approved", "paid", "paid"])
+        self.conn.execute(text("""
+            INSERT INTO pay_records (assignment_id, instructor_id, session_id, role, amount_cents, status, qbo_reference)
+            SELECT a.id, a.instructor_id, a.session_id, a.role, :amt, :st, :ref FROM assignments a WHERE a.id = :a
+            ON CONFLICT (assignment_id) DO NOTHING
+        """), {"a": self.lead["id"], "amt": rate if rate is not None else 7500, "st": status, "ref": PAY_MARK})
 
     def _pay_line(self) -> None:
         kind, why, cents = self.rng.choice([("travel", "travel over 50 miles", 4000), ("extra_pay", "large class", 2500),
@@ -529,6 +550,7 @@ UPDATE people SET first_order_id = NULL WHERE first_order_id IN (SELECT id FROM 
 DELETE FROM order_attribution WHERE order_id IN (SELECT id FROM pr_o);
 DELETE FROM orders WHERE id IN (SELECT id FROM pr_o);
 DELETE FROM pay_adjustments WHERE reason LIKE '{pr}%';
+DELETE FROM pay_records WHERE qbo_reference = '{pm}';
 DELETE FROM people WHERE id IN (SELECT id FROM pr_p)
    AND NOT EXISTS (SELECT 1 FROM registrations r WHERE r.person_id = people.id)
    AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.buyer_person_id = people.id)
@@ -550,6 +572,6 @@ def remove(user_id: int) -> dict:
         return {**before, "removed": False}
     with db.transaction() as conn:
         with conn.connection.dbapi_connection.cursor() as cur:
-            cur.execute(_REMOVE.format(d=DOMAIN, dp=DISPUTE_PREFIX, pr=PRACTICE, kit=KIT, lam=LAMCARD))
+            cur.execute(_REMOVE.format(d=DOMAIN, dp=DISPUTE_PREFIX, pr=PRACTICE, pm=PAY_MARK, kit=KIT, lam=LAMCARD))
         _audit(conn, "test_data.practice_remove", dict(before))
     return {**before, "removed": True}

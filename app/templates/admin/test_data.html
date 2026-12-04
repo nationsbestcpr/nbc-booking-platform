@@ -23,6 +23,36 @@
   </div>
 </section>
 
+<section class="panel" aria-labelledby="demo-title">
+  <h2 id="demo-title">Demo sign-ins</h2>
+  <p class="muted small">One made-up account for each kind of user, each with something to show. They sign in with the
+    test password (the same one as the test instructors), or open them from Users with View as. Their addresses can't
+    receive anything and are never sent to GHL or Stripe. The test site makes them when it starts.</p>
+  {% if demo_sign_ins %}
+  <table class="table">
+    <thead><tr><th>Who</th><th>Sign in as</th><th>What to show</th></tr></thead>
+    <tbody>
+    {% for d in demo_sign_ins %}
+      <tr><td>{{ d.who }}{% if not d.ok %} <span class="muted small">(not made yet)</span>{% endif %}</td>
+          <td><code>{{ d.email }}</code></td><td>{{ d.shows }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <div class="toolbar">
+    {% if can_manage_users %}
+    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="demo">
+      <button class="pill red" type="submit">Make the demo sign-ins <span class="arrow" aria-hidden="true">→</span></button></form>
+    {% endif %}
+    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="demo_bids">
+      <button class="btn-small plain" type="submit">Add requests for open classes</button></form>
+    {% if can_manage_users %}
+    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="demo_remove">
+      <button class="btn-small plain" type="submit">Switch the demo sign-ins off</button></form>
+    {% endif %}
+  </div>
+</section>
+
 <section class="panel" aria-labelledby="pr-title">
   <h2 id="pr-title">Practice students on the real schedule</h2>
   <p class="muted small">Made-up students booked on the classes Airtable gives the test site (real cities, locations,

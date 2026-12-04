@@ -446,19 +446,40 @@ def testdata_instructors() -> None:
 
 
 @testdata_cli.command("bids")
-@click.option("--offers", default=12, show_default=True, help="How many open classes get requests.")
-@click.option("--per-class", default=3, show_default=True, help="Test instructors requesting each one, at most.")
-def testdata_bids(offers: int, per_class: int) -> None:
-    """Some requests from test instructors on the soonest open classes (only when they have none live)."""
+@click.option("--offers", default=80, show_default=True, help="Open classes with requests to keep (tops up to this).")
+@click.option("--per-class", default=4, show_default=True, help="Test instructors requesting each one, at most.")
+@click.option("--days", default=56, show_default=True, help="Only classes in the next this many days.")
+def testdata_bids(offers: int, per_class: int, days: int) -> None:
+    """Requests from test instructors on open classes over the coming weeks: some withdrawn, some lead classes chosen
+    (waiting for Airtable), some helper slots won. Tops up to --offers classes with live requests."""
     from . import testdata
     try:
-        r = testdata.seed_bids(offers, per_class)
+        r = testdata.seed_bids(offers, per_class, days)
     except testdata.TestDataError as exc:
         raise click.ClickException(str(exc)) from exc
-    if r["already"]:
-        click.echo(f"Test instructors already have {r['already']} live requests; none added.")
-    else:
-        click.echo(f"{r['requests']} requests on {r['offers']} open classes ({r['opened']} classes newly opened).")
+    click.echo(f"{r['requests']} requests on {r['offers']} more open classes ({r['already']} already had some; "
+               f"{r['opened']} newly opened): {r['chosen']} chosen, {r['helpers']} helper classes won, "
+               f"{r['withdrawn']} withdrawn.")
+
+
+@testdata_cli.command("demo")
+@click.option("--remove", "remove_", is_flag=True, help="Switch the demo sign-ins off.")
+def testdata_demo(remove_: bool) -> None:
+    """Demo sign-ins: one made-up account for each kind of staff, a demo student with bookings (app/demo.py). They
+    sign in with the test password. Test site only."""
+    from . import demo, testdata
+    uid = testdata.default_admin()
+    if not uid:
+        raise click.ClickException("No active admin account to record the demo sign-ins against.")
+    try:
+        if remove_:
+            click.echo(f"Switched off {demo.remove(uid)['accounts']} demo sign-ins.")
+            return
+        r = demo.load(uid)
+    except testdata.TestDataError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Demo sign-ins: {r['staff']} staff and a student ({r['student_bookings']} new bookings for the student)"
+               + ("." if r["password"] else "; no test password set, so use View as."))
 
 
 @testdata_cli.command("practice")
