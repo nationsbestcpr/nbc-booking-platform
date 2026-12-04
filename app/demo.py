@@ -106,10 +106,12 @@ AVAILABILITY = [
 def _instructor_requests() -> int:
     """Requests the Ops Hub's Vendor Relations works from Instructors - 1099: some "can't teach" notices on test
     instructors' upcoming classes and some availability changes, as the portal makes them. Only when test
-    instructors have none open."""
+    instructors have none of these open (a request someone sent from the portal by hand doesn't count)."""
     if db.fetch_value("""SELECT count(*) FROM instructor_requests r JOIN instructors i ON i.id = r.instructor_id
                           JOIN user_accounts a ON a.id = i.user_account_id
-                         WHERE r.status = 'open' AND a.email LIKE :d""", d="%@" + INSTRUCTOR_DOMAIN):
+                         WHERE r.status = 'open' AND a.email LIKE :d
+                           AND (r.reason = ANY(:why) OR r.details->>'note' = ANY(:notes))""",
+                      d="%@" + INSTRUCTOR_DOMAIN, why=CANT_TEACH, notes=[a["note"] for a in AVAILABILITY if a.get("note")]):
         return 0
     lead = _lead_instructor()
     classes = db.fetch_all("""
