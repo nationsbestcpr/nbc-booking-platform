@@ -156,7 +156,12 @@ Migrations that change existing tables (0016 does) can't be cleaned up that
 way: there, approving them makes the published app stop at "column already
 exists". The safe order for a release with a migration: in the workspace, Git
 → Pull, then publish straight away (before Run upgrades the workspace
-database), so the published app runs the migration itself.
+database), so the published app runs the migration itself. Then bring the
+workspace up too (`.venv/bin/python -m flask --app wsgi db upgrade` in the
+Shell) before the next publish: otherwise Replit's review offers to undo the
+migration on the published database to match the workspace (it did on 12/10,
+listing DROP TABLE and DROP COLUMN for everything 0016 added). Whenever that
+review lists changes, press Cancel.
 
 ## Not built yet (next steps in the spec)
 
