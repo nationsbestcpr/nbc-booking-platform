@@ -944,5 +944,9 @@ SELECT pg_temp.check(user_has_permission((SELECT id FROM user_accounts WHERE ema
                      AND NOT EXISTS (SELECT 1 FROM role_permissions WHERE permission_code = 'vendor_application.statuses'),
   'operations manages applications; only admins edit the status list');
 
+-- 0017: the vendor form may be embedded on any website until admins narrow it.
+SELECT pg_temp.check((SELECT value #>> '{}' = '*' FROM app_settings WHERE key = 'vendor_form_embed_sites'),
+  'the vendor form can be embedded on other websites by default');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

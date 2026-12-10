@@ -277,3 +277,8 @@ INSERT INTO app_settings (key, value, description) VALUES
    'Vendor document checks: true declines an application whose background check Claude reads as disqualifying; false (the default) sends it to manual review for a person to decide.'),
   ('vendor_background_check_max_age_days', 'null',
    'Vendor document checks: how recent the background check report must be, in days. Empty: no limit (open decision in the build spec).');
+
+-- Which websites may embed the vendor application (0017).
+INSERT INTO app_settings (key, value, description) VALUES
+  ('vendor_form_embed_sites', '"*"',
+   'Websites that may show /become-a-vendor in a frame, separated by spaces (https://example.com, https://*.example.com). * means any website.');

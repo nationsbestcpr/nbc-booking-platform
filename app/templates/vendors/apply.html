@@ -103,6 +103,27 @@
         {{ text('email', 'Email', type='email', autocomplete='email', hint='We send every update here.') }}
         {{ text('phone', 'Mobile phone', type='tel', autocomplete='tel', inputmode='tel', maxlength=40) }}
       </div>
+      {% if signed_in %}
+      <p class="notice ok account-note">You're signed in as {{ signed_in.display_name }} ({{ signed_in.email }}). This application goes on your account, so you can follow it whenever you sign in.</p>
+      {% else %}
+      <div class="account-box">
+        <h3>Your account</h3>
+        <p class="hint">Sending the application sets up your NBC account, so you can sign in any time with this email and password to see where your application stands. Already have an NBC account with this email? Enter its password.</p>
+        <div class="row-2">
+          <div class="field">
+            <label for="f-password">Create a password</label>
+            <input type="password" id="f-password" name="password" autocomplete="new-password" minlength="{{ min_password }}" maxlength="200" required aria-describedby="hint-password err-password">
+            <span class="hint" id="hint-password">At least {{ min_password }} characters.</span>
+            {{ err('password') }}
+          </div>
+          <div class="field">
+            <label for="f-password_confirm">Confirm password</label>
+            <input type="password" id="f-password_confirm" name="password_confirm" autocomplete="new-password" maxlength="200" required aria-describedby="err-password_confirm">
+            {{ err('password_confirm') }}
+          </div>
+        </div>
+      </div>
+      {% endif %}
       <div class="field">
         <label for="f-heard_from">How did you hear about us?</label>
         <select id="f-heard_from" name="heard_from" required aria-describedby="err-heard_from">

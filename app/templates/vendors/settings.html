@@ -23,6 +23,19 @@
     {% endif %}
   </section>
 
+  <section class="panel" aria-labelledby="embed-title">
+    <h2 id="embed-title">Websites that can show the form</h2>
+    <p class="small muted">The application can sit in a frame on other websites (<a href="{{ url_for('vendors.applications') }}#embed-title">the code to paste</a>). Applicants who send it from a frame get a button that signs them in here to follow it.</p>
+    {% set anywhere = (s.vendor_form_embed_sites or '*') == '*' %}
+    <fieldset class="field"><legend class="sr-only">Where</legend>
+      <label class="check"><input type="radio" name="embed_anywhere" value="yes"{% if anywhere %} checked{% endif %}> Any website</label>
+      <label class="check"><input type="radio" name="embed_anywhere" value="no"{% if not anywhere %} checked{% endif %}> Only these websites:</label>
+    </fieldset>
+    <div class="field"><label for="embed_sites">Websites, separated by spaces</label>
+      <textarea id="embed_sites" name="embed_sites" rows="2" placeholder="https://nationsbestcpr.com https://*.nationsbestcpr.com">{{ form.get('embed_sites', '' if anywhere else s.vendor_form_embed_sites) }}</textarea>
+      {% if err.embed_sites %}<span class="error-text">{{ err.embed_sites }}</span>{% endif %}</div>
+  </section>
+
   <section class="panel" aria-labelledby="checks-title">
     <h2 id="checks-title">Automatic document checks</h2>
     <div class="grid-2">

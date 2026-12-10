@@ -136,6 +136,7 @@ class Checked:
     values: dict = field(default_factory=dict)
     uploads: list[Upload] = field(default_factory=list)
     errors: dict[str, str] = field(default_factory=dict)       # field name -> message
+    account_password: str | None = field(default=None, repr=False)   # for the account only; never saved here
 
     @property
     def ok(self) -> bool:
@@ -198,8 +199,11 @@ def _read_files(files, name: str, label: str, images_only: bool, limit: int, err
     return out
 
 
-def check(form, files, today: date) -> Checked:
-    """Check a submitted application. Returns the values to save, the uploads and any errors (by field)."""
+def check(form, files, today: date, *, password_needed: bool = True, min_password: int = 10) -> Checked:
+    """Check a submitted application. Returns the values to save, the uploads and any errors (by field).
+
+    password_needed: the applicant isn't signed in, so the application makes (or signs in to) their account with
+    the password they chose; it's checked here and kept in `account_password`, never saved with the application."""
     c = Checked()
     e = c.errors
     v = c.values
@@ -217,6 +221,15 @@ def check(form, files, today: date) -> Checked:
     v["email"] = _clean(form, "email", 200).lower()
     if not _EMAIL.match(v["email"]):
         e["email"] = "Enter an email address like name@example.com."
+    if password_needed:
+        pw, again = form.get("password", ""), form.get("password_confirm", "")
+        if len(pw) < min_password:
+            e["password"] = f"Choose a password of at least {min_password} characters."
+        elif len(pw) > 200:
+            e["password"] = "Use a password of 200 characters or fewer."
+        elif pw != again:
+            e["password_confirm"] = "The two passwords don't match."
+        c.account_password = pw
     v["phone"] = _clean(form, "phone", 40)
     if len(re.sub(r"\D", "", v["phone"])) < 10:
         e["phone"] = "Enter a phone number with area code."
@@ -339,8 +352,11 @@ def _reference() -> str:
     return "VA-" + "".join(secrets.choice(_REF_ALPHABET) for _ in range(6))
 
 
-def save(checked: Checked, client_ip: str | None) -> dict:
-    """Save a checked application and its uploads in one transaction. Returns {id, public_id, reference}."""
+def save(checked: Checked, client_ip: str | None, *, user_id: int | None = None, sign_in_link: bool = False) -> dict:
+    """Save a checked application and its uploads in one transaction, tied to the applicant's account (user_id).
+    Returns {id, public_id, reference, follow_token}. follow_token: a one-time link that signs the applicant in on
+    the booking site (for an application sent from a frame on another website, where the browser keeps no sign-in);
+    without an account, the link ties the application to whoever opens it and signs in."""
     v = checked.values
     row = {k: v[k] for k in (
         "path", "first_name", "last_name", "email", "phone", "heard_from", "referred_by", "address_line1",
@@ -374,7 +390,11 @@ def save(checked: Checked, client_ip: str | None) -> dict:
                     INSERT INTO vendor_application_events (vendor_application_id, kind, to_status)
                     VALUES (:a, 'submitted', 'applied')
                 """), {"a": saved["id"]})
-                follow = new_follow_link(conn, saved["id"])
+                follow = None
+                if user_id:
+                    link_account(conn, saved["id"], user_id, "The applicant's account, made or signed in to when they sent it.")
+                if sign_in_link or not user_id:
+                    follow = new_follow_link(conn, saved["id"], hours=SIGN_IN_LINK_HOURS if user_id else None)
             return {**dict(saved), "follow_token": follow}
         except IntegrityError as exc:
             if "vendor_applications_reference_key" in str(exc.orig) and attempt < 4:
@@ -405,19 +425,28 @@ def add_document(conn, app_id: int, u: Upload, *, replaces: int | None = None) -
 # with the same email without the link.
 
 FOLLOW_DAYS = 30
+SIGN_IN_LINK_HOURS = 2      # the "Track my application" link after sending from another website
 
 
 def _hash(raw: str) -> bytes:
     return hashlib.sha256(raw.encode()).digest()
 
 
-def new_follow_link(conn, app_id: int) -> str:
+def new_follow_link(conn, app_id: int, *, hours: int | None = None) -> str:
+    """A one-time link (earlier ones stop working): FOLLOW_DAYS for an application with no account yet, or
+    `hours` for the sign-in link of one that has its account."""
     raw = secrets.token_urlsafe(32)
     conn.execute(text("""
-        UPDATE vendor_applications SET follow_token_hash = :h, follow_token_expires_at = now() + make_interval(days => :d)
+        UPDATE vendor_applications SET follow_token_hash = :h,
+               follow_token_expires_at = now() + make_interval(days => :d, hours => :hr)
          WHERE id = :a
-    """), {"h": _hash(raw), "d": FOLLOW_DAYS, "a": app_id})
+    """), {"h": _hash(raw), "d": 0 if hours else FOLLOW_DAYS, "hr": hours or 0, "a": app_id})
     return raw
+
+
+def use_follow_token(conn, app_id: int) -> None:
+    conn.execute(text("UPDATE vendor_applications SET follow_token_hash = NULL, follow_token_expires_at = NULL "
+                      "WHERE id = :a"), {"a": app_id})
 
 
 def by_follow_token(raw: str) -> dict | None:
@@ -434,6 +463,12 @@ def link_account(conn, app_id: int, user_id: int, how: str) -> None:
         UPDATE vendor_applications SET user_account_id = :u, follow_token_hash = NULL, follow_token_expires_at = NULL
          WHERE id = :a
     """), {"u": user_id, "a": app_id})
+    # Applying to teach is the account's sign-up intent (it grants nothing: roles come from an admin).
+    conn.execute(text("""
+        UPDATE user_accounts SET signup_intent = 'instructor' WHERE id = :u AND signup_intent IS DISTINCT FROM 'instructor'
+          AND NOT EXISTS (SELECT 1 FROM user_roles WHERE user_account_id = :u AND revoked_at IS NULL
+                          AND role_code NOT IN ('user', 'student'))
+    """), {"u": user_id})
     conn.execute(text("""
         INSERT INTO vendor_application_events (vendor_application_id, kind, note) VALUES (:a, 'account', :n)
     """), {"a": app_id, "n": how})

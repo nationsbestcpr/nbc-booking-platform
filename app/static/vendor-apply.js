@@ -35,6 +35,10 @@
     if (window.ResizeObserver) new ResizeObserver(postHeight).observe(document.body);
     window.addEventListener("load", postHeight);
   }
+  if (embedded && !form.elements.embed) {           // framed without ?embed=1: still the framed way after sending
+    var flag = document.createElement("input"); flag.type = "hidden"; flag.name = "embed"; flag.value = "1";
+    form.appendChild(flag);
+  }
   var source = document.getElementById("f-source_page");
   if (source && !source.value) {
     try { source.value = embedded ? document.referrer : window.location.href; } catch (e) {}
@@ -106,8 +110,13 @@
     if (n === 1 && videoGate && !videoGate.done) fail("video", "");
     Array.prototype.forEach.call(step.querySelectorAll("input[required], select[required], textarea[required]"), function (el) {
       if (!visible(el) || el.type === "checkbox" && el.name === "attest") return;
-      var v = (el.value || "").trim();
-      if (!v) return fail(el.name, messageFor(el));
+      var v = el.type === "password" ? (el.value || "") : (el.value || "").trim();
+      if (!v) return fail(el.name, el.name === "password_confirm" ? "Type the password again." :
+                                   el.name === "password" ? "Choose a password for your account." : messageFor(el));
+      if (el.name === "password" && v.length < (parseInt(el.getAttribute("minlength"), 10) || 10))
+        return fail(el.name, "Use at least " + (el.getAttribute("minlength") || 10) + " characters.");
+      if (el.name === "password_confirm" && form.elements.password && v !== form.elements.password.value)
+        return fail(el.name, "The two passwords don't match.");
       if (el.type === "email" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) return fail(el.name, "Enter an email address like name@example.com.");
       if (el.type === "tel" && v.replace(/\D/g, "").length < 10) return fail(el.name, "Enter a phone number with area code.");
       if (el.name === "postal_code" && !/^\d{5}(-\d{4})?$/.test(v)) return fail(el.name, "Enter a 5-digit ZIP code.");
@@ -329,7 +338,7 @@
       head.appendChild(h); head.appendChild(edit); block.appendChild(head);
       var dl = document.createElement("dl"), rows = {};
       Array.prototype.forEach.call(step.querySelectorAll("input, select, textarea"), function (el) {
-        if (el.disabled || el.type === "hidden" || el.name === "website" || !el.name) return;
+        if (el.disabled || el.type === "hidden" || el.type === "password" || el.name === "website" || !el.name) return;
         var row = el.closest(".cert-row");
         if (row) {                                   // certificate slots: only the ones filled in
           var file = row.querySelector("input[type=file]"), date = row.querySelector("input[type=date]");
@@ -369,7 +378,8 @@
     try {
       var data = {};
       Array.prototype.forEach.call(form.elements, function (el) {
-        if (!el.name || el.type === "file" || el.type === "hidden" || el.name === "website" || el.name === "attest") return;
+        if (!el.name || el.type === "file" || el.type === "hidden" || el.type === "password" || el.name === "website" ||
+            el.name === "attest") return;
         if (el.type === "radio" || el.type === "checkbox") { if (el.checked) (data[el.name] = data[el.name] || []).push(el.value); }
         else data[el.name] = el.value;
       });
@@ -512,7 +522,7 @@
       1: { video: true },
       2: { path: "vendor" },
       3: { first_name: "Jordan", last_name: "Ellis", email: DEMO_EMAIL, phone: "(804) 555-0173",
-           heard_from: "Search engine" },
+           heard_from: "Search engine", password: "TestDemo2026!", password_confirm: "TestDemo2026!" },
       4: { address_line1: "1418 Carrington Lane", address_line2: "", city: "Richmond", state_code: "VA",
            postal_code: "23225", will_drive_two_hours: "yes" },
       5: { instructor_stage: "part_time_years", certifying_orgs: ["ARC"], courses: ["FA/CPR/AED", "BLS"],

@@ -12,6 +12,7 @@ import uuid
 from datetime import date, timedelta
 
 import pytest
+from sqlalchemy import text
 
 from app import vendor_checks as vc
 from app.integrations import http, outbox
@@ -248,20 +249,15 @@ def _make_account(client, post_form, email, next_url):
     return r
 
 
-def test_the_applicant_follows_their_application_and_uploads_a_fix(client, app, dbq, claude, post_form):
-    a, docs, _, body = apply_and_check(client, app, dbq, claude, {
-        "W-9": {**GOOD["W-9"], "signed": False}})
-    assert a["status"] == "needs_fix"
-    follow = _follow_path(body)
-    received = client.get(body["redirect"]).get_data(as_text=True)
-    assert follow in received
+def _sign_out(client):
+    with client.session_transaction() as sess:
+        sess.clear()
 
-    signed_out = client.get(follow).get_data(as_text=True)
-    assert "Make an account" in signed_out and a["reference"] in signed_out
-    _make_account(client, post_form, a["email"], follow)
-    r = client.get(follow)
-    assert r.status_code == 302 and r.headers["Location"].endswith("/my/vendor-application")
-    assert client.get(follow).status_code == 404                    # works once
+
+def test_sending_makes_the_account_signs_in_and_the_applicant_uploads_a_fix(client, app, dbq, claude, post_form):
+    a, docs, _, body = apply_and_check(client, app, dbq, claude, {"W-9": {**GOOD["W-9"], "signed": False}})
+    assert a["status"] == "needs_fix" and a["user_account_id"]
+    assert body["redirect"].startswith("/my/vendor-application")       # signed in already: straight to the status
 
     page = client.get("/my/vendor-application").get_data(as_text=True)
     assert "Needs fix" in page and "missing your signature" in page and "Upload the new file" in page
@@ -271,15 +267,13 @@ def test_the_applicant_follows_their_application_and_uploads_a_fix(client, app, 
                     data={"file": (io.BytesIO(PDF), "w9-signed.pdf"), "csrf_token": _csrf(client)})
     assert r.status_code == 302
     run_checks(app)
-    after = dbq.fetch_one("SELECT status FROM vendor_applications WHERE id = :a", a=a["id"])
-    assert after["status"] == "verified"
+    assert dbq.fetch_value("SELECT status FROM vendor_applications WHERE id = :a", a=a["id"]) == "verified"
     old = dbq.fetch_one("SELECT replaced_at FROM vendor_application_documents WHERE id = :d", d=w9["id"])
     assert old["replaced_at"] is not None
     assert "Verified" in client.get("/my/vendor-application").get_data(as_text=True)
 
-    # Signing in again lands on the application while it's in progress
-    with client.session_transaction() as sess:
-        sess.clear()
+    # Signing in again with the password from the form lands on the application while it's in progress
+    _sign_out(client)
     r = post_form("/sign-in", {"email": a["email"], "password": "a-long-test-password"})
     assert r.headers["Location"].endswith("/my/vendor-application")
 
@@ -289,19 +283,72 @@ def _csrf(client):
     return re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
 
 
-def test_another_account_cant_take_a_followed_application(client, app, dbq, claude, post_form):
-    a, _, _, body = apply_and_check(client, app, dbq, claude)
+def test_sent_from_another_website_the_track_button_signs_in_once(client, app, dbq):
+    data = answers()
+    r = send(client, data, files(), embed=True)
+    body = r.get_json()
+    assert body["ok"] and "/become-a-vendor/received?" in body["redirect"] and "embed=1" in body["redirect"]
     follow = _follow_path(body)
-    _make_account(client, post_form, f"someone-{uuid.uuid4().hex[:6]}@example.test", follow)
-    assert client.get(follow).status_code == 302
-    with client.session_transaction() as sess:
-        sess.clear()
+    received = client.get(body["redirect"]).get_data(as_text=True)
+    assert follow in received and 'target="_top"' in received and "Track my application" in received
+    _sign_out(client)                                   # a framed page keeps no sign-in
+    r = client.get(follow)
+    assert r.status_code == 302 and r.headers["Location"].endswith("/my/vendor-application")
+    page = client.get("/my/vendor-application").get_data(as_text=True)
+    assert "Applied" in page and "VA-" in page
+    _sign_out(client)
+    assert client.get(follow).status_code == 404        # works once
+
+
+def test_an_existing_account_needs_its_own_password(client, dbq, post_form):
+    email = f"existing-{uuid.uuid4().hex[:6]}@example.test"
+    _make_account(client, post_form, email, "/")
+    _sign_out(client)
+    wrong = send(client, answers(email=email, red_cross_login_email=email, password="not-the-password",
+                                 password_confirm="not-the-password"), files())
+    assert wrong.status_code == 400 and "already uses this email" in wrong.get_json()["errors"]["password"]
+    assert dbq.fetch_value("SELECT count(*) FROM vendor_applications WHERE email = :e", e=email) == 0
+    right = send(client, answers(email=email, red_cross_login_email=email), files())
+    assert right.status_code == 200
+    owner = dbq.fetch_value("SELECT id FROM user_accounts WHERE email = :e", e=email)
+    assert dbq.fetch_value("SELECT user_account_id FROM vendor_applications WHERE email = :e", e=email) == owner
+
+
+def test_signed_in_applicants_need_no_password(client, dbq, post_form):
+    email = f"signed-in-{uuid.uuid4().hex[:6]}@example.test"
+    _make_account(client, post_form, email, "/")
+    html = client.get("/become-a-vendor").get_data(as_text=True)
+    assert "You're signed in as" in html and 'name="password"' not in html
+    data = answers(email=email, red_cross_login_email=email)
+    del data["password"], data["password_confirm"]
+    r = send(client, data, files())
+    assert r.status_code == 200, r.get_json()
+    owner = dbq.fetch_value("SELECT id FROM user_accounts WHERE email = :e", e=email)
+    assert dbq.fetch_value("SELECT user_account_id FROM vendor_applications WHERE email = :e", e=email) == owner
+
+
+def test_passwords_must_match_and_be_long_enough(client):
+    short = send(client, answers(password="short", password_confirm="short"), files()).get_json()
+    assert "at least 10" in short["errors"]["password"]
+    different = send(client, answers(password_confirm="something-else-here"), files()).get_json()
+    assert different["errors"]["password_confirm"] == "The two passwords don't match."
+
+
+def test_a_link_staff_send_ties_an_application_with_no_account(client, app, dbq, post_form):
+    data = answers()
+    send(client, data, files())
+    a = dbq.fetch_one("SELECT id FROM vendor_applications WHERE email = :e", e=data["email"])
     with app.app_context():
         from app import db, vendor_applications as va
-        with db.transaction() as conn:
+        with db.transaction() as conn:          # an application from before accounts came with it
+            conn.execute(text("UPDATE vendor_applications SET user_account_id = NULL WHERE id = :a"), {"a": a["id"]})
             raw = va.new_follow_link(conn, a["id"])
-    _make_account(client, post_form, f"third-{uuid.uuid4().hex[:6]}@example.test", f"/become-a-vendor/follow/{raw}")
-    assert client.get(f"/become-a-vendor/follow/{raw}").status_code == 409
+    _sign_out(client)
+    other = f"later-{uuid.uuid4().hex[:6]}@example.test"
+    _make_account(client, post_form, other, f"/become-a-vendor/follow/{raw}")
+    assert client.get(f"/become-a-vendor/follow/{raw}").status_code == 302
+    owner = dbq.fetch_value("SELECT id FROM user_accounts WHERE email = :e", e=other)
+    assert dbq.fetch_value("SELECT user_account_id FROM vendor_applications WHERE id = :a", a=a["id"]) == owner
 
 
 def test_no_application_no_page_for_others(client, post_form):

@@ -8,9 +8,10 @@
   {% if ref %}<p>Your reference: <span class="ref num">{{ ref }}</span></p>{% endif %}
   {% if follow %}
   <div class="panel follow-box">
-    <h2>Follow your application</h2>
-    <p>Make an account (or sign in) with this link to see your application's status whenever you sign in, and to upload a new document if one needs fixing. The link works once.</p>
-    <p><a class="pill" href="{{ url_for('vendors.follow', token=follow) }}" target="_blank" rel="noopener">Follow my application <span class="arrow" aria-hidden="true">→</span></a></p>
+    <h2>Your account is ready</h2>
+    <p>Your application is on your NBC account. Open it to see where it stands; you're signed in when it opens. After that, sign in any time with your email and the password you chose.</p>
+    <p><a class="pill" href="{{ url_for('vendors.follow', token=follow) }}" target="_top">Track my application <span class="arrow" aria-hidden="true">→</span></a></p>
+    <p class="small muted">The button works once, for 2 hours.</p>
   </div>
   {% endif %}
   <div class="panel">

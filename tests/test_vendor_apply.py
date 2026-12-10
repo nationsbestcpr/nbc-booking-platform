@@ -39,7 +39,9 @@ def dbq(app):
 
 
 def token(client, path="/become-a-vendor"):
+    """The application form's own token (a signed-in page also has the sign-out form's)."""
     html = client.get(path).get_data(as_text=True)
+    html = html[html.index('id="vendor-form"'):]
     return re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
 
 
@@ -59,6 +61,7 @@ def answers(**overrides):
         "support_wanted": ["Just send me teaching opportunities"],
         "background": "I have taught Red Cross classes at my fire station for six years.",
         "attest": "yes", "video_watched": "1", "source_page": "https://nationsbestcpr.com/become-a-vendor",
+        "password": "a-long-test-password", "password_confirm": "a-long-test-password",
     }
     data.update(overrides)
     return data
@@ -91,7 +94,7 @@ def test_the_form_shows_every_step_and_may_be_framed_by_nbc(client):
     for step in ("Your path", "About you", "teach from", "Your certifications", "Your equipment",
                  "Your documents", "Your goals", "Review and send"):
         assert step in html
-    assert "frame-ancestors 'self' https://nationsbestcpr.com" in r.headers["Content-Security-Policy"]
+    assert r.headers["Content-Security-Policy"] == "frame-ancestors *"          # any website, by default
     embedded = client.get("/become-a-vendor?embed=1").get_data(as_text=True)
     assert 'class="topbar"' in html and 'class="topbar"' not in embedded
     assert 'name="embed" value="1"' in embedded
@@ -102,8 +105,12 @@ def test_a_complete_application_is_saved_with_each_upload_in_its_slot(client, db
     r = send(client, data, files())
     assert r.status_code == 200, r.get_json()
     body = r.get_json()
-    assert body["ok"] and "/become-a-vendor/received?ref=VA-" in body["redirect"]
+    assert body["ok"] and "/my/vendor-application?sent=VA-" in body["redirect"]
     a = dbq.fetch_one("SELECT * FROM vendor_applications WHERE email = :e", e=data["email"])
+    account = dbq.fetch_one("SELECT id, signup_intent FROM user_accounts WHERE email = :e", e=data["email"])
+    assert a["user_account_id"] == account["id"] and account["signup_intent"] == "instructor"
+    page = client.get(body["redirect"], follow_redirects=True).get_data(as_text=True)
+    assert "Your account is set up" in page and a["reference"] in page and "Applied" in page
     assert a["status"] == "applied" and a["path"] == "vendor_associate" and a["associate_status"] == "not_selected"
     assert a["certifying_orgs"] == ["ARC", "AHA"] and a["will_drive_two_hours"] is True
     assert a["adult_bvms"] is None and a["infant_bvms"] == 2 and a["video_watched_at"] is not None
@@ -235,17 +242,17 @@ def test_admins_set_the_video_and_the_check_settings(client, dbq, sign_in):
     assert "the NBC video that comes with the app" in page
     csrf = re.search(r'name="csrf_token" value="([^"]+)"', page).group(1)
     bad = client.post(path, data={"video_url": "https://example.com/video.avi", "min_confidence": "80",
-                                  "auto_decline": "no", "max_age_days": "", "csrf_token": csrf})
+                                  "auto_decline": "no", "max_age_days": "", "embed_anywhere": "yes", "csrf_token": csrf})
     assert bad.status_code == 400 and "YouTube or Vimeo" in bad.get_data(as_text=True)
     ok = client.post(path, data={"video_url": "https://vimeo.com/123456789", "min_confidence": "90",
-                                 "auto_decline": "no", "max_age_days": "180", "csrf_token": csrf})
+                                 "auto_decline": "no", "max_age_days": "180", "embed_anywhere": "yes", "csrf_token": csrf})
     assert ok.status_code == 302
     values = {r["key"]: r["value"] for r in dbq.fetch_all("SELECT key, value FROM app_settings WHERE key LIKE 'vendor_%'")}
     assert values["vendor_intro_video_url"] == "https://vimeo.com/123456789"
     assert values["vendor_checks_min_confidence"] == 0.9 and values["vendor_background_check_max_age_days"] == 180
     assert 'data-video="vimeo"' in client.get("/become-a-vendor").get_data(as_text=True)
     client.post(path, data={"video_url": "", "min_confidence": "80", "auto_decline": "no", "max_age_days": "",
-                            "csrf_token": csrf})
+                            "embed_anywhere": "yes", "csrf_token": csrf})
     values = {r["key"]: r["value"] for r in dbq.fetch_all("SELECT key, value FROM app_settings WHERE key LIKE 'vendor_%'")}
     assert values["vendor_intro_video_url"] is None and values["vendor_background_check_max_age_days"] is None
     assert values["vendor_checks_min_confidence"] == 0.8

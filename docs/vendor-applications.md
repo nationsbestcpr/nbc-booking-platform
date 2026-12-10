@@ -118,23 +118,32 @@ or ask for a new one with what the applicant reads; this is the manual review
 queue), check a document again, and make a new follow link to send. Every
 action is in the application's History and in the action log.
 
-## The applicant's page
+## The applicant's account and page
 
-After sending, the applicant gets a one-time **Follow my application** link.
-Opening it, then making an account or signing in, ties the application to that
-account (an account whose email Google or Microsoft confirmed is tied to an
-application with the same email by itself). From then on, signing in lands
-on **/my/vendor-application** (while the application is in progress) and the
-sidebar shows **Vendor application**: the status and its message, messages
-from Vendor Relations, and each document as Being checked / Accepted / Please
-upload a new one (with why, and an upload box) / Being reviewed. Review reasons
-are never shown to the applicant.
+Step 3 asks for a password (twice). Sending the application sets up the applicant's NBC
+account with it (sign-up intent "instructor", no roles: those still come from an admin)
+and ties the application to it. If an account already uses that email, the password must
+be that account's (one message otherwise; failures count towards the sign-in lockout). An
+applicant who is already signed in on this site sees no password fields: the application
+goes on their account.
+
+* **Sent from our own page:** they're signed in and land on **/my/vendor-application**.
+* **Sent from a frame on another website:** browsers keep no sign-in inside another site's
+  frame, so the page after sending shows **Track my application**: a one-time link (2
+  hours) that signs them in here and opens the same page in the whole window.
+
+From then on, signing in lands on **/my/vendor-application** while the application is in
+progress, and the sidebar shows **Vendor application**: the status and its message,
+messages from Vendor Relations, and each document as Being checked / Accepted / Please
+upload a new one (with why, and an upload box) / Being reviewed. Review reasons are never
+shown to the applicant. Applications sent before accounts came with them can still be tied
+to an account with a follow link staff make on the application's page.
 
 ## Embedding
 
-The public pages send `Content-Security-Policy: frame-ancestors 'self'` plus
-`VENDOR_FORM_FRAME_ANCESTORS` (default `https://nationsbestcpr.com
-https://*.nationsbestcpr.com`). Inside a cross-site frame the browser sends no
+The public pages send `Content-Security-Policy: frame-ancestors` from the setting
+`vendor_form_embed_sites` (Recruiting → Recruiting settings → Websites that can show the
+form): `*`, any website, by default (0017), or a list of sites. Inside a cross-site frame the browser sends no
 session cookie, so the form carries a signed, timed token instead
 (`app/security.py`, `SIGNED_TOKEN_PATHS`). The snippet to paste is on the staff
 page; the frame posts its height (`nbc-vendor-form-height`) and asks to be

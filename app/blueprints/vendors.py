@@ -100,11 +100,31 @@ def _embedded() -> bool:
 
 @bp.after_request
 def allow_framing(resp: Response) -> Response:
-    """The public pages may sit in an iframe on NBC's own sites (and nowhere else)."""
-    if request.endpoint in ("vendors.apply", "vendors.apply_submit", "vendors.received"):
-        ancestors = current_app.config.get("VENDOR_FORM_FRAME_ANCESTORS") or DEFAULT_FRAME_ANCESTORS
-        resp.headers["Content-Security-Policy"] = f"frame-ancestors 'self' {ancestors}"
+    """The public pages may sit in a frame on the websites Recruiting settings lists (any website by default)."""
+    if request.endpoint in ("vendors.apply", "vendors.apply_submit", "vendors.received", "vendors.demo_file"):
+        sites = embed_sites()
+        resp.headers["Content-Security-Policy"] = "frame-ancestors " + ("*" if sites == ["*"] else
+                                                                        " ".join(["'self'", *sites]))
     return resp
+
+
+_SITE = re.compile(r"^https://(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?$|^http://(localhost|127\.0\.0\.1)(:\d+)?$")
+
+
+def parse_sites(raw: str) -> tuple[list[str], list[str]]:
+    """'https://a.com https://*.b.com' -> (sites, the entries that aren't a site). '*' alone means any website."""
+    parts = [p.strip().rstrip("/").lower() for p in re.split(r"[\s,]+", raw or "") if p.strip()]
+    if "*" in parts:
+        return ["*"], [p for p in parts if p != "*"] if len(parts) > 1 else []
+    return [p for p in parts if _SITE.match(p)], [p for p in parts if not _SITE.match(p)]
+
+
+def embed_sites() -> list[str]:
+    raw = db.fetch_value("SELECT value #>> '{}' FROM app_settings WHERE key = 'vendor_form_embed_sites'")
+    if raw is None:
+        raw = current_app.config.get("VENDOR_FORM_FRAME_ANCESTORS") or DEFAULT_FRAME_ANCESTORS
+    sites, _ = parse_sites(raw)
+    return sites or parse_sites(DEFAULT_FRAME_ANCESTORS)[0]
 
 
 DEMO_DIR = Path(__file__).resolve().parent.parent / "demo_files" / "vendor"
@@ -128,7 +148,8 @@ def _page(errors: dict | None = None, form: dict | None = None, status: int = 20
         paths=va.PATHS, heard_from=va.HEARD_FROM, stages=va.STAGES, orgs=va.ORGS, courses=va.COURSES,
         cert_slots=va.CERT_SLOTS, goals=va.GOALS, support=va.SUPPORT, equipment=va.EQUIPMENT,
         doc_slots=va.DOC_SLOTS, states=va.US_STATES, contact=va.CONTACT, need_each=va.REQUIRED_EACH,
-        today=date.today().isoformat(), demo=demo_fill_on(),
+        today=date.today().isoformat(), demo=demo_fill_on(), signed_in=auth.current_user(),
+        min_password=current_app.config["PASSWORD_MIN_LENGTH"],
         demo_files=url_for("vendors.demo_file", name="x")[:-1]), status
 
 
@@ -139,22 +160,54 @@ def apply():
 
 @bp.post("/become-a-vendor")
 def apply_submit():
-    """Check and save. The page's script posts with fetch and expects JSON; without script, a page comes back."""
+    """Check and save. The page's script posts with fetch and expects JSON; without script, a page comes back.
+
+    The application comes with an account: the signed-in one, or one made now with the password the applicant
+    chose (or, if an account already uses that email, signed in to with its password). Sent from our own page, the
+    applicant lands signed in on their application's status. Sent from a frame on another website, where browsers
+    keep no sign-in, the page after sending carries a one-time "Track my application" link that signs them in."""
     wants_json = request.headers.get("X-Requested-With") == "fetch"
     if request.form.get("website"):                     # the hidden field only bots fill in
         return jsonify({"ok": True, "redirect": url_for("vendors.received")}) if wants_json else \
             redirect(url_for("vendors.received"))
-    checked = va.check(request.form, request.files, date.today())
-    if not checked.ok:
+    user = auth.current_user()
+    checked = va.check(request.form, request.files, date.today(), password_needed=user is None,
+                       min_password=current_app.config["PASSWORD_MIN_LENGTH"])
+
+    def refuse(errors: dict):
         if wants_json:
-            return jsonify({"ok": False, "errors": checked.errors}), 400
+            return jsonify({"ok": False, "errors": errors}), 400
         form = {k: (request.form.getlist(k) if len(request.form.getlist(k)) > 1 else request.form.get(k))
-                for k in request.form.keys() if k not in ("csrf_token",)}
-        return _page(checked.errors, form, 400)
-    saved = va.save(checked, request.remote_addr)
+                for k in request.form.keys() if k not in ("csrf_token", "password", "password_confirm")}
+        return _page(errors, form, 400)
+
+    if not checked.ok:
+        return refuse(checked.errors)
+    if user is not None:
+        user_id = user.id
+    else:
+        v = checked.values
+        try:
+            user_id = auth.create_account(first_name=v["first_name"], last_name=v["last_name"], email=v["email"],
+                                          password=checked.account_password, intent="instructor")
+        except auth.SignUpError as exc:
+            if exc.field != "email":
+                return refuse({exc.field if exc.field in ("password",) else "email": exc.message})
+            try:                                        # the email has an account: its password signs in
+                user_id = auth.authenticate(v["email"], checked.account_password)
+            except auth.SignInError as err:
+                message = str(err)
+                if "match" in message:
+                    message = ("An NBC account already uses this email. Enter that account's password, "
+                               "or use a different email.")
+                return refuse({"password": message})
+    embedded = _embedded()
+    saved = va.save(checked, request.remote_addr, user_id=user_id, sign_in_link=embedded)
     current_app.logger.info("Vendor application %s received", saved["reference"])
-    done = url_for("vendors.received", ref=saved["reference"], t=saved["follow_token"],
-                   embed="1" if _embedded() else None)
+    if embedded:
+        done = url_for("vendors.received", ref=saved["reference"], t=saved["follow_token"], embed="1")
+    else:
+        done = url_for("vendors.my_application", sent=saved["reference"])
     return jsonify({"ok": True, "redirect": done}) if wants_json else redirect(done)
 
 
@@ -169,20 +222,31 @@ def received():
 
 @bp.get("/become-a-vendor/follow/<token>")
 def follow(token: str):
-    """Open the one-time link from the page after sending: the signed-in account follows the application."""
+    """A one-time link to an application.
+    * It has its account (the "Track my application" link after sending from another website): opening it signs
+      that account in on this site and shows the application.
+    * It has no account yet (a link staff sent): sign in or make an account, and that account follows it."""
     found = va.by_follow_token(token)
     user = auth.current_user()
     if found is None:
         return render_template("vendors/follow.html", found=None, contact=va.CONTACT), 404
+    if found["user_account_id"]:
+        with db.transaction() as conn:
+            va.use_follow_token(conn, found["id"])
+        if user is None or user.id != found["user_account_id"]:
+            if user is not None:
+                auth.sign_out()
+            auth._start_session(found["user_account_id"])
+        flash("You're signed in. This is where your application stands; sign in with your email and password "
+              "any time to check it.", "ok")
+        return redirect(url_for("vendors.my_application"))
     if user is None:
         here = url_for("vendors.follow", token=token)
         return render_template("vendors/follow.html", found=found, contact=va.CONTACT,
                                create=url_for("account.create_account", next=here, email=found["email"]),
                                sign_in=url_for("account.sign_in", next=here))
-    if found["user_account_id"] not in (None, user.id):
-        return render_template("vendors/follow.html", found=found, taken=True, contact=va.CONTACT), 409
     with db.transaction() as conn:
-        va.link_account(conn, found["id"], user.id, "Followed from the link on the page after sending.")
+        va.link_account(conn, found["id"], user.id, "Followed from a link Vendor Relations sent.")
     flash("Your application is linked to this account. You'll see its status here whenever you sign in.", "ok")
     return redirect(url_for("vendors.my_application"))
 
@@ -198,6 +262,10 @@ APPLICANT_CHECK = {"received": "Being checked", "passed": "Accepted", "failed": 
 @auth.login_required
 def my_application():
     user = auth.current_user()
+    if request.args.get("sent"):
+        flash("Thank you, we have your application. Your account is set up: sign in with your email and password "
+              "any time to see where it stands.", "ok")
+        return redirect(url_for("vendors.my_application"))
     a = va.for_account(user)
     if a is None:
         return render_template("vendors/mine.html", a=None, contact=va.CONTACT)
@@ -554,7 +622,7 @@ def new_follow_link(app_id: int):
 def recruiting_settings():
     """The intro video and the document checks' settings (app_settings), with their own checks."""
     keys = ("vendor_intro_video_url", "vendor_checks_min_confidence", "vendor_checks_auto_decline",
-            "vendor_background_check_max_age_days")
+            "vendor_background_check_max_age_days", "vendor_form_embed_sites")
     now = {r["key"]: r["value"] for r in db.fetch_all("SELECT key, value FROM app_settings WHERE key = ANY(:k)",
                                                       k=list(keys))}
     errors: dict[str, str] = {}
@@ -572,6 +640,15 @@ def recruiting_settings():
         except ValueError:
             errors["min_confidence"] = "Use a number from 50 to 100."
         new["vendor_checks_auto_decline"] = request.form.get("auto_decline") == "yes"
+        if request.form.get("embed_anywhere") == "yes":
+            new["vendor_form_embed_sites"] = "*"
+        else:
+            sites, bad = parse_sites(request.form.get("embed_sites", ""))
+            if bad or not sites or sites == ["*"]:
+                errors["embed_sites"] = ("List websites like https://nationsbestcpr.com or https://*.example.com, "
+                                         "separated by spaces." + (f" Not a website: {', '.join(bad)}." if bad else ""))
+            else:
+                new["vendor_form_embed_sites"] = " ".join(sites)
         age = request.form.get("max_age_days", "").strip()
         if age:
             if not age.isdigit() or not 1 <= int(age) <= 3650:
@@ -598,6 +675,7 @@ def recruiting_settings():
             return redirect(url_for("vendors.recruiting_settings"))
         now = new
     return render_template("vendors/settings.html", s=now, errors=errors, video=_video(),
+                           embed_url=url_for("vendors.apply", embed="1", _external=True),
                            built_in=url_for("static", filename=BUILT_IN_VIDEO), form=request.form), \
         (400 if errors else 200)
 
