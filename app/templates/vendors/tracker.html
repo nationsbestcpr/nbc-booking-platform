@@ -1,0 +1,38 @@
+{% extends "dash/layout.html" %}
+{% block title %}Applicant tracker{% endblock %}
+{% block head_meta %}<link rel="stylesheet" href="{{ url_for('static', filename='vendor-apply.css') }}">{% endblock %}
+{% block eyebrow %}Recruiting{% endblock %}
+{% block heading %}Applicant <span class="accent">Tracker</span>{% endblock %}
+{% block subhead %}<p>Every vendor instructor applicant by stage, longest in their status first. <strong>{{ attention }}</strong> of {{ total }} need a look. · <a href="{{ url_for('vendors.applications') }}">List</a> · <a href="{{ url_for('vendors.ai_report') }}">AI check report</a></p>{% endblock %}
+{% block panel %}
+{% if not checks_on %}
+<div class="notice warn" role="status"><strong>Automatic checks are off</strong> until the secret ANTHROPIC_API_KEY is set: documents wait in "Being checked".</div>
+{% endif %}
+<p class="small muted tracker-legend"><span class="tag-attn">Needs a look</span> = with Vendor Relations, a document flagged for review, waiting on the applicant 7+ days, or still being checked after a day.
+  {% if show_closed %}<a href="{{ url_for('vendors.tracker') }}">Hide closed over 30 days</a>{% else %}Closed applications from the last 30 days only · <a href="{{ url_for('vendors.tracker', closed='all') }}">show all</a>{% endif %}</p>
+<div class="tracker">
+  {% for code, label, cards in columns %}
+  <section class="t-col t-{{ code }}" aria-labelledby="col-{{ code }}">
+    <h2 id="col-{{ code }}">{{ label }} <span class="num">{{ cards|length }}</span></h2>
+    {% for r in cards %}
+    <a class="t-card{% if r.attention %} attn{% endif %}" href="{{ url_for('vendors.application', app_id=r.id) }}">
+      <span class="t-top"><strong>{{ r.first_name }} {{ r.last_name }}</strong>{% if r.attention %}<span class="tag-attn">Needs a look</span>{% endif %}</span>
+      <span class="t-status">{{ r.status_label }}</span>
+      <span class="small muted">{{ r.city }}, {{ r.state_code }} · {{ r.reference }}</span>
+      <span class="small muted">{% if r.days_in_status == 0 %}Today{% elif r.days_in_status == 1 %}1 day{% else %}{{ r.days_in_status }} days{% endif %} in this status{% if not r.user_account_id %} · no account{% endif %}</span>
+      {% if r.docs %}
+      <span class="t-docs" aria-label="Documents">
+        {% if r.passed %}<span class="d ok" title="Passed">{{ r.passed }} ✓</span>{% endif %}
+        {% if r.failed %}<span class="d bad" title="Needs a new upload">{{ r.failed }} ✗</span>{% endif %}
+        {% if r.flagged %}<span class="d wait" title="For review">{{ r.flagged }} ?</span>{% endif %}
+        {% if r.unchecked %}<span class="d off" title="Waiting for the check">{{ r.unchecked }} …</span>{% endif %}
+      </span>
+      {% endif %}
+    </a>
+    {% else %}
+    <p class="small muted t-empty">None.</p>
+    {% endfor %}
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

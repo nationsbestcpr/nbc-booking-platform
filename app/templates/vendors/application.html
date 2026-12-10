@@ -55,6 +55,28 @@
 </section>
 </div>
 
+<section class="panel ai-panel" aria-labelledby="ai-title">
+  <h2 id="ai-title">Automatic checks report</h2>
+  {% if ai.read or ai.jobs %}
+  <div class="stats ai-stats compact">
+    <div class="stat"><strong class="num">{{ ai.read }}</strong><span>Read by Claude</span></div>
+    <div class="stat"><strong class="num">{{ ai.passed }}</strong><span>Passed</span></div>
+    <div class="stat"><strong class="num">{{ ai.failed }}</strong><span>Sent back</span></div>
+    <div class="stat"><strong class="num">{{ ai.in_review }}</strong><span>To review</span></div>
+    <div class="stat"><strong class="num">{{ ai.waiting }}</strong><span>Waiting</span></div>
+  </div>
+  <ul class="list ai-facts">
+    {% if ai.decision %}<li><span><strong>Last automatic decision:</strong> {{ ai.decision.from_label or '—' }} → {{ ai.decision.to_label }} ({{ ai.decision.created_at|office_time }}). {{ ai.decision.note|replace('Automatic checks: ', '') }}</span></li>{% endif %}
+    {% if ai.by_staff %}<li><span>{{ ai.by_staff }} document{{ '' if ai.by_staff == 1 else 's' }} decided by hand{% if ai.overridden %}, {{ ai.overridden }} differently from Claude{% endif %}.</span></li>{% endif %}
+    {% if ai.last %}<li><span>Last check {{ ai.last|office_time }} · {{ ai.models|join(', ') }} · {{ '{:,}'.format(ai.tokens) }} tokens · {{ '%.1f'|format(ai.seconds) }} s in all{% if ai.cost is not none %} · about ${{ '%.2f'|format(ai.cost) }}{% endif %}</span></li>{% endif %}
+    {% for j in ai.jobs %}<li><span><span class="status {{ 'bad' if j.status == 'dead' else 'wait' }}">{{ {'pending': 'Waiting', 'running': 'Running', 'failed': 'Will try again', 'dead': 'Stopped'}[j.status] }}</span> {{ doc_labels.get(j.doc_type, j.doc_type) }}{% if j.last_error %}: {{ j.last_error }}{% endif %}{% if j.status in ('pending', 'failed') %} · next try {{ j.run_after|office_time }}{% endif %}</span></li>{% endfor %}
+  </ul>
+  <p class="small muted">Each document below shows what Claude read and why the rules decided as they did. <a href="{{ url_for('vendors.ai_report') }}">All checks</a></p>
+  {% else %}
+  <p class="muted">No document has been read yet.{% if not checks_on %} Automatic checks are off until ANTHROPIC_API_KEY is set.{% endif %}</p>
+  {% endif %}
+</section>
+
 <section class="panel" aria-labelledby="docs-title">
   <h2 id="docs-title">Documents</h2>
   {% if docs %}
@@ -80,12 +102,18 @@
       {% if d.check_reason %}<p class="vdoc-reason{% if d.check_status != 'failed' %} review{% endif %}">{{ d.check_reason }}</p>{% endif %}
       {% if f %}
       <details class="reading"><summary class="small">What Claude read{% if f.confidence is not none %} ({{ (f.confidence * 100)|round|int }}% sure){% endif %}</summary>
+        <p class="small ai-verdict">
+          {% if d.claude_result %}Claude's result: <strong>{{ check_labels[d.claude_result] }}</strong>{% if d.decided_by and d.claude_result != d.check_status %} · changed by {{ d.decided_by }} to {{ check_labels[d.check_status] }}{% endif %}.{% endif %}
+          {% if f.confidence is not none %} Confidence {{ (f.confidence * 100)|round|int }}%{% if f.threshold %} (needs {{ (f.threshold * 100)|round|int }}%{% if f.confidence < f.threshold %}: too low, so it went to review{% endif %}){% endif %}.{% endif %}
+          {% if f.result_reason %} Why: {{ f.result_reason }}{% endif %}
+          {% if f.disqualifying %} <span class="status bad">Possibly disqualifying</span>{% endif %}
+        </p>
         <dl class="reading-grid small">
-          {% for k, v in f.items() if k not in ('confidence', 'model', 'input_tokens', 'output_tokens', 'disqualifying') %}
+          {% for k, v in f.items() if k not in detail_keys and k != 'confidence' %}
           <dt>{{ k|replace('_', ' ')|capitalize }}</dt><dd>{{ 'Yes' if v is sameas true else 'No' if v is sameas false else ('—' if v is none or v == '' else v) }}</dd>
           {% endfor %}
         </dl>
-        <p class="small muted">{{ f.model }}{% if f.input_tokens %} · {{ f.input_tokens }} + {{ f.output_tokens }} tokens{% endif %}</p>
+        <p class="small muted">{{ f.model }}{% if f.input_tokens %} · {{ f.input_tokens }} + {{ f.output_tokens }} tokens{% endif %}{% if f.duration_ms %} · {{ '%.1f'|format(f.duration_ms / 1000) }} s{% endif %}{% if d.cost is not none %} · about ${{ '%.3f'|format(d.cost) }}{% endif %}{% if d.checked_at %} · {{ d.checked_at|office_time }}{% endif %}</p>
       </details>
       {% endif %}
       <div class="vdoc-actions">

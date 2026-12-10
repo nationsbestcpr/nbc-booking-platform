@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import io
+import time
 import json
 import re
 import unicodedata
@@ -484,9 +485,15 @@ def run_check(job: dict) -> None:
         fields, usage = {}, {}
         result = Result("in_review", f"Claude can't take {exc} as it is. Open it and decide by hand.")
     else:
+        conf = settings()
+        started = time.monotonic()
         fields, usage = anthropic.read(system=SYSTEM, content=content, schema=schema_for(doc["doc_type"]))
-        result = judge(doc, doc, fields, date.today(), settings())
-    details = {**fields, **usage, "disqualifying": result.disqualifying} if fields else None
+        usage = {**usage, "duration_ms": int((time.monotonic() - started) * 1000),
+                 "threshold": conf["min_confidence"]}
+        result = judge(doc, doc, fields, date.today(), conf)
+    # What Claude read, plus the check's own result (kept even if staff later decide the document by hand).
+    details = ({**fields, **usage, "disqualifying": result.disqualifying, "result": result.status,
+                "result_reason": result.reason} if fields else None)
     with db.transaction() as conn:
         changed = conn.execute(text("""
             UPDATE vendor_application_documents
@@ -507,6 +514,24 @@ def run_check(job: dict) -> None:
         """), {"a": doc["vendor_application_id"], "d": doc_id,
                "n": f"{label}: {CHECK_LABELS[result.status].lower()}" + (f". {result.reason}" if result.reason else "")})
         settle(conn, doc["vendor_application_id"])
+
+
+# Estimated price per million tokens (input, output) in US dollars, by model family (platform.claude.com, Dec 2026).
+# For the report's cost estimate only; the Anthropic console has the real bill.
+PRICES = {"opus": (4.0, 20.0), "sonnet": (2.0, 10.0), "haiku": (0.10, 0.50)}
+DETAIL_KEYS = ("model", "input_tokens", "output_tokens", "duration_ms", "threshold", "disqualifying", "result",
+               "result_reason")
+
+
+def cost(details: dict | None) -> float | None:
+    """Estimated dollars for one check, from its token counts."""
+    if not details or not details.get("model"):
+        return None
+    family = next((f for f in PRICES if f in str(details["model"])), None)
+    if family is None:
+        return None
+    pin, pout = PRICES[family]
+    return ((details.get("input_tokens") or 0) * pin + (details.get("output_tokens") or 0) * pout) / 1_000_000
 
 
 CHECK_LABELS = {"received": "Waiting for the check", "passed": "Passed", "failed": "Needs a new upload",

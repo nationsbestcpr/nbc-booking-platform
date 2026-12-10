@@ -1,0 +1,103 @@
+{% extends "dash/layout.html" %}
+{% block title %}AI check report{% endblock %}
+{% block head_meta %}<link rel="stylesheet" href="{{ url_for('static', filename='vendor-apply.css') }}">{% endblock %}
+{% block eyebrow %}Recruiting{% endblock %}
+{% block heading %}AI check <span class="accent">Report</span>{% endblock %}
+{% block subhead %}<p>What Claude read in applicants' documents and what the rules decided. Claude only reads; our rules decide passed, upload again, or for review, and staff decide anything flagged. · <a href="{{ url_for('vendors.tracker') }}">Applicant tracker</a></p>{% endblock %}
+{% block panel %}
+{% macro pct(a, b) %}{{ ((a * 100 / b)|round|int ~ '%') if b else '—' }}{% endmacro %}
+<section class="panel ai-setup" aria-labelledby="setup-title">
+  <h2 id="setup-title">Set-up</h2>
+  <dl class="answers">
+    <dt>Automatic checks</dt><dd>{% if checks_on %}<span class="status ok">On</span>{% else %}<span class="status bad">Off</span> ANTHROPIC_API_KEY is not set, so documents wait unchecked (staff can decide them by hand).{% endif %}</dd>
+    <dt>Model</dt><dd>{{ model }}{% if summary.models and summary.models != [model] %} <span class="small muted">(checks in this period: {{ summary.models|join(', ') }})</span>{% endif %}</dd>
+    <dt>Confidence for a decision</dt><dd>{{ (conf.min_confidence * 100)|round|int }}%: less sure goes to review</dd>
+    <dt>Disqualifying background check</dt><dd>{{ 'Declined automatically' if conf.auto_decline else 'Goes to review for a person to decide' }}</dd>
+    <dt>Background check age limit</dt><dd>{{ conf.background_max_age_days ~ ' days' if conf.background_max_age_days else 'None' }}</dd>
+  </dl>
+  {% if 'settings.manage' in current_user.permissions %}<p class="small"><a href="{{ url_for('vendors.recruiting_settings') }}">Change these on Recruiting settings</a></p>{% endif %}
+</section>
+
+<nav class="status-tabs" aria-label="Period">
+  {% for code, label in periods %}<a href="{{ url_for('vendors.ai_report', days=code) }}"{% if period == code %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+</nav>
+
+<div class="stats ai-stats">
+  <div class="stat"><strong class="num">{{ summary.checked }}</strong><span>Documents read by Claude</span></div>
+  <div class="stat"><strong class="num">{{ pct(summary.auto_decided, summary.checked) }}</strong><span>Decided automatically</span></div>
+  <div class="stat"><strong class="num">{{ summary.passed }}</strong><span>Passed</span></div>
+  <div class="stat"><strong class="num">{{ summary.failed }}</strong><span>Sent back to upload again</span></div>
+  <div class="stat"><strong class="num">{{ summary.in_review }}</strong><span>Sent to review</span></div>
+  <div class="stat"><strong class="num">{{ '%d%%'|format(summary.avg_confidence * 100) if summary.avg_confidence is not none else '—' }}</strong><span>Average confidence</span></div>
+  <div class="stat"><strong class="num">{{ summary.agreed }} / {{ summary.overridden }}</strong><span>Staff decisions that agreed with Claude</span></div>
+  <div class="stat"><strong class="num">{{ '$%.2f'|format(summary.cost) if summary.cost is not none else '—' }}</strong><span>Estimated cost ({{ '{:,}'.format(summary.input_tokens) }} + {{ '{:,}'.format(summary.output_tokens) }} tokens)</span></div>
+</div>
+<p class="small muted">{% if summary.avg_seconds %}A check takes {{ '%.1f'|format(summary.avg_seconds) }} s on average. {% endif %}{{ summary.low_confidence }} reading{{ '' if summary.low_confidence == 1 else 's' }} below the confidence threshold{% if summary.disqualifying %}; {{ summary.disqualifying }} background check{{ '' if summary.disqualifying == 1 else 's' }} read as possibly disqualifying{% endif %}. Cost is an estimate from published prices per million tokens{% for f, p in prices.items() %} · {{ f }} ${{ p[0] }}/${{ p[1] }}{% endfor %}; the Anthropic console has the bill.</p>
+
+<section class="panel" aria-labelledby="type-title">
+  <h2 id="type-title">By document</h2>
+  {% if by_type %}
+  <div class="scroll-x"><table class="table">
+    <thead><tr><th>Document</th><th class="num">Read</th><th class="num">Passed</th><th class="num">Upload again</th><th class="num">Review</th><th class="num">Avg. confidence</th></tr></thead>
+    <tbody>{% for t in by_type %}
+      <tr><td>{{ t.label }}</td><td class="num">{{ t.n }}</td><td class="num">{{ t.passed }}</td><td class="num">{{ t.failed }}</td><td class="num">{{ t.in_review }}</td>
+          <td class="num">{{ '%d%%'|format(t.avg_confidence * 100) if t.avg_confidence is not none else '—' }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<div class="empty">No documents read in this period.</div>{% endif %}
+</section>
+
+<section class="panel" aria-labelledby="reasons-title">
+  <h2 id="reasons-title">Most common reasons</h2>
+  {% if top_reasons %}
+  <ol class="reasons">{% for (doc, reason), count in top_reasons %}
+    <li><span class="num count">{{ count }}×</span> <strong>{{ doc }}</strong>: {{ reason }}</li>
+  {% endfor %}</ol>
+  {% else %}<div class="empty">Nothing sent back or to review in this period.</div>{% endif %}
+</section>
+
+<section class="panel" id="queue" aria-labelledby="queue-title">
+  <h2 id="queue-title">Check queue</h2>
+  {% if jobs %}
+  <div class="scroll-x"><table class="table">
+    <thead><tr><th>Applicant</th><th>Document</th><th>State</th><th>Tries</th><th>Last error</th><th></th></tr></thead>
+    <tbody>{% for j in jobs %}
+      <tr>
+        <td><a href="{{ url_for('vendors.application', app_id=j.app_id) }}">{{ j.first_name }} {{ j.last_name }}</a><br><span class="small muted">{{ j.reference }}</span></td>
+        <td>{{ doc_labels.get(j.doc_type, j.doc_type) }}</td>
+        <td><span class="status {{ {'dead': 'bad', 'failed': 'wait', 'running': 'ok'}.get(j.status, 'off') }}">{{ {'pending': 'Waiting', 'running': 'Running now', 'failed': 'Will try again', 'dead': 'Stopped'}[j.status] }}</span>
+            {% if j.status in ('pending', 'failed') %}<br><span class="small muted">from {{ j.run_after|office_time }}</span>{% endif %}</td>
+        <td class="num">{{ j.attempts }} / {{ j.max_attempts }}</td>
+        <td class="small">{{ j.last_error or '—' }}</td>
+        <td>{% if can_manage and j.status in ('failed', 'dead') %}
+          <form method="post" action="{{ url_for('vendors.retry_check', job_id=j.id) }}">{{ csrf_input() }}<input type="hidden" name="days" value="{{ period }}"><button class="btn-small" type="submit">Retry now</button></form>
+        {% endif %}</td>
+      </tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<div class="empty">Nothing waiting: every document has been read.</div>{% endif %}
+</section>
+
+<section class="panel" aria-labelledby="log-title">
+  <h2 id="log-title">Check log</h2>
+  {% if log %}
+  <div class="scroll-x"><table class="table ai-log">
+    <thead><tr><th>When</th><th>Applicant</th><th>Document</th><th>Claude's result</th><th class="num">Confidence</th><th>Now</th><th class="num">Time</th><th class="num">Cost</th></tr></thead>
+    <tbody>{% for r in log %}{% set f = r.f or {} %}
+      <tr{% if r.replaced_at %} class="replaced"{% endif %}>
+        <td class="num small">{{ r.checked_at|office_time }}</td>
+        <td><a href="{{ url_for('vendors.application', app_id=r.app_id) }}#docs-title">{{ r.first_name }} {{ r.last_name }}</a><br><span class="small muted">{{ r.reference }}</span></td>
+        <td>{{ doc_labels.get(r.doc_type, r.doc_type) }}{% if r.replaced_at %}<br><span class="small muted">replaced since</span>{% endif %}</td>
+        <td>{% if r.claude_result %}<span class="status {{ 'ok' if r.claude_result == 'passed' else 'bad' if r.claude_result == 'failed' else 'wait' }}">{{ check_labels[r.claude_result] }}</span>{% endif %}
+            {% if f.result_reason %}<br><span class="small">{{ f.result_reason }}</span>{% endif %}</td>
+        <td class="num">{% if r.confidence is not none %}{{ (r.confidence * 100)|round|int }}%{% if f.threshold and r.confidence < f.threshold %} <span class="small muted">below {{ (f.threshold * 100)|round|int }}%</span>{% endif %}{% else %}—{% endif %}</td>
+        <td>{% if r.decided_by_staff %}<span class="small">{{ check_labels[r.check_status] }} by {{ r.decided_by }}</span>{% if r.claude_result and r.claude_result != r.check_status %} <span class="status wait">overridden</span>{% endif %}{% else %}<span class="small muted">as Claude's</span>{% endif %}</td>
+        <td class="num small">{{ '%.1f s'|format(f.duration_ms / 1000) if f.duration_ms else '—' }}</td>
+        <td class="num small">{{ '$%.3f'|format(r.cost) if r.cost is not none else '—' }}</td>
+      </tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% if more %}<p class="small muted">And {{ more }} earlier checks in this period.</p>{% endif %}
+  {% else %}<div class="empty">No checks in this period.</div>{% endif %}
+</section>
+{% endblock %}

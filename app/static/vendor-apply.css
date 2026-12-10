@@ -256,3 +256,28 @@ details.reading .answers { margin-top: 6px; }
 .account-box { margin: 6px 0 4px; padding: 16px 18px; border: 1.5px solid var(--line); border-radius: 14px; background: #f8f9fd; display: grid; gap: 10px; }
 .account-box h3 { margin: 0; font-size: 1.0625rem; color: var(--navy); }
 .account-box .hint { margin: 0; }
+
+/* Tracker board and AI report */
+.tracker { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; padding-bottom: 8px; }
+.t-col { background: #f6f7fb; border-radius: 16px; padding: 12px; display: grid; gap: 10px; align-content: start; min-height: 120px; }
+.t-col h2 { margin: 0 0 2px; font-size: 0.9375rem; color: var(--navy); display: flex; justify-content: space-between; }
+.t-col h2 .num { background: var(--white); border-radius: 999px; padding: 0 9px; font-size: 0.8125rem; }
+.t-card { display: grid; gap: 3px; background: var(--white); border: 1.5px solid var(--line); border-radius: 12px; padding: 10px 12px; text-decoration: none; color: var(--ink); }
+.t-card:hover { border-color: var(--navy); }
+.t-card.attn { border-color: #e0a030; box-shadow: inset 4px 0 0 #e0a030; }
+.t-top { display: flex; justify-content: space-between; gap: 6px; align-items: flex-start; }
+.t-status { font-weight: 600; color: var(--navy); font-size: 0.875rem; }
+.tag-attn { background: #fff1d6; color: #7a4b00; border-radius: 999px; padding: 1px 8px; font-size: 0.6875rem; font-weight: 700; white-space: nowrap; }
+.t-docs { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 4px; }
+.t-docs .d { font-size: 0.75rem; font-weight: 700; border-radius: 999px; padding: 1px 8px; }
+.d.ok { background: #e3f3ea; color: var(--ok); } .d.bad { background: #fdeceb; color: var(--red); }
+.d.wait { background: #fbefd9; color: #8a5300; } .d.off { background: var(--mist); color: var(--muted); }
+.t-empty { margin: 4px 2px; }
+.tracker-legend { margin: 0 0 10px; }
+.ai-stats { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.ai-stats.compact .stat strong { font-size: 1.375rem; }
+.reasons { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 8px; }
+.reasons .count { display: inline-block; min-width: 34px; color: var(--red); font-weight: 700; }
+.ai-log tr.replaced td { opacity: 0.6; }
+.ai-verdict { margin: 8px 0 0; }
+.ai-facts { margin: 8px 0; }

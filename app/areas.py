@@ -40,6 +40,8 @@ _MY_ACCOUNT: tuple[str, list[Item]] = ("My account", [
 ])
 _RECRUITING: tuple[str, list[Item]] = ("Recruiting", [
     ("vendors.applications", "Vendor applications", ("vendor_application.view",)),
+    ("vendors.tracker", "Applicant tracker", ("vendor_application.view",)),
+    ("vendors.ai_report", "AI check report", ("vendor_application.view",)),
     ("vendors.status_list", "Application statuses", ("vendor_application.statuses",)),
     ("vendors.recruiting_settings", "Recruiting settings", ("settings.manage",)),
 ])

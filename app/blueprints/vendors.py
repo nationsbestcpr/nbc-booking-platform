@@ -27,6 +27,10 @@ Staff (permission vendor_application.manage):
   POST /vendor-applications/<id>/documents/<doc>/decide        pass a document, or ask for a new one
   POST /vendor-applications/<id>/documents/<doc>/check-again   send it to Claude again
   POST /vendor-applications/<id>/follow-link       a fresh follow link to send the applicant
+Staff (permission vendor_application.view):
+  GET  /vendor-applications/tracker                every application on a board by stage, what needs attention
+  GET  /vendor-applications/ai-checks              the AI check report: totals, by document, reasons, queue, log
+  POST /vendor-applications/ai-checks/jobs/<id>/retry   send a failed check again (vendor_application.manage)
 Admins (permission vendor_application.statuses):
   GET/POST /vendor-applications/statuses           the status list: built-in ones' messages, custom ones
 Admins (permission settings.manage):
@@ -513,8 +517,38 @@ def application(app_id: int):
          WHERE e.vendor_application_id = :id
          ORDER BY e.created_at DESC, e.id DESC
     """, id=app_id)
+    current = [d for d in docs if d["replaced_at"] is None]
+    read = [d for d in docs if (d["check_details"] or {}).get("model")]
+    for d in docs:
+        f = d["check_details"] or {}
+        d["claude_result"] = f.get("result") or (d["check_status"] if f.get("model") and not d["decided_by"] else None)
+        d["cost"] = vc.cost(f)
+    costs = [d["cost"] for d in read if d["cost"] is not None]
+    jobs = db.fetch_all("""
+        SELECT j.status, j.attempts, j.last_error, j.run_after, d.doc_type
+          FROM outbox_jobs j JOIN vendor_application_documents d ON d.id = j.entity_id
+         WHERE j.target = 'internal' AND j.operation = 'vendor_document_check' AND d.vendor_application_id = :a
+           AND j.status IN ('pending', 'running', 'failed', 'dead') AND d.replaced_at IS NULL
+    """, a=app_id)
+    ai = {"read": len(read), "current": len(current),
+          "passed": sum(1 for d in read if d["claude_result"] == "passed"),
+          "failed": sum(1 for d in read if d["claude_result"] == "failed"),
+          "in_review": sum(1 for d in read if d["claude_result"] == "in_review"),
+          "overridden": sum(1 for d in read if d["decided_by"] and d["claude_result"]
+                            and d["claude_result"] != d["check_status"]),
+          "by_staff": sum(1 for d in current if d["decided_by"]),
+          "waiting": sum(1 for d in current if d["check_status"] == "received"),
+          "tokens": sum(int((d["check_details"] or {}).get("input_tokens") or 0)
+                        + int((d["check_details"] or {}).get("output_tokens") or 0) for d in read),
+          "cost": sum(costs) if costs else None,
+          "seconds": sum(int((d["check_details"] or {}).get("duration_ms") or 0) for d in read) / 1000,
+          "last": max((d["checked_at"] for d in read if d["checked_at"]), default=None),
+          "models": sorted({str(d["check_details"].get("model")) for d in read}),
+          "decision": next((e for e in events if e["kind"] == "status" and not e["actor"]), None),
+          "jobs": jobs}
     user = auth.current_user()
-    return render_template("vendors/application.html", a=a, docs=docs, events=events,
+    return render_template("vendors/application.html", a=a, docs=docs, events=events, ai=ai,
+                           detail_keys=vc.DETAIL_KEYS,
                            statuses=statuses(active_only=True), stage_labels=STAGE_LABELS,
                            can_manage="vendor_application.manage" in user.permissions,
                            doc_labels=va.DOC_LABELS, cert_labels={k: l for k, _, l in va.CERT_SLOTS},
@@ -670,6 +704,133 @@ def new_follow_link(app_id: int):
     flash(f"Send this link to {a['first_name']} (it works once, for {va.FOLLOW_DAYS} days; earlier links stop "
           f"working): {link}", "ok")
     return _back(app_id)
+
+
+# --- Tracker and AI check report (permission vendor_application.view) ----------------------------------------
+
+@bp.get("/vendor-applications/tracker")
+@auth.permission_required("vendor_application.view")
+def tracker():
+    """Every application on one board, one column per stage, with what needs staff attention first."""
+    rows = db.fetch_all("""
+        SELECT a.id, a.reference, a.first_name, a.last_name, a.city, a.state_code, a.status, s.label AS status_label,
+               s.stage, a.status_changed_at, a.submitted_at, a.user_account_id,
+               extract(day FROM now() - a.status_changed_at)::int AS days_in_status,
+               count(d.id) FILTER (WHERE d.replaced_at IS NULL) AS docs,
+               count(d.id) FILTER (WHERE d.replaced_at IS NULL AND d.check_status = 'passed') AS passed,
+               count(d.id) FILTER (WHERE d.replaced_at IS NULL AND d.check_status = 'failed') AS failed,
+               count(d.id) FILTER (WHERE d.replaced_at IS NULL AND d.check_status = 'in_review') AS flagged,
+               count(d.id) FILTER (WHERE d.replaced_at IS NULL AND d.check_status = 'received') AS unchecked
+          FROM vendor_applications a
+          JOIN vendor_application_statuses s ON s.code = a.status
+          LEFT JOIN vendor_application_documents d ON d.vendor_application_id = a.id
+         WHERE :closed OR s.stage <> 'closed' OR a.status_changed_at > now() - interval '30 days'
+         GROUP BY a.id, s.label, s.stage
+         ORDER BY a.status_changed_at
+    """, closed=request.args.get("closed") == "all")
+    for r in rows:
+        r["attention"] = (r["stage"] == "with_staff" or r["flagged"] > 0
+                          or (r["stage"] == "waiting_on_applicant" and r["days_in_status"] >= 7)
+                          or (r["stage"] == "checking" and r["days_in_status"] >= 1))
+    columns = [(code, label, [r for r in rows if r["stage"] == code]) for code, label in STAGES]
+    return render_template("vendors/tracker.html", columns=columns, total=len(rows),
+                           attention=sum(1 for r in rows if r["attention"]),
+                           show_closed=request.args.get("closed") == "all", checks_on=anthropic.configured())
+
+
+REPORT_PERIODS = {"7": 7, "30": 30, "all": None}
+
+
+@bp.get("/vendor-applications/ai-checks")
+@auth.permission_required("vendor_application.view")
+def ai_report():
+    """What the automatic checks did: totals, by document type, common reasons, the queue and a log of checks."""
+    period = request.args.get("days", "30")
+    days = REPORT_PERIODS.get(period, 30)
+    since = "now() - make_interval(days => :days)" if days else "'-infinity'::timestamptz"
+    checked = db.fetch_all(f"""
+        SELECT d.id, d.vendor_application_id AS app_id, a.reference, a.first_name, a.last_name, d.doc_type,
+               d.cert_key, d.check_status, d.check_reason, d.check_details AS f, d.checked_at,
+               d.decided_by_user_id IS NOT NULL AS decided_by_staff, u.display_name AS decided_by, d.replaced_at
+          FROM vendor_application_documents d
+          JOIN vendor_applications a ON a.id = d.vendor_application_id
+          LEFT JOIN user_accounts u ON u.id = d.decided_by_user_id
+         WHERE d.check_details ? 'model' AND d.checked_at >= {since}
+         ORDER BY d.checked_at DESC
+    """, days=days or 0)
+    for r in checked:
+        f = r["f"] or {}
+        r["claude_result"] = f.get("result") or (r["check_status"] if not r["decided_by_staff"] else None)
+        r["confidence"] = f.get("confidence")
+        r["cost"] = vc.cost(f)
+    n = len(checked)
+    by_result = {k: sum(1 for r in checked if r["claude_result"] == k) for k in ("passed", "failed", "in_review")}
+    overridden = [r for r in checked if r["decided_by_staff"] and r["claude_result"]]
+    agreed = sum(1 for r in overridden if r["claude_result"] == r["check_status"])
+    confs = [float(r["confidence"]) for r in checked if isinstance(r["confidence"], (int, float))]
+    durations = [r["f"].get("duration_ms") for r in checked if (r["f"] or {}).get("duration_ms")]
+    costs = [r["cost"] for r in checked if r["cost"] is not None]
+    summary = {
+        "checked": n, **by_result,
+        "auto_decided": by_result["passed"] + by_result["failed"],
+        "avg_confidence": sum(confs) / len(confs) if confs else None,
+        "low_confidence": sum(1 for r in checked if isinstance(r["confidence"], (int, float))
+                              and float(r["confidence"]) < float((r["f"] or {}).get("threshold") or 0.8)),
+        "overridden": len(overridden), "agreed": agreed,
+        "input_tokens": sum(int((r["f"] or {}).get("input_tokens") or 0) for r in checked),
+        "output_tokens": sum(int((r["f"] or {}).get("output_tokens") or 0) for r in checked),
+        "cost": sum(costs) if costs else None, "avg_seconds": (sum(durations) / len(durations) / 1000) if durations else None,
+        "disqualifying": sum(1 for r in checked if (r["f"] or {}).get("disqualifying")),
+        "models": sorted({str((r["f"] or {}).get("model")) for r in checked}),
+    }
+    by_type = []
+    for t, label in va.DOC_LABELS.items():
+        rows = [r for r in checked if r["doc_type"] == t]
+        if not rows:
+            continue
+        c = [float(r["confidence"]) for r in rows if isinstance(r["confidence"], (int, float))]
+        by_type.append({"label": label, "n": len(rows),
+                        **{k: sum(1 for r in rows if r["claude_result"] == k) for k in ("passed", "failed", "in_review")},
+                        "avg_confidence": sum(c) / len(c) if c else None})
+    reasons: dict[tuple[str, str], int] = {}
+    for r in checked:
+        reason = (r["f"] or {}).get("result_reason") or (r["check_reason"] if not r["decided_by_staff"] else None)
+        if r["claude_result"] in ("failed", "in_review") and reason:
+            text_ = re.sub(r"\s+", " ", reason).strip()
+            key = (va.DOC_LABELS.get(r["doc_type"], r["doc_type"]), text_ if len(text_) <= 240 else text_[:237] + "…")
+            reasons[key] = reasons.get(key, 0) + 1
+    top_reasons = sorted(reasons.items(), key=lambda kv: -kv[1])[:8]
+    jobs = db.fetch_all("""
+        SELECT j.id, j.status, j.attempts, j.max_attempts, j.last_error, j.run_after, j.created_at, j.updated_at,
+               d.id AS doc_id, d.doc_type, a.id AS app_id, a.reference, a.first_name, a.last_name
+          FROM outbox_jobs j
+          LEFT JOIN vendor_application_documents d ON d.id = j.entity_id
+          LEFT JOIN vendor_applications a ON a.id = d.vendor_application_id
+         WHERE j.target = 'internal' AND j.operation = 'vendor_document_check'
+           AND j.status IN ('pending', 'running', 'failed', 'dead')
+         ORDER BY j.status = 'dead' DESC, j.status = 'failed' DESC, j.created_at
+         LIMIT 200
+    """)
+    user = auth.current_user()
+    return render_template("vendors/ai_report.html", summary=summary, by_type=by_type, top_reasons=top_reasons,
+                           log=checked[:150], more=max(0, n - 150), jobs=[j for j in jobs if j["doc_id"]],
+                           period=period, periods=[("7", "Last 7 days"), ("30", "Last 30 days"), ("all", "All time")],
+                           doc_labels=va.DOC_LABELS, check_labels=vc.CHECK_LABELS, checks_on=anthropic.configured(),
+                           model=anthropic.model(), conf=vc.settings(), prices=vc.PRICES,
+                           can_manage="vendor_application.manage" in user.permissions)
+
+
+@bp.post("/vendor-applications/ai-checks/jobs/<int:job_id>/retry")
+@auth.permission_required("vendor_application.manage")
+def retry_check(job_id: int):
+    from ..integrations import outbox
+    with db.transaction() as conn:
+        ok = outbox.retry(conn, job_id)
+        if ok:
+            audit.record(conn, "vendor_application.check_retry", "outbox_job", job_id)
+    flash("Queued again: the worker picks it up within a minute." if ok else "That check isn't waiting to be retried.",
+          "ok" if ok else "error")
+    return redirect(url_for("vendors.ai_report", days=request.form.get("days") or None) + "#queue")
 
 
 # --- Recruiting settings (permission settings.manage) -----------------------------------------------------------

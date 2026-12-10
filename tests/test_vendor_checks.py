@@ -540,3 +540,62 @@ def test_the_applicants_page_lays_out_the_steps(client, app, dbq, claude):
     page = client.get("/my/vendor-application").get_data(as_text=True)
     now = re.search(r'<li class="j-now" aria-current="step">.*?<strong>([^<]+)</strong>', page, re.S).group(1)
     assert now == "Onboarding call" and "Join your onboarding call" in page
+
+
+# --- Tracker and AI check report -------------------------------------------------------------------------------
+
+def test_the_tracker_and_the_ai_report_show_what_happened(client, app, dbq, claude, sign_in):
+    a, docs, _, _ = apply_and_check(client, app, dbq, claude, {
+        "Background check": {**GOOD["Background check"], "result": "findings", "other_findings": True},
+        "Resume": reading(confidence=0.5)})
+    assert a["status"] == "manual_review"
+    bg = dbq.fetch_one("SELECT check_details FROM vendor_application_documents WHERE vendor_application_id = :a "
+                       "AND doc_type = 'background_check'", a=a["id"])["check_details"]
+    assert bg["result"] == "in_review" and bg["duration_ms"] >= 0 and bg["threshold"] == 0.8 and bg["result_reason"]
+
+    sign_in("ops@example.test")
+    board = client.get("/vendor-applications/tracker").get_data(as_text=True)
+    assert f"{a['first_name']} {a['last_name']}" in board and "With Vendor Relations" in board and "Needs a look" in board
+
+    report = client.get("/vendor-applications/ai-checks?days=7").get_data(as_text=True)
+    assert "Documents read by Claude" in report and "Check log" in report and "Most common reasons" in report
+    assert "The report lists findings that need a decision" in report
+    assert "wasn&#39;t sure of its reading (50%)" in report or "wasn't sure of its reading (50%)" in report
+    assert "$" in report                                   # estimated cost from the token counts
+
+    detail = client.get(f"/vendor-applications/{a['id']}").get_data(as_text=True)
+    assert "Automatic checks report" in detail and "Read by Claude" in detail
+    assert "Confidence 50% (needs 80%: too low, so it went to review)" in detail
+    assert "Last automatic decision" in detail and "Manual review" in detail
+
+
+def test_staff_overrides_and_queue_retries_show_in_the_report(client, app, dbq, claude, sign_in, monkeypatch):
+    a, docs, _, _ = apply_and_check(client, app, dbq, claude, {"W-9": {**GOOD["W-9"], "signed": False}})
+    w9 = next(d for d in docs if d["doc_type"] == "w9")
+    sign_in("ops@example.test")
+    path = f"/vendor-applications/{a['id']}"
+    csrf = re.search(r'name="csrf_token" value="([^"]+)"', client.get(path).get_data(as_text=True)).group(1)
+    client.post(f"{path}/documents/{w9['id']}/decide", data={"decision": "passed", "note": "Signed on page 2.",
+                                                             "csrf_token": csrf})
+    detail = client.get(path).get_data(as_text=True)
+    assert "changed by" in detail and "differently from Claude" in detail
+    report = client.get("/vendor-applications/ai-checks?days=all").get_data(as_text=True)
+    assert "overridden" in report
+
+    # A check that can't run (no key) waits in the queue; staff can send it again
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    client.post(f"{path}/documents/{w9['id']}/check-again", data={"csrf_token": csrf})
+    run_checks(app)
+    report = client.get("/vendor-applications/ai-checks").get_data(as_text=True)
+    assert "ANTHROPIC_API_KEY is not set" in report and "Will try again" in report
+    job = dbq.fetch_one("SELECT id FROM outbox_jobs WHERE operation = 'vendor_document_check' AND entity_id = :d "
+                        "AND status = 'failed' ORDER BY id DESC LIMIT 1", d=w9["id"])
+    r = client.post(f"/vendor-applications/ai-checks/jobs/{job['id']}/retry", data={"csrf_token": csrf})
+    assert r.status_code == 302
+    assert dbq.fetch_value("SELECT status FROM outbox_jobs WHERE id = :j", j=job["id"]) == "pending"
+
+
+def test_customer_service_cant_see_the_recruiting_pages(client, sign_in):
+    sign_in("cs@example.test")
+    assert client.get("/vendor-applications/tracker").status_code == 403
+    assert client.get("/vendor-applications/ai-checks").status_code == 403

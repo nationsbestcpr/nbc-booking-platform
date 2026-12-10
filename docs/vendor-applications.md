@@ -121,6 +121,29 @@ belongs to one fixed stage, which decides what the applicant can do:
 A switched-off custom status can't be chosen any more (the database refuses
 it); applications already in it keep it.
 
+## Tracking applicants and the AI checks (permission `vendor_application.view`)
+
+* **Recruiting → Applicant tracker** (`/vendor-applications/tracker`): every application on
+  a board, one column per stage, longest in its status first, each card with the
+  document results and "Needs a look" when it's with Vendor Relations, has a document
+  for review, has waited on the applicant 7+ days, or is still being checked after a day.
+* **Recruiting → AI check report** (`/vendor-applications/ai-checks`, 7 days / 30 days /
+  all time): the set-up (key on or off, model, threshold, auto-decline, age limit);
+  documents read, decided automatically, passed, sent back, sent to review, average
+  confidence, readings below the threshold, staff decisions that agreed with Claude,
+  tokens and estimated cost (published prices per million tokens in
+  `vendor_checks.PRICES`), average time per check; a table by document type; the most
+  common reasons; the check queue (waiting, will try again, stopped, with the last
+  error and Retry now for `vendor_application.manage`); and a log of each check.
+* **Each application** has an **Automatic checks report**: counts, the last automatic
+  decision and why, documents decided by hand (and how many differently from Claude),
+  model, tokens, time and cost, and any check waiting or failing. Each document shows
+  Claude's own result (kept when staff change it), its confidence against the threshold,
+  why the rules decided, and what Claude read.
+
+Each check stores, beside the fields Claude read: `model`, `input_tokens`,
+`output_tokens`, `duration_ms`, `threshold`, `result`, `result_reason`, `disqualifying`.
+
 ## Staff (permission `vendor_application.manage`: operations, managers)
 
 On an application: change the status (choose from the list; a note saying
