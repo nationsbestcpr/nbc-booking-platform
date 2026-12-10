@@ -219,3 +219,12 @@ INSERT INTO app_settings (key, value, description) VALUES
    'Hour (US Eastern) after which the day''s "new classes open for you" notice is queued to GHL for each instructor.'),
   ('bids_notice_last_on', 'null',
    'Set by the worker: the Eastern date of the last "new classes open for you" run.');
+
+-- Vendor applications (0015).
+INSERT INTO permissions (code, area, description, own_records_only) VALUES
+  ('vendor_application.view', 'Recruiting', 'See vendor instructor applications and open their uploaded documents', false);
+INSERT INTO role_permissions (role_code, permission_code)
+SELECT r, 'vendor_application.view' FROM (VALUES ('operations'), ('manager')) AS v (r);
+INSERT INTO app_settings (key, value, description) VALUES
+  ('vendor_intro_video_url', 'null',
+   'The "Becoming an NBC Vendor" video on /become-a-vendor: a YouTube or Vimeo link, or a direct .mp4 file. Empty: applicants read a short overview instead.');

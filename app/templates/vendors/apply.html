@@ -1,0 +1,302 @@
+{% extends "vendors/bare.html" if embed else "base.html" %}
+{% block title %}Become an NBC vendor instructor{% endblock %}
+{% block head_meta %}
+<meta name="description" content="Apply to teach CPR, First Aid and BLS classes with Nation's Best CPR as an independent vendor instructor.">
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor-apply.css') }}">
+<script>document.documentElement.classList.add("js");</script>
+{% endblock %}
+
+{% block content %}
+{% from "vendors/_fields.html" import err, val, picked, text, yesno, upload with context %}
+<div class="wrap vapply{% if embed %} is-embed{% endif %}">
+  <header class="vapply-head">
+    <span class="eyebrow">Teach with Nation's Best CPR</span>
+    <h1 class="title">Become a vendor <span class="accent">instructor</span></h1>
+    <p class="muted">Teach Red Cross CPR, First Aid and BLS classes near you, on your own schedule. The application takes about 15 minutes; we check your documents automatically and get back to you fast.</p>
+  </header>
+
+  {% if errors %}
+  <div class="notice error" role="alert" id="server-errors">
+    Some answers need another look. They're marked below{% if form %}, and any files need attaching again{% endif %}.
+  </div>
+  {% endif %}
+
+  <ol class="stepper" aria-label="Application steps" hidden>
+    {% for label in ['Welcome', 'Your path', 'About you', 'Location', 'Certifications', 'Equipment', 'Documents', 'Goals', 'Review'] %}
+    <li data-step-link="{{ loop.index }}"><span class="dot num">{{ loop.index }}</span><span class="step-name">{{ label }}</span></li>
+    {% endfor %}
+  </ol>
+  <div class="progress" hidden><div class="progress-bar"></div></div>
+  <p class="step-count small muted" aria-live="polite" hidden></p>
+
+  <form class="vapply-form" method="post" action="{{ url_for('vendors.apply_submit') }}" enctype="multipart/form-data" novalidate id="vendor-form">
+    {{ signed_form_input('/become-a-vendor') }}
+    {% if embed %}<input type="hidden" name="embed" value="1">{% endif %}
+    <input type="hidden" name="video_watched" value="{{ val('video_watched') or '0' }}" id="f-video_watched">
+    <input type="hidden" name="source_page" value="{{ val('source_page') }}" id="f-source_page">
+    <div class="hp" aria-hidden="true"><label>Leave this empty <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+
+    {# 1 ------------------------------------------------------------------------------------------------ #}
+    <section class="vstep" data-step="1" aria-labelledby="s1-title">
+      <h2 id="s1-title"><span class="step-tag">Step 1</span> Welcome</h2>
+      {% if video %}
+      <p>Start with this short video. It explains how vendor instructors work with us. <strong>Watch it to the end to continue.</strong></p>
+      <div class="video" data-video="{{ video.kind }}" {% if video.id %}data-video-id="{{ video.id }}"{% endif %}>
+        {% if video.kind == 'file' %}
+        <video controls playsinline preload="metadata" src="{{ video.src }}"></video>
+        {% else %}
+        <div id="intro-player"></div>
+        {% endif %}
+      </div>
+      <p class="small muted video-state" aria-live="polite">Watch to the end to unlock the next step.</p>
+      {% else %}
+      <div class="overview">
+        <h3>How vendor instructors work with us</h3>
+        <ul class="ticks">
+          <li><strong>You teach, we fill the seats.</strong> We book the students, handle payment and send you the class list.</li>
+          <li><strong>You choose your classes.</strong> Open classes within 2 hours of you show in your instructor portal; request the ones you want.</li>
+          <li><strong>You bring the gear.</strong> 4 adult manikins, 4 infant manikins, 4 AED trainers and 4 limb trainers (or pool noodles).</li>
+          <li><strong>You're independent.</strong> Vendors are paid per class as 1099 contractors.</li>
+        </ul>
+      </div>
+      {% endif %}
+      <div class="need">
+        <h3>Have these ready</h3>
+        <ul class="ticks small">
+          <li>Your instructor certificate(s) and their expiration dates</li>
+          <li>Your resume and driver's license</li>
+          <li>A background check with a sex offender registry search</li>
+          <li>A completed, signed W-9</li>
+          <li>One photo of all your training equipment laid out together</li>
+        </ul>
+      </div>
+    </section>
+
+    {# 2 ------------------------------------------------------------------------------------------------ #}
+    <section class="vstep" data-step="2" aria-labelledby="s2-title">
+      <h2 id="s2-title"><span class="step-tag">Step 2</span> Your path</h2>
+      <fieldset class="field" data-required-group="path">
+        <legend>How would you like to work with us?</legend>
+        <div class="choice-tiles big">
+          {% for value, label, blurb in paths %}
+          <label class="tile"><input type="radio" name="path" value="{{ value }}"{{ picked('path', value) }}>
+            <strong>{{ label }}</strong><span>{{ blurb }}</span></label>
+          {% endfor %}
+        </div>
+        {{ err('path') }}
+      </fieldset>
+    </section>
+
+    {# 3 ------------------------------------------------------------------------------------------------ #}
+    <section class="vstep" data-step="3" aria-labelledby="s3-title">
+      <h2 id="s3-title"><span class="step-tag">Step 3</span> About you</h2>
+      <div class="row-2">
+        {{ text('first_name', 'First name', autocomplete='given-name', maxlength=80) }}
+        {{ text('last_name', 'Last name', autocomplete='family-name', maxlength=80) }}
+      </div>
+      <div class="row-2">
+        {{ text('email', 'Email', type='email', autocomplete='email', hint='We send every update here.') }}
+        {{ text('phone', 'Mobile phone', type='tel', autocomplete='tel', inputmode='tel', maxlength=40) }}
+      </div>
+      <div class="field">
+        <label for="f-heard_from">How did you hear about us?</label>
+        <select id="f-heard_from" name="heard_from" required aria-describedby="err-heard_from">
+          <option value="">Choose one</option>
+          {% for h in heard_from %}<option{{ ' selected' if val('heard_from') == h }}>{{ h }}</option>{% endfor %}
+        </select>
+        {{ err('heard_from') }}
+      </div>
+      <div data-show-if="heard_from=Referral">
+        {{ text('referred_by', 'Who referred you?', autocomplete='off', maxlength=120, hint="We'd like to thank them.") }}
+      </div>
+    </section>
+
+    {# 4 ------------------------------------------------------------------------------------------------ #}
+    <section class="vstep" data-step="4" aria-labelledby="s4-title">
+      <h2 id="s4-title"><span class="step-tag">Step 4</span> Where you'll teach from</h2>
+      <p class="muted">We use your address to find the NBC class locations within a 2-hour drive of you.</p>
+      {{ text('address_line1', 'Street address', autocomplete='address-line1') }}
+      {{ text('address_line2', 'Apartment, suite, etc.', autocomplete='address-line2', required=False) }}
+      <div class="row-3">
+        {{ text('city', 'City', autocomplete='address-level2', maxlength=100) }}
+        <div class="field">
+          <label for="f-state_code">State</label>
+          <select id="f-state_code" name="state_code" required autocomplete="address-level1" aria-describedby="err-state_code">
+            <option value="">State</option>
+            {% for s in states %}<option{{ ' selected' if val('state_code') == s }}>{{ s }}</option>{% endfor %}
+          </select>
+          {{ err('state_code') }}
+        </div>
+        {{ text('postal_code', 'ZIP code', autocomplete='postal-code', inputmode='numeric', maxlength=10) }}
+      </div>
+      {{ yesno('will_drive_two_hours', 'Will you drive up to 2 hours to teach a class?',
+               hint='Classes are paid per class: there is no extra pay for mileage, tolls or parking.',
+               yes='Yes, up to 2 hours', no="No, that's too far") }}
+      <p class="notice warn" data-show-if="will_drive_two_hours=no">Vendors need to reach at least one NBC location within 2 hours. You can still apply; if there's a location close enough to you, we'll be in touch.</p>
+    </section>
+
+    {# 5 ------------------------------------------------------------------------------------------------ #}
+    <section class="vstep" data-step="5" aria-labelledby="s5-title">
+      <h2 id="s5-title"><span class="step-tag">Step 5</span> Your certifications</h2>
+      <fieldset class="field" data-required-group="instructor_stage">
+        <legend>Where are you as an instructor?</legend>
+        <div class="choice-tiles">
+          {% for value, label in stages %}
+          <label class="tile"><input type="radio" name="instructor_stage" value="{{ value }}"{{ picked('instructor_stage', value) }}><strong>{{ label }}</strong></label>
+          {% endfor %}
+        </div>
+        {{ err('instructor_stage') }}
+      </fieldset>
+
+      <p class="notice ok" data-show-if="instructor_stage=not_certified">No problem. We'll email you the steps to become a Red Cross instructor. Carry on with the rest of the application.</p>
+
+      <div data-show-if="instructor_stage!=not_certified" class="stack-lg">
+        <fieldset class="field" data-required-group="certifying_orgs">
+          <legend>Which organization(s) are you certified to teach through?</legend>
+          <span class="hint">Choose all that apply.</span>
+          <div class="choice-tiles three">
+            {% for code, name in orgs %}
+            <label class="tile"><input type="checkbox" name="certifying_orgs" value="{{ code }}"{{ picked('certifying_orgs', code) }}><strong>{{ code }}</strong><span>{{ name }}</span></label>
+            {% endfor %}
+          </div>
+          {{ err('certifying_orgs') }}
+        </fieldset>
+
+        <p class="notice warn" data-show-if="certifying_orgs!~ARC" data-needs="certifying_orgs">Not Red Cross certified yet? AHA and HSI instructors can bridge to the Red Cross with a free virtual Bridge Course. We'll send you the details.</p>
+
+        <fieldset class="field" data-required-group="courses">
+          <legend>Which courses are you certified to teach?</legend>
+          {% for group, items in courses %}
+          <div class="chip-group"><span class="chip-label">{{ group }}</span>
+            <div class="chips">{% for c in items %}<label class="chip"><input type="checkbox" name="courses" value="{{ c }}"{{ picked('courses', c) }}><span>{{ c }}</span></label>{% endfor %}</div>
+          </div>
+          {% endfor %}
+          {{ err('courses') }}
+        </fieldset>
+
+        {% for code, name in orgs %}
+        <div class="org-panel" data-show-if="certifying_orgs~{{ code }}">
+          <h3>{{ name }} certificates</h3>
+          {% if code == 'ARC' %}
+          {{ text('red_cross_login_email', 'Red Cross Learning Center login email', type='email', autocomplete='email', hint='The email you sign in to the Red Cross Learning Center with, so we can find your records.') }}
+          {% endif %}
+          <p class="hint">Upload at least one instructor certificate, with the expiration date printed on it.</p>
+          {% for key, org, label in cert_slots if org == code %}
+          <div class="cert-row">
+            {{ upload('cert_' ~ key, label, required=False, max_files=3) }}
+            <div class="field">
+              <label for="f-cert_{{ key }}_expires">Expires</label>
+              <input type="date" id="f-cert_{{ key }}_expires" name="cert_{{ key }}_expires" value="{{ val('cert_' ~ key ~ '_expires') }}" min="{{ today }}" aria-describedby="err-cert_{{ key }}_expires">
+              {{ err('cert_' ~ key ~ '_expires') }}
+            </div>
+          </div>
+          {% endfor %}
+          {% if code in ('ARC', 'AHA') %}
+          {{ yesno(code|lower ~ '_2025_update', 'Have you completed the ' ~ code ~ ' 2025 update?') }}
+          <div data-show-if="{{ code|lower }}_2025_update=yes">
+            {{ upload('update_' ~ code|lower, code ~ ' 2025 update certificate', required=False, max_files=3) }}
+          </div>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    {# 6 ------------------------------------------------------------------------------------------------ #}
+    <section class="vstep" data-step="6" aria-labelledby="s6-title">
+      <h2 id="s6-title"><span class="step-tag">Step 6</span> Your equipment</h2>
+      <p class="muted">Vendors bring their own training equipment: at least <strong>{{ need_each }} of each</strong> of the first four items.</p>
+      <div class="counters">
+        {% for name, label, required in equipment %}
+        <div class="field counter{% if not required %} optional{% endif %}" data-counter{% if required %} data-need="{{ need_each }}"{% endif %}>
+          <label for="f-{{ name }}">{{ label }}{% if not required %} <span class="opt">optional</span>{% endif %}</label>
+          <div class="counter-box">
+            <button type="button" class="step-btn" data-delta="-1" aria-label="One fewer {{ label|lower }}">−</button>
+            <input type="number" id="f-{{ name }}" name="{{ name }}" value="{{ val(name) }}" min="0" max="99" inputmode="numeric" {% if required %}required{% endif %} aria-describedby="err-{{ name }}">
+            <button type="button" class="step-btn" data-delta="1" aria-label="One more {{ label|lower }}">+</button>
+          </div>
+          {% if required %}<span class="need-badge small" aria-live="polite"></span>{% endif %}
+          {{ err(name) }}
+        </div>
+        {% endfor %}
+      </div>
+      <div class="row-2">
+        {{ yesno('has_laptop_hdmi', 'Laptop with an HDMI cable or adapter?') }}
+        {{ yesno('has_printer', 'Printer?') }}
+      </div>
+      {{ upload('doc_equipment_photo', 'One photo of all your equipment',
+                hint='Lay everything out together and take ONE photo: every manikin, AED trainer and limb trainer visible, out of their bags. One clear photo avoids delays.',
+                images_only=True, capture=True) }}
+      <div class="photo-preview" hidden><img alt="Your equipment photo"></div>
+    </section>
+
+    {# 7 ------------------------------------------------------------------------------------------------ #}
+    <section class="vstep" data-step="7" aria-labelledby="s7-title">
+      <h2 id="s7-title"><span class="step-tag">Step 7</span> Your documents</h2>
+      <p class="muted">Each document has its own slot. We check them as soon as you send the application.</p>
+      {{ upload('doc_resume', 'Resume', max_files=5) }}
+      {{ upload('doc_drivers_license', "Driver's license", hint='A clear photo of the front, not expired. The name must match this application.', max_files=2, capture=True) }}
+      {{ upload('doc_background_check', 'Background check with sex offender registry search',
+                hint='A report dated within the last year that includes a national sex offender registry search.', max_files=5) }}
+      <details class="help">
+        <summary>Don't have a background check yet?</summary>
+        <p>You can buy one from SentryLink: <a href="https://www.sentrylink.com/web/criminal-check.action" target="_blank" rel="noopener">sentrylink.com <span class="sr-only">(opens in a new tab)</span></a>. Choose a report that includes the national sex offender registry search, then upload the PDF here.</p>
+      </details>
+      {{ upload('doc_w9', 'W-9, completed and signed', max_files=5) }}
+      <details class="help">
+        <summary>Need a W-9 form?</summary>
+        <p>Download the fillable W-9 from the IRS: <a href="https://www.irs.gov/pub/irs-pdf/fw9.pdf" target="_blank" rel="noopener">irs.gov/pub/irs-pdf/fw9.pdf <span class="sr-only">(opens in a new tab)</span></a>. Fill it in, sign it, save it as a PDF and upload it here.</p>
+      </details>
+      {{ upload('doc_liability_insurance', 'Liability insurance', hint='General liability (not auto). Recommended, not required.', required=False, max_files=5) }}
+    </section>
+
+    {# 8 ------------------------------------------------------------------------------------------------ #}
+    <section class="vstep" data-step="8" aria-labelledby="s8-title">
+      <h2 id="s8-title"><span class="step-tag">Step 8</span> Your goals</h2>
+      <fieldset class="field" data-required-group="long_term_goal">
+        <legend>What's your long-term goal with teaching CPR?</legend>
+        <div class="choice-tiles">
+          {% for g in goals %}<label class="tile"><input type="radio" name="long_term_goal" value="{{ g }}"{{ picked('long_term_goal', g) }}><strong>{{ g }}</strong></label>{% endfor %}
+        </div>
+        {{ err('long_term_goal') }}
+      </fieldset>
+      <fieldset class="field" data-required-group="support_wanted">
+        <legend>How can we best support you?</legend>
+        <span class="hint">Choose all that apply.</span>
+        <div class="chips">{% for s in support %}<label class="chip"><input type="checkbox" name="support_wanted" value="{{ s }}"{{ picked('support_wanted', s) }}><span>{{ s }}</span></label>{% endfor %}</div>
+        {{ err('support_wanted') }}
+      </fieldset>
+      <div class="field">
+        <label for="f-background">Tell us about your background: what made you become an instructor, and your teaching experience</label>
+        <textarea id="f-background" name="background" rows="6" maxlength="4000" required minlength="20" aria-describedby="err-background count-background">{{ val('background') }}</textarea>
+        <span class="hint num" id="count-background" data-count-for="f-background">0 / 4000</span>
+        {{ err('background') }}
+      </div>
+    </section>
+
+    {# 9 ------------------------------------------------------------------------------------------------ #}
+    <section class="vstep" data-step="9" aria-labelledby="s9-title">
+      <h2 id="s9-title"><span class="step-tag">Step 9</span> Review and send</h2>
+      <p class="muted">Check your answers. Use Edit to change anything.</p>
+      <div class="review" id="review" aria-live="polite"></div>
+      <label class="check attest"><input type="checkbox" name="attest" value="yes"{{ picked('attest', 'yes') }} required aria-describedby="err-attest">
+        <span>Everything in this application is true, and Nation's Best CPR may verify my documents, certifications and background check.</span></label>
+      {{ err('attest') }}
+      <div class="upload-progress" hidden>
+        <div class="progress"><div class="progress-bar"></div></div>
+        <p class="small muted" aria-live="polite">Sending…</p>
+      </div>
+    </section>
+
+    <div class="vnav">
+      <button type="button" class="pill light-border plain" data-back hidden>← Back</button>
+      <span class="saved small muted" aria-live="polite"></span>
+      <button type="button" class="pill red" data-next hidden>Continue <span class="arrow" aria-hidden="true">→</span></button>
+      <button type="submit" class="pill red" data-submit>Send my application <span class="arrow" aria-hidden="true">→</span></button>
+    </div>
+  </form>
+
+  <p class="small muted vapply-help">Questions? Vendor Relations: <a href="tel:+1{{ contact.phone|replace('-', '') }}">{{ contact.phone }}</a> (call or text) · <a href="mailto:{{ contact.email }}">{{ contact.email }}</a> · {{ contact.hours }}.</p>
+</div>
+<script src="{{ url_for('static', filename='vendor-apply.js') }}" defer></script>
+{% endblock %}

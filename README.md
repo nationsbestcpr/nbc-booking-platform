@@ -25,6 +25,7 @@ app/                 Flask app
     admin.py         /admin: the Superadmin's user management (overview, users, add a person, roles)
     admin_keys.py    /admin/api-keys: keys for the NBC Ops Hub, and the API access list
     api.py           /api/v1: the desk's work for the NBC Ops Hub (docs/api.md)
+    vendors.py       /become-a-vendor (the vendor instructor application, embeddable) and /vendor-applications
     console.py       /console: where staff are told their desk is; the old desk as a Superadmin fallback
     webhooks.py      /webhooks/stripe, /webhooks/ghl (stubs until phases 3 and 4)
     health.py        /healthz

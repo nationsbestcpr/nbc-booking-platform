@@ -855,5 +855,46 @@ SELECT pg_temp.expect_error($q$INSERT INTO payment_disputes (stripe_dispute_id, 
                                VALUES ('dp_1', 100, 'needs_response', false, '{}'), ('dp_1', 100, 'needs_response', false, '{}')$q$,
   '23505', 'a Stripe dispute is kept once');
 
+-- 0015: vendor applications.
+CREATE TEMP TABLE va15 AS
+WITH a AS (
+  INSERT INTO vendor_applications (reference, path, first_name, last_name, email, phone, heard_from, address_line1,
+                                   city, state_code, postal_code, will_drive_two_hours, instructor_stage,
+                                   certifying_orgs, red_cross_login_email, adult_manikins, infant_manikins,
+                                   aed_trainers, limb_trainers, has_laptop_hdmi, has_printer, long_term_goal,
+                                   background, attested_at)
+  VALUES ('VA-TEST01', 'vendor', 'Pat', 'Lee', 'pat@example.test', '(804) 555-0100', 'Indeed Job Post',
+          '1 Main St', 'Richmond', 'VA', '23220', true, 'full_time', ARRAY['ARC'], 'pat@example.test',
+          4, 4, 4, 4, true, true, 'Subcontracting', 'Ten years of teaching.', now())
+  RETURNING id)
+SELECT id FROM a;
+SELECT pg_temp.check((SELECT status = 'applied' AND associate_status = 'not_selected'
+                        FROM vendor_applications WHERE reference = 'VA-TEST01'),
+  'a new vendor application starts as applied, with no Associate application');
+SELECT pg_temp.expect_error($q$UPDATE vendor_applications SET red_cross_login_email = NULL WHERE reference = 'VA-TEST01'$q$,
+  '23514', 'a Red Cross applicant gives their Red Cross login email');
+SELECT pg_temp.expect_error($q$UPDATE vendor_applications SET associate_status = 'application_sent' WHERE reference = 'VA-TEST01'$q$,
+  '23514', 'only a Vendor + Associate applicant has an Associate status');
+SELECT pg_temp.expect_error($q$UPDATE vendor_applications SET certifying_orgs = ARRAY['NSC'] WHERE reference = 'VA-TEST01'$q$,
+  '23514', 'certifying organizations are ARC, AHA or HSI');
+SELECT pg_temp.expect_error($q$UPDATE vendor_applications SET adult_manikins = -1 WHERE reference = 'VA-TEST01'$q$,
+  '23514', 'equipment counts are never negative');
+SELECT pg_temp.expect_error($q$INSERT INTO vendor_application_documents (vendor_application_id, doc_type, file_name,
+                                 content_type, size_bytes, sha256, data)
+                               SELECT id, 'instructor_cert', 'cert.pdf', 'application/pdf', 3, repeat('a', 64), 'abc'::bytea FROM va15$q$,
+  '23514', 'an instructor certificate says which certificate it is');
+SELECT pg_temp.expect_error($q$INSERT INTO vendor_application_documents (vendor_application_id, doc_type, file_name,
+                                 content_type, size_bytes, sha256, data)
+                               SELECT id, 'resume', 'cv.docx', 'application/msword', 3, repeat('a', 64), 'abc'::bytea FROM va15$q$,
+  '23514', 'uploads are PDFs or images only');
+SELECT pg_temp.expect_error($q$INSERT INTO vendor_application_documents (vendor_application_id, doc_type, file_name,
+                                 content_type, size_bytes, sha256, data, check_status)
+                               SELECT id, 'resume', 'cv.pdf', 'application/pdf', 3, repeat('a', 64), 'abc'::bytea, 'passed' FROM va15$q$,
+  '23514', 'a checked document records when it was checked');
+SELECT pg_temp.check(user_has_permission((SELECT id FROM user_accounts WHERE email = 'ops@example.test'), 'vendor_application.view')
+                     AND NOT EXISTS (SELECT 1 FROM role_permissions WHERE role_code = 'customer_service'
+                                       AND permission_code = 'vendor_application.view'),
+  'operations sees vendor applications; customer service doesn''t');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

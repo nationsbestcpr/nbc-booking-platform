@@ -1,0 +1,24 @@
+{% extends "vendors/bare.html" if embed else "base.html" %}
+{% block title %}Application received{% endblock %}
+{% block head_meta %}<link rel="stylesheet" href="{{ url_for('static', filename='vendor-apply.css') }}">{% endblock %}
+{% block content %}
+<div class="wrap vdone">
+  <span class="eyebrow">Application received</span>
+  <h1 class="title">Thank you for <span class="accent">applying</span></h1>
+  {% if ref %}<p>Your reference: <span class="ref num">{{ ref }}</span></p>{% endif %}
+  <div class="panel">
+    <h2>What happens next</h2>
+    <ol>
+      <li>We check your documents automatically. If anything needs fixing, we email you which document and why, with a link to upload it again.</li>
+      <li>Once everything checks out, we email you a link to book your onboarding call with Vendor Relations.</li>
+      <li>On the call, you sign the vendor agreement and handbook acknowledgment. Then you get your welcome email, the scheduling tutorial and access to open classes.</li>
+    </ol>
+  </div>
+  <p class="muted">Questions? Vendor Relations: <a href="tel:+1{{ contact.phone|replace('-', '') }}">{{ contact.phone }}</a> (call or text) · <a href="mailto:{{ contact.email }}">{{ contact.email }}</a> · {{ contact.hours }}.</p>
+</div>
+<script>
+  (function () { if (window.parent !== window) { try {
+    window.parent.postMessage({ type: "nbc-vendor-form-height", height: Math.ceil(document.body.getBoundingClientRect().height) }, "*");
+    window.parent.postMessage({ type: "nbc-vendor-form-scroll" }, "*"); } catch (e) {} } })();
+</script>
+{% endblock %}

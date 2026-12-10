@@ -27,7 +27,7 @@ def create_app(overrides: dict | None = None) -> Flask:
     cli.init_app(app)
 
     from .blueprints import (account, admin, admin_cutover, admin_integrations, admin_keys, api_feeds, api_replacing, admin_records, admin_setup,  # noqa: F401
-                             api, book, console, health, me, public, seo, teach, waiting, webhooks)
+                             api, book, console, health, me, public, seo, teach, vendors, waiting, webhooks)
 
     seo.init_app(app)                      # address parts (/richmond-va/bls/...) before any rule uses them
 
@@ -42,6 +42,7 @@ def create_app(overrides: dict | None = None) -> Flask:
     app.register_blueprint(admin.bp)
     app.register_blueprint(console.bp)
     app.register_blueprint(api.bp)
+    app.register_blueprint(vendors.bp)
     app.register_blueprint(seo.bp)
 
     def error_page(code: int, title: str, message: str):
@@ -51,6 +52,9 @@ def create_app(overrides: dict | None = None) -> Flask:
                                                           getattr(e, "description", "") or "Go back and try again."))
     app.register_error_handler(403, lambda e: error_page(403, "You don't have access to this page",
                                                           "Ask an admin to give your account the role this page needs."))
+    app.register_error_handler(413, lambda e: error_page(413, "Those files are too big together",
+                                                          "Each file can be up to 10 MB. Take smaller photos or "
+                                                          "save smaller PDFs, then try again."))
     app.register_error_handler(404, lambda e: error_page(404, "Page not found",
                                                           "The class may have moved or finished. See the classes on sale."))
 

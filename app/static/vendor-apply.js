@@ -1,0 +1,499 @@
+/* The vendor application: one step at a time, checks as you go, answers kept on this device,
+   uploads with a progress bar. Without this script every step shows at once and the form posts as usual. */
+(function () {
+  "use strict";
+  var form = document.getElementById("vendor-form");
+  if (!form) return;
+  var steps = Array.prototype.slice.call(form.querySelectorAll(".vstep"));
+  var total = steps.length;
+  var stepper = document.querySelector(".stepper");
+  var stepLinks = stepper ? Array.prototype.slice.call(stepper.querySelectorAll("li")) : [];
+  var bar = document.querySelector(".vapply > .progress .progress-bar");
+  var counter = document.querySelector(".step-count");
+  var nav = form.querySelector(".vnav");
+  var back = form.querySelector("[data-back]");
+  var next = form.querySelector("[data-next]");
+  var submit = form.querySelector("[data-submit]");
+  var savedNote = form.querySelector(".saved");
+  var DRAFT_KEY = "nbc-vendor-application";
+  var MAX_BYTES = 10 * 1024 * 1024;
+  var current = 1, furthest = 1, videoGate = null;
+
+  [stepper, document.querySelector(".vapply > .progress"), counter, next, back].forEach(function (el) {
+    if (el) el.hidden = false;
+  });
+  var names = stepLinks.map(function (li) { return li.querySelector(".step-name").textContent; });
+
+  /* ---------- Embedded in an iframe: tell the page how tall we are ---------- */
+  var embedded = window.parent !== window;
+  function postHeight() {
+    if (!embedded) return;
+    try { window.parent.postMessage({ type: "nbc-vendor-form-height", height: Math.ceil(document.body.getBoundingClientRect().height) }, "*"); }
+    catch (e) {}
+  }
+  if (embedded) {
+    if (window.ResizeObserver) new ResizeObserver(postHeight).observe(document.body);
+    window.addEventListener("load", postHeight);
+  }
+  var source = document.getElementById("f-source_page");
+  if (source && !source.value) {
+    try { source.value = embedded ? document.referrer : window.location.href; } catch (e) {}
+  }
+
+  /* ---------- Show-if rules: name=value, name!=value, name~value (a box ticked), name!~value ---------- */
+  var rules = Array.prototype.slice.call(form.querySelectorAll("[data-show-if]"));
+  function valuesOf(name) {
+    var els = form.elements[name];
+    if (!els) return [];
+    if (els.length === undefined || els.tagName === "SELECT") els = [els];
+    var out = [];
+    Array.prototype.forEach.call(els, function (el) {
+      if ((el.type === "radio" || el.type === "checkbox")) { if (el.checked && !el.disabled) out.push(el.value); }
+      else if (el.value) out.push(el.value);
+    });
+    return out;
+  }
+  function ruleMatches(rule) {
+    var m = rule.match(/^(\w+)(!?[=~])(.*)$/);
+    if (!m) return true;
+    var vals = valuesOf(m[1]), op = m[2], want = m[3];
+    if (op === "=") return vals.indexOf(want) >= 0;
+    if (op === "!=") return vals.length > 0 && vals.indexOf(want) < 0;
+    if (op === "~") return vals.indexOf(want) >= 0;
+    return vals.indexOf(want) < 0;                         // !~
+  }
+  function applyRules() {
+    rules.forEach(function (el) {
+      var show = ruleMatches(el.getAttribute("data-show-if"));
+      var needs = el.getAttribute("data-needs");
+      if (needs && valuesOf(needs).length === 0) show = false;
+      el.hidden = !show;
+    });
+    // Answers inside something hidden aren't sent (and aren't required).
+    Array.prototype.forEach.call(form.querySelectorAll("input, select, textarea"), function (el) {
+      if (el.type === "hidden" || el.name === "website") return;
+      var hiddenBy = el.closest("[data-show-if][hidden]");
+      el.disabled = !!hiddenBy;
+    });
+    postHeight();
+  }
+
+  /* ---------- Errors ---------- */
+  function errorBox(name) { return document.getElementById("err-" + name); }
+  function setError(name, message) {
+    var box = errorBox(name);
+    if (box) { box.textContent = message || ""; box.hidden = !message; }
+    var field = form.querySelector("#f-" + CSS.escape(name));
+    if (field) { if (message) field.setAttribute("aria-invalid", "true"); else field.removeAttribute("aria-invalid"); }
+  }
+  function clearErrors(step) {
+    Array.prototype.forEach.call(step.querySelectorAll(".error"), function (b) { b.hidden = true; b.textContent = ""; });
+    Array.prototype.forEach.call(step.querySelectorAll("[aria-invalid]"), function (f) { f.removeAttribute("aria-invalid"); });
+  }
+  function stepOf(name) {
+    var box = errorBox(name) || form.querySelector("[name='" + name + "']");
+    var s = box && box.closest(".vstep");
+    return s ? parseInt(s.getAttribute("data-step"), 10) : null;
+  }
+
+  /* ---------- Checking one step ---------- */
+  function visible(el) { return !el.disabled && !el.closest("[hidden]"); }
+  function checkStep(n) {
+    var step = steps[n - 1], problems = [];
+    clearErrors(step);
+    function fail(name, message) { problems.push(name); setError(name, message); }
+
+    if (n === 1 && videoGate && !videoGate.done) fail("video", "");
+    Array.prototype.forEach.call(step.querySelectorAll("input[required], select[required], textarea[required]"), function (el) {
+      if (!visible(el) || el.type === "checkbox" && el.name === "attest") return;
+      var v = (el.value || "").trim();
+      if (!v) return fail(el.name, messageFor(el));
+      if (el.type === "email" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) return fail(el.name, "Enter an email address like name@example.com.");
+      if (el.type === "tel" && v.replace(/\D/g, "").length < 10) return fail(el.name, "Enter a phone number with area code.");
+      if (el.name === "postal_code" && !/^\d{5}(-\d{4})?$/.test(v)) return fail(el.name, "Enter a 5-digit ZIP code.");
+      if (el.type === "number" && (!/^\d+$/.test(v) || +v > 99)) return fail(el.name, "Enter a number from 0 to 99.");
+      if (el.tagName === "TEXTAREA" && v.length < 20) return fail(el.name, "Tell us a little more (a few sentences).");
+    });
+    Array.prototype.forEach.call(step.querySelectorAll("[data-required-group]"), function (group) {
+      if (!visible(group) || group.closest("[hidden]")) return;
+      var name = group.getAttribute("data-required-group");
+      if (!valuesOf(name).length) fail(name, groupMessage(name));
+    });
+    Array.prototype.forEach.call(step.querySelectorAll("input[type=file]"), function (input) {
+      if (!visible(input)) return;
+      if (input.hasAttribute("data-required-file") && !input.files.length) fail(input.name, "Attach this document.");
+    });
+    if (n === 5) checkCertificates(fail);
+    if (n === 9) {
+      var attest = form.elements.attest;
+      if (!attest.checked) fail("attest", "Confirm that everything here is true and that we may verify it.");
+    }
+    if (problems.length) {
+      var first = step.querySelector("[aria-invalid='true'], .error:not([hidden])");
+      if (first) first.scrollIntoView({ behavior: "smooth", block: "center" });
+      var f = step.querySelector("[aria-invalid='true']");
+      if (f) f.focus({ preventScroll: true });
+    }
+    markStepper();
+    return problems.length === 0;
+  }
+  function checkCertificates(fail) {
+    if (valuesOf("instructor_stage")[0] === "not_certified") return;
+    valuesOf("certifying_orgs").forEach(function (org) {
+      var panel = form.querySelector("[data-show-if='certifying_orgs~" + org + "']");
+      if (!panel) return;
+      var inputs = panel.querySelectorAll("input[type=file][name^='cert_']"), any = false, firstName = null;
+      Array.prototype.forEach.call(inputs, function (input) {
+        if (!firstName) firstName = input.name;
+        var date = form.elements[input.name + "_expires"];
+        if (input.files.length) {
+          any = true;
+          if (!date.value) fail(date.name, "Enter the expiration date printed on this certificate.");
+          else if (date.min && date.value < date.min) fail(date.name, "This certificate has expired. Upload your current one.");
+        } else if (date && date.value) {
+          fail(input.name, "Attach this certificate, or clear its expiration date.");
+        }
+      });
+      if (!any && firstName) fail(firstName, "Attach at least one instructor certificate.");
+    });
+  }
+  function messageFor(el) {
+    var label = form.querySelector("label[for='" + el.id + "']");
+    var text = label ? label.childNodes[0].textContent.trim() : "this";
+    if (el.tagName === "SELECT") return "Choose " + text.toLowerCase().replace(/\?$/, "") + ".";
+    if (el.type === "number") return "Enter a number. Enter 0 if you have none.";
+    return "Enter " + (/^[A-Z][a-z]/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text) + ".";
+  }
+  function groupMessage(name) {
+    return {
+      path: "Choose Vendor or Vendor + Associate Partner.",
+      instructor_stage: "Tell us where you are as an instructor.",
+      certifying_orgs: "Choose at least one organization.",
+      courses: "Choose the courses you're certified to teach.",
+      long_term_goal: "Choose your long-term goal.",
+      support_wanted: "Choose at least one."
+    }[name] || "Choose an answer.";
+  }
+
+  /* ---------- Moving between steps ---------- */
+  function show(n, focus) {
+    current = Math.max(1, Math.min(total, n));
+    furthest = Math.max(furthest, current);
+    steps.forEach(function (s, i) { s.classList.toggle("active", i === current - 1); });
+    back.hidden = current === 1;
+    next.hidden = current === total;
+    nav.classList.toggle("last", current === total);
+    if (bar) bar.style.width = ((current - 1) / (total - 1) * 100) + "%";
+    if (counter) counter.textContent = "Step " + current + " of " + total + " · " + names[current - 1];
+    if (current === total) buildReview();
+    if (current === 1) next.disabled = !!(videoGate && !videoGate.done);
+    else next.disabled = false;
+    markStepper();
+    try { history.replaceState(null, "", "#step-" + current); } catch (e) {}
+    if (focus !== false) {
+      var h = steps[current - 1].querySelector("h2");
+      h.setAttribute("tabindex", "-1"); h.focus({ preventScroll: true });
+      if (embedded) {
+        try { window.parent.postMessage({ type: "nbc-vendor-form-scroll" }, "*"); } catch (e) {}
+      } else {
+        document.querySelector(".vapply").scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+    postHeight();
+  }
+  function markStepper() {
+    stepLinks.forEach(function (li, i) {
+      var n = i + 1;
+      li.classList.toggle("current", n === current);
+      li.classList.toggle("done", n < furthest && n !== current);
+      li.classList.toggle("has-error", !!steps[i].querySelector(".error:not([hidden])"));
+      if (n === current) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
+    });
+  }
+  next.addEventListener("click", function () { if (checkStep(current)) { show(current + 1); saveDraft(); } });
+  back.addEventListener("click", function () { show(current - 1); });
+  stepLinks.forEach(function (li, i) {
+    li.addEventListener("click", function () { if (i + 1 <= furthest) show(i + 1); });
+  });
+
+  /* ---------- Uploads ---------- */
+  function fmtSize(b) { return b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB"; }
+  var okTypes = /\.(pdf|jpe?g|png|heic|heif|webp)$/i, imageTypes = /\.(jpe?g|png|heic|heif|webp)$/i;
+  function renderFiles(input) {
+    var wrap = input.closest("[data-upload]"), list = wrap.querySelector(".file-list");
+    list.innerHTML = "";
+    Array.prototype.forEach.call(input.files, function (f, i) {
+      var li = document.createElement("li");
+      var name = document.createElement("span"); name.className = "name"; name.textContent = f.name;
+      var size = document.createElement("span"); size.className = "size"; size.textContent = fmtSize(f.size);
+      var rm = document.createElement("button"); rm.type = "button"; rm.textContent = "Remove";
+      rm.setAttribute("aria-label", "Remove " + f.name);
+      rm.addEventListener("click", function () { removeFile(input, i); });
+      li.appendChild(name); li.appendChild(size); li.appendChild(rm); list.appendChild(li);
+    });
+    wrap.classList.toggle("has-files", input.files.length > 0);
+    var again = wrap.querySelector(".reattach"); if (again) again.hidden = input.files.length > 0;
+    if (input.name === "doc_equipment_photo") preview(input);
+    postHeight();
+  }
+  function removeFile(input, index) {
+    if (window.DataTransfer) {
+      var dt = new DataTransfer();
+      Array.prototype.forEach.call(input.files, function (f, i) { if (i !== index) dt.items.add(f); });
+      input.files = dt.files;
+    } else { input.value = ""; }
+    renderFiles(input);
+  }
+  function validateFiles(input) {
+    var max = parseInt(input.getAttribute("data-max-files") || "1", 10);
+    var imagesOnly = input.hasAttribute("data-images-only"), problem = "";
+    if (input.files.length > max) problem = "Attach at most " + max + " file" + (max > 1 ? "s" : "") + " here.";
+    Array.prototype.forEach.call(input.files, function (f) {
+      if (problem) return;
+      if (f.size > MAX_BYTES) problem = f.name + " is over 10 MB. Take a smaller photo or save a smaller PDF.";
+      else if (!(imagesOnly ? imageTypes : okTypes).test(f.name) && !(imagesOnly ? /^image\//.test(f.type) : /^(image\/|application\/pdf)/.test(f.type)))
+        problem = imagesOnly ? f.name + " isn't a photo. Upload a JPG, PNG or HEIC photo." : f.name + " isn't a PDF or a photo.";
+    });
+    if (problem) { input.value = ""; }
+    setError(input.name, problem);
+    renderFiles(input);
+  }
+  function preview(input) {
+    var box = form.querySelector(".photo-preview"), img = box && box.querySelector("img");
+    if (!img) return;
+    var f = input.files[0];
+    if (!f || !/^image\/(jpeg|png|webp|gif)$/.test(f.type)) { box.hidden = true; return; }
+    if (img.src) URL.revokeObjectURL(img.src);
+    img.src = URL.createObjectURL(f); box.hidden = false;
+  }
+  Array.prototype.forEach.call(form.querySelectorAll("input[type=file]"), function (input) {
+    input.addEventListener("change", function () { validateFiles(input); });
+    var drop = input.closest("[data-upload]").querySelector(".drop");
+    ["dragenter", "dragover"].forEach(function (ev) {
+      drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add("over"); });
+    });
+    ["dragleave", "drop"].forEach(function (ev) {
+      drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove("over"); });
+    });
+    drop.addEventListener("drop", function (e) {
+      if (e.dataTransfer && e.dataTransfer.files.length) { input.files = e.dataTransfer.files; validateFiles(input); }
+    });
+  });
+
+  /* ---------- Equipment counters ---------- */
+  Array.prototype.forEach.call(form.querySelectorAll("[data-counter]"), function (box) {
+    var input = box.querySelector("input"), need = parseInt(box.getAttribute("data-need") || "0", 10);
+    var badge = box.querySelector(".need-badge");
+    function update() {
+      if (!need) return;
+      var v = parseInt(input.value, 10);
+      var met = !isNaN(v) && v >= need;
+      box.classList.toggle("met", met);
+      if (badge) badge.textContent = input.value === "" ? "" : met ? "✓ Enough" : "Vendors need at least " + need;
+    }
+    Array.prototype.forEach.call(box.querySelectorAll("[data-delta]"), function (b) {
+      b.addEventListener("click", function () {
+        var v = parseInt(input.value, 10); if (isNaN(v)) v = 0;
+        input.value = Math.max(0, Math.min(99, v + parseInt(b.getAttribute("data-delta"), 10)));
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    });
+    input.addEventListener("input", update); update();
+  });
+
+  /* ---------- Character count ---------- */
+  Array.prototype.forEach.call(form.querySelectorAll("[data-count-for]"), function (c) {
+    var t = document.getElementById(c.getAttribute("data-count-for"));
+    function upd() { c.textContent = t.value.length + " / " + t.maxLength; }
+    t.addEventListener("input", upd); upd();
+  });
+
+  /* ---------- Review ---------- */
+  function label(el) {
+    var l = el.closest(".tile, .chip");
+    if (l) { var s = l.querySelector("strong") || l.querySelector("span"); return s ? s.textContent.trim() : el.value; }
+    if (el.tagName === "SELECT") return el.options[el.selectedIndex] ? el.options[el.selectedIndex].text : "";
+    return el.value;
+  }
+  function buildReview() {
+    var out = document.getElementById("review");
+    out.innerHTML = "";
+    steps.slice(1, total - 1).forEach(function (step) {
+      var n = parseInt(step.getAttribute("data-step"), 10);
+      var block = document.createElement("section"); block.className = "review-block";
+      var head = document.createElement("header");
+      var h = document.createElement("h3"); h.textContent = names[n - 1];
+      var edit = document.createElement("button"); edit.type = "button"; edit.className = "edit-link"; edit.textContent = "Edit";
+      edit.setAttribute("aria-label", "Edit " + names[n - 1]);
+      edit.addEventListener("click", function () { show(n); });
+      head.appendChild(h); head.appendChild(edit); block.appendChild(head);
+      var dl = document.createElement("dl"), rows = {};
+      Array.prototype.forEach.call(step.querySelectorAll("input, select, textarea"), function (el) {
+        if (el.disabled || el.type === "hidden" || el.name === "website" || !el.name) return;
+        var row = el.closest(".cert-row");
+        if (row) {                                   // certificate slots: only the ones filled in
+          var file = row.querySelector("input[type=file]"), date = row.querySelector("input[type=date]");
+          if (!file.files.length && !date.value) return;
+        }
+        var key = fieldTitle(el), value = null;
+        if (el.type === "file") value = Array.prototype.map.call(el.files, function (f) { return f.name; }).join(", ");
+        else if (el.type === "radio" || el.type === "checkbox") { if (el.checked) value = label(el); else { rows[key] = rows[key] || []; return; } }
+        else value = el.tagName === "SELECT" ? label(el) : el.value;
+        rows[key] = rows[key] || [];
+        if (value) rows[key].push(value);
+      });
+      Object.keys(rows).forEach(function (k) {
+        var dt = document.createElement("dt"), dd = document.createElement("dd");
+        dt.textContent = k;
+        if (rows[k].length) dd.textContent = rows[k].join(", ");
+        else { dd.textContent = "—"; }
+        dl.appendChild(dt); dl.appendChild(dd);
+      });
+      block.appendChild(dl); out.appendChild(block);
+    });
+  }
+  function fieldTitle(el) {
+    if (/_expires$/.test(el.name)) {
+      var up0 = el.closest(".cert-row").querySelector("[data-upload] .label");
+      return up0.childNodes[0].textContent.trim() + " · expires";
+    }
+    var fs = el.closest("fieldset"); if (fs && fs.querySelector("legend")) return fs.querySelector("legend").textContent.trim();
+    var up = el.closest("[data-upload]"); if (up) return up.querySelector(".label").childNodes[0].textContent.trim();
+    var l = form.querySelector("label[for='" + el.id + "']");
+    return l ? l.childNodes[0].textContent.trim() : el.name;
+  }
+
+  /* ---------- Draft kept on this device (answers only, never files) ---------- */
+  var saveTimer = null;
+  function saveDraft() {
+    try {
+      var data = {};
+      Array.prototype.forEach.call(form.elements, function (el) {
+        if (!el.name || el.type === "file" || el.type === "hidden" || el.name === "website" || el.name === "attest") return;
+        if (el.type === "radio" || el.type === "checkbox") { if (el.checked) (data[el.name] = data[el.name] || []).push(el.value); }
+        else data[el.name] = el.value;
+      });
+      data._step = furthest;
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(data));
+      if (savedNote) { savedNote.textContent = "Answers saved on this device"; }
+    } catch (e) {}
+  }
+  function loadDraft() {
+    var data;
+    try { data = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null"); } catch (e) { data = null; }
+    if (!data) return 0;
+    Array.prototype.forEach.call(form.elements, function (el) {
+      if (!el.name || !(el.name in data) || el.type === "file" || el.type === "hidden") return;
+      var v = data[el.name];
+      if (el.type === "radio" || el.type === "checkbox") el.checked = Array.isArray(v) && v.indexOf(el.value) >= 0;
+      else if (typeof v === "string" && !el.value) el.value = v;
+    });
+    return data._step || 0;
+  }
+  form.addEventListener("input", function () { clearTimeout(saveTimer); saveTimer = setTimeout(saveDraft, 600); });
+  form.addEventListener("change", function (e) {
+    applyRules();
+    if (e.target.name && e.target.type !== "file") setError(e.target.getAttribute("data-required-group") || e.target.name, "");
+    var group = e.target.closest("[data-required-group]");
+    if (group) setError(group.getAttribute("data-required-group"), "");
+    markStepper();
+  });
+
+  /* ---------- Intro video gate ---------- */
+  var videoBox = form.querySelector(".video");
+  var watched = document.getElementById("f-video_watched");
+  if (videoBox) {
+    videoGate = { done: watched.value === "1" };
+    var state = form.querySelector(".video-state");
+    var finish = function () {
+      videoGate.done = true; watched.value = "1";
+      if (state) { state.textContent = "✓ Thanks for watching. Continue when you're ready."; state.classList.add("done"); }
+      if (current === 1) next.disabled = false;
+    };
+    if (videoGate.done) finish();
+    var kind = videoBox.getAttribute("data-video"), id = videoBox.getAttribute("data-video-id");
+    if (kind === "file") {
+      videoBox.querySelector("video").addEventListener("ended", finish);
+    } else if (kind === "youtube") {
+      window.onYouTubeIframeAPIReady = function () {
+        new YT.Player("intro-player", { videoId: id, playerVars: { rel: 0, modestbranding: 1, playsinline: 1 },
+          events: { onStateChange: function (e) { if (e.data === 0) finish(); } } });
+      };
+      var s = document.createElement("script"); s.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(s);
+    } else if (kind === "vimeo") {
+      var frame = document.createElement("iframe");
+      frame.src = "https://player.vimeo.com/video/" + id + "?dnt=1";
+      frame.allow = "autoplay; fullscreen; picture-in-picture"; frame.title = "Becoming an NBC vendor";
+      document.getElementById("intro-player").appendChild(frame);
+      var vs = document.createElement("script"); vs.src = "https://player.vimeo.com/api/player.js";
+      vs.onload = function () { new Vimeo.Player(frame).on("ended", finish); };
+      document.head.appendChild(vs);
+    }
+  }
+
+  /* ---------- Sending ---------- */
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    for (var n = 1; n <= total; n++) {
+      if (!checkStep(n)) { show(n); checkStep(n); return; }
+    }
+    var box = form.querySelector(".upload-progress"), pbar = box.querySelector(".progress-bar"), note = box.querySelector("p");
+    box.hidden = false; submit.disabled = true; back.disabled = true;
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", form.action);
+    xhr.setRequestHeader("X-Requested-With", "fetch");
+    xhr.upload.addEventListener("progress", function (ev) {
+      if (!ev.lengthComputable) return;
+      var pct = Math.round(ev.loaded / ev.total * 100);
+      pbar.style.width = pct + "%";
+      note.textContent = pct < 100 ? "Uploading your documents… " + pct + "%" : "Saving your application…";
+    });
+    xhr.onload = function () {
+      var res = null;
+      try { res = JSON.parse(xhr.responseText); } catch (err) {}
+      if (xhr.status === 200 && res && res.ok) {
+        try { localStorage.removeItem(DRAFT_KEY); } catch (err) {}
+        note.textContent = "Sent!"; window.location.href = res.redirect; return;
+      }
+      submit.disabled = false; back.disabled = false; box.hidden = true;
+      if (res && res.errors) {
+        var first = null;
+        Object.keys(res.errors).forEach(function (name) {
+          setError(name, res.errors[name]);
+          var s = stepOf(name); if (s && (first === null || s < first)) first = s;
+        });
+        markStepper();
+        if (first) show(first);
+      } else if (xhr.status === 413) {
+        alert("Those files are too big together. Each file can be up to 10 MB. Take smaller photos or save smaller PDFs.");
+      } else if (xhr.status === 400) {
+        alert("This form expired. Your answers are saved: reload the page, attach your files again and send.");
+      } else {
+        alert("We couldn't send your application. Check your connection and try again. Your answers are saved on this device.");
+      }
+    };
+    xhr.onerror = function () {
+      submit.disabled = false; back.disabled = false; box.hidden = true;
+      alert("We couldn't reach our server. Check your connection and try again. Your answers are saved on this device.");
+    };
+    xhr.send(new FormData(form));
+  });
+
+  /* ---------- Start ---------- */
+  var hadServerErrors = !!document.getElementById("server-errors");
+  var resumeAt = hadServerErrors ? 0 : loadDraft();
+  applyRules();
+  var startAt = 1;
+  if (hadServerErrors) {
+    var firstErr = form.querySelector(".error:not([hidden])");
+    var s = firstErr && firstErr.closest(".vstep");
+    if (s) startAt = parseInt(s.getAttribute("data-step"), 10);
+    furthest = total;
+  } else {
+    var hash = (window.location.hash.match(/^#step-(\d+)$/) || [])[1];
+    furthest = Math.max(1, Math.min(total, resumeAt || 1));
+    startAt = hash ? Math.min(parseInt(hash, 10), furthest) : 1;
+    if (resumeAt > 1 && savedNote) savedNote.textContent = "Welcome back: your answers were saved on this device";
+  }
+  show(startAt, false);
+})();

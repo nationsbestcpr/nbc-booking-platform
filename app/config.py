@@ -27,6 +27,10 @@ class Config:
     SIGN_IN_LOCK_MINUTES = 15
     PASSWORD_MIN_LENGTH = 10
 
+    # Sites that may show the vendor application in an iframe (space-separated origins, wildcards allowed).
+    VENDOR_FORM_FRAME_ANCESTORS = os.environ.get("VENDOR_FORM_FRAME_ANCESTORS",
+                                                 "https://nationsbestcpr.com https://*.nationsbestcpr.com")
+
     # Set by the static preview exporter; adds a banner and switches off forms.
     PREVIEW_MODE = False
 

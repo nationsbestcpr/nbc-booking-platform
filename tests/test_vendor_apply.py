@@ -1,0 +1,219 @@
+"""The vendor instructor application (/become-a-vendor) and the staff pages that read it."""
+
+from __future__ import annotations
+
+import io
+import re
+import uuid
+from datetime import date, timedelta
+
+import pytest
+from sqlalchemy import text
+
+from app import db
+
+PDF = b"%PDF-1.4\n% test\n"
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+FUTURE = (date.today() + timedelta(days=400)).isoformat()
+PAST = (date.today() - timedelta(days=3)).isoformat()
+
+
+class _DB:
+    """Read the database between requests, each read in its own app context (so `g` never outlives a request)."""
+    def __init__(self, app):
+        self.app = app
+
+    def __getattr__(self, name):
+        fn = getattr(db, name)
+
+        def call(*args, **kwargs):
+            with self.app.app_context():
+                return fn(*args, **kwargs)
+        return call
+
+
+@pytest.fixture()
+def dbq(app):
+    return _DB(app)
+
+
+def token(client, path="/become-a-vendor"):
+    html = client.get(path).get_data(as_text=True)
+    return re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+
+
+def answers(**overrides):
+    email = f"vendor-{uuid.uuid4().hex[:8]}@example.test"
+    data = {
+        "path": "vendor_associate", "first_name": "Morgan", "last_name": "Hale", "email": email,
+        "phone": "(804) 555-0142", "heard_from": "Referral", "referred_by": "Jamie Ortiz",
+        "address_line1": "12 Grove Ave", "city": "Richmond", "state_code": "VA", "postal_code": "23220",
+        "will_drive_two_hours": "yes", "instructor_stage": "part_time_years",
+        "certifying_orgs": ["ARC", "AHA"], "courses": ["FA/CPR/AED", "BLS"],
+        "red_cross_login_email": email, "arc_2025_update": "yes", "aha_2025_update": "no",
+        "cert_arc_fa_cpr_aed_expires": FUTURE, "cert_aha_bls_expires": FUTURE,
+        "adult_manikins": "4", "infant_manikins": "4", "aed_trainers": "5", "limb_trainers": "4",
+        "adult_bvms": "", "infant_bvms": "2", "has_laptop_hdmi": "yes", "has_printer": "no",
+        "long_term_goal": "Subcontracting: teaching for other CPR businesses",
+        "support_wanted": ["Just send me teaching opportunities"],
+        "background": "I have taught Red Cross classes at my fire station for six years.",
+        "attest": "yes", "video_watched": "1", "source_page": "https://nationsbestcpr.com/become-a-vendor",
+    }
+    data.update(overrides)
+    return data
+
+
+def files(**overrides):
+    f = {
+        "cert_arc_fa_cpr_aed": (PDF, "arc.pdf"), "cert_aha_bls": (JPEG, "aha.jpg"), "update_arc": (PDF, "update.pdf"),
+        "doc_resume": (PDF, "resume.pdf"), "doc_drivers_license": (JPEG, "license.jpg"),
+        "doc_background_check": (PDF, "background.pdf"), "doc_w9": (PDF, "w9.pdf"),
+        "doc_equipment_photo": (PNG, "equipment.png"),
+    }
+    f.update(overrides)
+    return {k: (io.BytesIO(v[0]), v[1]) for k, v in f.items() if v is not None}
+
+
+def send(client, data, upload, fetch=True, embed=False):
+    path = "/become-a-vendor" + ("?embed=1" if embed else "")
+    body = {**data, **upload, "csrf_token": token(client, path)}
+    if embed:
+        body["embed"] = "1"
+    headers = {"X-Requested-With": "fetch"} if fetch else {}
+    return client.post("/become-a-vendor", data=body, content_type="multipart/form-data", headers=headers)
+
+
+def test_the_form_shows_every_step_and_may_be_framed_by_nbc(client):
+    r = client.get("/become-a-vendor")
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200
+    for step in ("Your path", "About you", "teach from", "Your certifications", "Your equipment",
+                 "Your documents", "Your goals", "Review and send"):
+        assert step in html
+    assert "frame-ancestors 'self' https://nationsbestcpr.com" in r.headers["Content-Security-Policy"]
+    embedded = client.get("/become-a-vendor?embed=1").get_data(as_text=True)
+    assert 'class="topbar"' in html and 'class="topbar"' not in embedded
+    assert 'name="embed" value="1"' in embedded
+
+
+def test_a_complete_application_is_saved_with_each_upload_in_its_slot(client, dbq):
+    data = answers()
+    r = send(client, data, files())
+    assert r.status_code == 200, r.get_json()
+    body = r.get_json()
+    assert body["ok"] and "/become-a-vendor/received?ref=VA-" in body["redirect"]
+    a = dbq.fetch_one("SELECT * FROM vendor_applications WHERE email = :e", e=data["email"])
+    assert a["status"] == "applied" and a["path"] == "vendor_associate" and a["associate_status"] == "not_selected"
+    assert a["certifying_orgs"] == ["ARC", "AHA"] and a["will_drive_two_hours"] is True
+    assert a["adult_bvms"] is None and a["infant_bvms"] == 2 and a["video_watched_at"] is not None
+    docs = dbq.fetch_all("""SELECT doc_type, cert_key, stated_expires_on, content_type, check_status
+                             FROM vendor_application_documents WHERE vendor_application_id = :a ORDER BY id""", a=a["id"])
+    kinds = {(d["doc_type"], d["cert_key"]) for d in docs}
+    assert kinds == {("instructor_cert", "arc_fa_cpr_aed"), ("instructor_cert", "aha_bls"),
+                     ("cert_update", "arc_2025_update"), ("resume", None), ("drivers_license", None),
+                     ("background_check", None), ("w9", None), ("equipment_photo", None)}
+    assert all(d["check_status"] == "received" for d in docs)
+    cert = next(d for d in docs if d["cert_key"] == "arc_fa_cpr_aed")
+    assert cert["stated_expires_on"].isoformat() == FUTURE and cert["content_type"] == "application/pdf"
+
+
+def test_missing_answers_and_documents_come_back_by_field_and_nothing_is_saved(client, dbq):
+    data = answers(first_name="", will_drive_two_hours=None, attest=None, referred_by="")
+    data = {k: v for k, v in data.items() if v is not None}
+    r = send(client, data, files(doc_w9=None, doc_equipment_photo=None))
+    assert r.status_code == 400
+    errors = r.get_json()["errors"]
+    for field in ("first_name", "will_drive_two_hours", "attest", "referred_by", "doc_w9", "doc_equipment_photo"):
+        assert field in errors
+    assert dbq.fetch_value("SELECT count(*) FROM vendor_applications WHERE email = :e", e=data["email"]) == 0
+
+
+def test_only_pdfs_and_photos_are_accepted_and_the_equipment_slot_takes_photos_only(client):
+    r = send(client, answers(), files(doc_resume=(b"PK\x03\x04 a word file", "resume.docx"),
+                                      doc_equipment_photo=(PDF, "equipment.pdf")))
+    errors = r.get_json()["errors"]
+    assert r.status_code == 400
+    assert "isn't a PDF or a photo" in errors["doc_resume"]
+    assert "isn't a photo" in errors["doc_equipment_photo"]
+
+
+def test_certificates_need_a_current_expiration_date_and_red_cross_needs_its_login(client):
+    r = send(client, answers(cert_arc_fa_cpr_aed_expires=PAST, red_cross_login_email=""), files())
+    errors = r.get_json()["errors"]
+    assert "expired" in errors["cert_arc_fa_cpr_aed_expires"]
+    assert "red_cross_login_email" in errors
+    r = send(client, answers(certifying_orgs=["HSI"], cert_arc_fa_cpr_aed_expires="", cert_aha_bls_expires=""),
+             files(cert_arc_fa_cpr_aed=None, cert_aha_bls=None))
+    assert "Health & Safety Institute" in r.get_json()["errors"]["cert_hsi_fa_cpr_aed"]
+
+
+def test_someone_not_yet_certified_can_still_apply(client, dbq):
+    data = answers(instructor_stage="not_certified", certifying_orgs=[], courses=[], red_cross_login_email="",
+                   cert_arc_fa_cpr_aed_expires="", cert_aha_bls_expires="", path="vendor")
+    r = send(client, data, files(cert_arc_fa_cpr_aed=None, cert_aha_bls=None, update_arc=None))
+    assert r.status_code == 200, r.get_json()
+    a = dbq.fetch_one("SELECT instructor_stage, certifying_orgs, red_cross_login_email FROM vendor_applications "
+                     "WHERE email = :e", e=data["email"])
+    assert a == {"instructor_stage": "not_certified", "certifying_orgs": [], "red_cross_login_email": None}
+
+
+def test_without_script_the_form_posts_and_comes_back_with_errors_or_goes_to_received(client):
+    bad = send(client, answers(email="not-an-email"), files(), fetch=False)
+    assert bad.status_code == 400 and "Enter an email address" in bad.get_data(as_text=True)
+    good = send(client, answers(), files(), fetch=False, embed=True)
+    assert good.status_code == 302 and "embed=1" in good.headers["Location"]
+
+
+def test_the_embedded_form_needs_no_session_cookie_but_a_valid_token(app):
+    first, second = app.test_client(), app.test_client()
+    t = token(first)
+    body = {**answers(), **files(), "csrf_token": t}
+    r = second.post("/become-a-vendor", data=body, content_type="multipart/form-data",
+                    headers={"X-Requested-With": "fetch"})
+    assert r.status_code == 200, r.get_json()
+    forged = {**answers(), **files(), "csrf_token": "not-a-token"}
+    assert second.post("/become-a-vendor", data=forged, content_type="multipart/form-data").status_code == 400
+
+
+def test_a_bot_filling_the_hidden_field_is_thanked_but_nothing_is_saved(client, dbq):
+    data = answers(website="http://spam.example")
+    r = send(client, data, files())
+    assert r.status_code == 200 and r.get_json()["ok"]
+    assert dbq.fetch_value("SELECT count(*) FROM vendor_applications WHERE email = :e", e=data["email"]) == 0
+
+
+def test_staff_with_the_permission_see_applications_and_open_documents(client, sign_in, dbq):
+    data = answers()
+    send(client, data, files())
+    app_id = dbq.fetch_value("SELECT id FROM vendor_applications WHERE email = :e", e=data["email"])
+    doc_id = dbq.fetch_value("SELECT id FROM vendor_application_documents WHERE vendor_application_id = :a "
+                            "AND doc_type = 'resume'", a=app_id)
+
+    sign_in("riley.brooks@example.test")                # a regular user
+    assert client.get("/vendor-applications").status_code == 403
+
+    sign_in("admin@example.test")
+    listing = client.get("/vendor-applications").get_data(as_text=True)
+    assert data["email"] in listing and "Vendor applications" in listing
+    detail = client.get(f"/vendor-applications/{app_id}").get_data(as_text=True)
+    assert "Morgan" in detail and "Jamie Ortiz" in detail
+    f = client.get(f"/vendor-applications/{app_id}/documents/{doc_id}")
+    assert f.status_code == 200 and f.data == PDF and f.mimetype == "application/pdf"
+    assert "sandbox" in f.headers["Content-Security-Policy"] and f.headers["X-Content-Type-Options"] == "nosniff"
+    assert dbq.fetch_value("SELECT count(*) FROM audit_log WHERE action = 'vendor_application.document_open' "
+                          "AND entity_id = :a", a=app_id) == 1
+    assert client.get(f"/vendor-applications/{app_id}/documents/{doc_id + 99999}").status_code == 404
+
+
+def test_the_intro_video_setting_becomes_an_embedded_player(app, client):
+    with app.app_context(), db.engine().begin() as conn:
+        conn.execute(text("UPDATE app_settings SET value = to_jsonb(CAST(:v AS text)) "
+                          "WHERE key = 'vendor_intro_video_url'"), {"v": "https://youtu.be/dQw4w9WgXcQ"})
+    try:
+        html = client.get("/become-a-vendor").get_data(as_text=True)
+        assert 'data-video="youtube"' in html and 'data-video-id="dQw4w9WgXcQ"' in html
+        assert "Watch it to the end to continue" in html
+    finally:
+        with app.app_context(), db.engine().begin() as conn:
+            conn.execute(text("UPDATE app_settings SET value = 'null' WHERE key = 'vendor_intro_video_url'"))

@@ -35,6 +35,9 @@ _MY_ACCOUNT: tuple[str, list[Item]] = ("My account", [
     ("me.profile", "Profile", ()),
     ("me.settings", "Password", ()),
 ])
+_RECRUITING: tuple[str, list[Item]] = ("Recruiting", [
+    ("vendors.applications", "Vendor applications", ("vendor_application.view",)),
+])
 AREAS: dict[str, tuple[str, str, list[tuple[str, list[Item]]]]] = {
     "admin": ("Superadmin", "admin.home", [
         ("User management", [
@@ -48,12 +51,14 @@ AREAS: dict[str, tuple[str, str, list[tuple[str, list[Item]]]]] = {
         ("Leaving Enrollware", [
             ("admin.cutover", "Cutover and import", ("system.cutover",)),
         ]),
+        _RECRUITING,
         _MY_ACCOUNT,
     ]),
     "console": ("Staff", "console.home", [
         ("Your work", [
             ("console.home", "Where your desk is", ()),
         ]),
+        _RECRUITING,
         _MY_ACCOUNT,
     ]),
     "instructor": ("Instructor", "teach.home", [

@@ -1,0 +1,384 @@
+"""The 1099 vendor instructor application: its questions, its checks on what's sent, and saving it.
+
+The form (/become-a-vendor, app/blueprints/vendors.py) is a step-by-step page that can be embedded on
+nationsbestcpr.com. Everything it asks is defined here, so the page, the server's checks and the staff
+view read the same lists.
+
+What happens on submit: the answers and the uploads are checked (required answers, typed upload
+slots, PDFs and photos only, 10 MB a file, certificates not yet expired), then saved in one
+transaction as a vendor_applications row with status 'applied' and one vendor_application_documents
+row per file ('received'). The automatic document checks (AI reading, the 2-hour drive check) and the
+status emails come after this and move the status on; see docs/vendor-applications.md.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import secrets
+from dataclasses import dataclass, field
+from datetime import date
+
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
+from . import db
+
+MAX_FILE_BYTES = 10 * 1024 * 1024
+MAX_FILES_PER_SLOT = 5
+REQUIRED_EACH = 4                        # 4 adult manikins, 4 infant, 4 AED trainers, 4 limb trainers
+
+# Vendor Relations, on the applicant's pages
+CONTACT = {"phone": "434-200-8442", "email": "vendorrelations@nationsbestcpr.com",
+           "hours": "Monday to Friday, 8 am to 5:30 pm Eastern"}
+
+PATHS = [
+    ("vendor", "Vendor instructor",
+     "Teach Nation's Best CPR classes near you as an independent (1099) vendor."),
+    ("vendor_associate", "Vendor + Associate Partner",
+     "Teach for us as a vendor, and also apply separately to become a Red Cross Associate Partner. "
+     "We'll email you the Associate application; your vendor onboarding carries on either way."),
+]
+
+HEARD_FROM = ["Indeed job post", "Indeed resume search", "Facebook", "LinkedIn", "Referral",
+              "NBC instructor class – new registration", "NBC instructor class – completed",
+              "NBC community class", "NBCFS instructor training", "Search engine", "Other"]
+
+STAGES = [
+    ("not_certified", "Not yet a certified CPR instructor"),
+    ("newer_part_time", "Newer instructor, just getting started part-time"),
+    ("part_time_years", "I've taught for years, but not full time"),
+    ("full_time", "I've made this my full-time job"),
+]
+
+ORGS = [("ARC", "American Red Cross"), ("AHA", "American Heart Association"), ("HSI", "Health & Safety Institute")]
+
+COURSES = [
+    ("Core", ["FA/CPR/AED", "BLS", "ACLS", "PALS"]),
+    ("Instructor Trainer", ["FA/CPR/AED Instructor Trainer", "BLS Instructor Trainer", "AHA Faculty: Instructor Trainer",
+                            "HSI Instructor Trainer"]),
+    ("Specialty", ["Wilderness", "Wilderness Instructor Trainer", "FAST", "FAST Instructor Trainer", "CPRO",
+                   "CPRO Instructor Trainer", "EMR", "EMR Instructor Trainer", "BOOST: Severe Bleeding/Tourniquet",
+                   "BOOST: Slings/Splints", "OSHA 10", "OSHA 30"]),
+]
+ALL_COURSES = {c for _, group in COURSES for c in group}
+
+# Certificate slots: key -> (organization, label, is an instructor certificate)
+CERT_SLOTS = [
+    ("arc_fa_cpr_aed", "ARC", "Red Cross First Aid/CPR/AED Instructor (r.25)"),
+    ("arc_bls", "ARC", "Red Cross BLS Instructor (r.25)"),
+    ("arc_fa_cpr_aed_it", "ARC", "Red Cross First Aid/CPR/AED Instructor Trainer (r.25)"),
+    ("aha_bls", "AHA", "AHA BLS Instructor"),
+    ("hsi_fa_cpr_aed", "HSI", "HSI First Aid/CPR/AED Instructor"),
+    ("hsi_bls", "HSI", "HSI BLS Instructor"),
+    ("hsi_it", "HSI", "HSI Instructor Trainer"),
+]
+CERT_KEYS = {k for k, _, _ in CERT_SLOTS}
+
+GOALS = ["Teaching occasionally for people I know", "Subcontracting: teaching for other CPR businesses",
+         "Building my own CPR business, part-time", "A full-time CPR business"]
+SUPPORT = ["Guidance on the basics of teaching a class", "Just send me teaching opportunities",
+           "Group mastermind meetings", "Help issuing certifications and setting up classes",
+           "Coaching from an expert in the CPR business"]
+
+EQUIPMENT = [
+    ("adult_manikins", "Adult manikins", True),
+    ("infant_manikins", "Infant manikins", True),
+    ("aed_trainers", "AED trainers", True),
+    ("limb_trainers", "Limb trainers or pool noodles", True),
+    ("adult_bvms", "Adult BVMs (BLS instructors)", False),
+    ("infant_bvms", "Infant BVMs (BLS instructors)", False),
+]
+
+# Document slots: field name -> (doc_type, label, required, images only, files allowed)
+DOC_SLOTS = {
+    "doc_resume": ("resume", "Resume", True, False, MAX_FILES_PER_SLOT),
+    "doc_drivers_license": ("drivers_license", "Driver's license", True, False, 2),
+    "doc_background_check": ("background_check", "Background check and sex offender registry search", True, False,
+                             MAX_FILES_PER_SLOT),
+    "doc_w9": ("w9", "W-9", True, False, MAX_FILES_PER_SLOT),
+    "doc_liability_insurance": ("liability_insurance", "Liability insurance", False, False, MAX_FILES_PER_SLOT),
+    "doc_equipment_photo": ("equipment_photo", "Equipment photo", True, True, 1),
+}
+
+US_STATES = ["AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS",
+             "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC",
+             "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY"]
+
+STATUS_LABELS = {
+    "applied": "Applied", "needs_fix": "Needs fix", "manual_review": "Manual review",
+    "bridge_course": "Bridge course", "not_vendor_eligible": "Not vendor-eligible", "declined": "Declined",
+    "verified": "Verified", "call_booked": "Call booked", "signed": "Signed", "active": "Active",
+    "withdrawn": "Withdrawn",
+}
+DOC_LABELS = {"resume": "Resume", "drivers_license": "Driver's license", "instructor_cert": "Instructor certificate",
+              "cert_update": "2025 update", "equipment_photo": "Equipment photo",
+              "background_check": "Background check", "w9": "W-9", "liability_insurance": "Liability insurance"}
+
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_ZIP = re.compile(r"^\d{5}(-\d{4})?$")
+_REF_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+
+@dataclass
+class Upload:
+    field: str
+    doc_type: str
+    file_name: str
+    content_type: str
+    data: bytes
+    cert_key: str | None = None
+    stated_expires_on: date | None = None
+
+
+@dataclass
+class Checked:
+    values: dict = field(default_factory=dict)
+    uploads: list[Upload] = field(default_factory=list)
+    errors: dict[str, str] = field(default_factory=dict)       # field name -> message
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+
+def sniff(data: bytes) -> str | None:
+    """The real type of an upload from its first bytes (never trust the browser's): PDF or a photo."""
+    if data.startswith(b"%PDF-"):
+        return "application/pdf"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[4:8] == b"ftyp":
+        brand = data[8:12]
+        if brand in (b"heic", b"heix", b"hevc", b"heim", b"heis"):
+            return "image/heic"
+        if brand in (b"mif1", b"msf1", b"heif"):
+            return "image/heif"
+    return None
+
+
+def _clean(form, name: str, limit: int = 200) -> str:
+    return (form.get(name) or "").strip()[:limit]
+
+
+def _date(value: str) -> date | None:
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _yes_no(form, name: str) -> bool | None:
+    v = form.get(name)
+    return True if v == "yes" else False if v == "no" else None
+
+
+def _read_files(files, name: str, label: str, images_only: bool, limit: int, errors: dict) -> list[tuple[str, str, bytes]]:
+    """[(file name, content type, bytes)] for one slot; problems go in errors[name]."""
+    out = []
+    picked = [f for f in files.getlist(name) if f and f.filename]
+    if len(picked) > limit:
+        errors[name] = f"Attach at most {limit} file{'s' if limit > 1 else ''} for {label.lower()}."
+        return []
+    for f in picked:
+        data = f.read(MAX_FILE_BYTES + 1)
+        if len(data) > MAX_FILE_BYTES:
+            errors[name] = f"{f.filename} is over 10 MB. Take a smaller photo or save a smaller PDF."
+            return []
+        kind = sniff(data)
+        if kind is None or (images_only and kind == "application/pdf"):
+            errors[name] = (f"{f.filename} isn't a photo. Upload a JPG, PNG or HEIC photo." if images_only else
+                            f"{f.filename} isn't a PDF or a photo. Upload a PDF, JPG, PNG or HEIC file.")
+            return []
+        out.append((f.filename[-200:], kind, data))
+    return out
+
+
+def check(form, files, today: date) -> Checked:
+    """Check a submitted application. Returns the values to save, the uploads and any errors (by field)."""
+    c = Checked()
+    e = c.errors
+    v = c.values
+
+    # Your path
+    v["path"] = form.get("path")
+    if v["path"] not in {p for p, _, _ in PATHS}:
+        e["path"] = "Choose Vendor or Vendor + Associate Partner."
+
+    # About you
+    for name, label in (("first_name", "your first name"), ("last_name", "your last name")):
+        v[name] = _clean(form, name, 80)
+        if not v[name]:
+            e[name] = f"Enter {label}."
+    v["email"] = _clean(form, "email", 200).lower()
+    if not _EMAIL.match(v["email"]):
+        e["email"] = "Enter an email address like name@example.com."
+    v["phone"] = _clean(form, "phone", 40)
+    if len(re.sub(r"\D", "", v["phone"])) < 10:
+        e["phone"] = "Enter a phone number with area code."
+    v["heard_from"] = _clean(form, "heard_from")
+    if v["heard_from"] not in HEARD_FROM:
+        e["heard_from"] = "Tell us how you heard about us."
+    v["referred_by"] = _clean(form, "referred_by", 120) or None
+    if v["heard_from"] == "Referral" and not v["referred_by"]:
+        e["referred_by"] = "Who referred you? We'd like to thank them."
+
+    # Where you'll teach from
+    v["address_line1"] = _clean(form, "address_line1")
+    if not v["address_line1"]:
+        e["address_line1"] = "Enter your street address."
+    v["address_line2"] = _clean(form, "address_line2") or None
+    v["city"] = _clean(form, "city", 100)
+    if not v["city"]:
+        e["city"] = "Enter your city."
+    v["state_code"] = _clean(form, "state_code", 2).upper()
+    if v["state_code"] not in US_STATES:
+        e["state_code"] = "Choose your state."
+    v["postal_code"] = _clean(form, "postal_code", 10)
+    if not _ZIP.match(v["postal_code"]):
+        e["postal_code"] = "Enter a 5-digit ZIP code."
+    v["will_drive_two_hours"] = _yes_no(form, "will_drive_two_hours")
+    if v["will_drive_two_hours"] is None:
+        e["will_drive_two_hours"] = "Tell us whether you'll drive up to 2 hours to a class."
+
+    # Certifications
+    v["instructor_stage"] = form.get("instructor_stage")
+    if v["instructor_stage"] not in {k for k, _ in STAGES}:
+        e["instructor_stage"] = "Tell us where you are as an instructor."
+    certified = v["instructor_stage"] != "not_certified"
+    v["certifying_orgs"] = [o for o, _ in ORGS if o in form.getlist("certifying_orgs")] if certified else []
+    v["courses"] = [c_ for c_ in form.getlist("courses") if c_ in ALL_COURSES] if certified else []
+    if certified and not v["certifying_orgs"]:
+        e["certifying_orgs"] = "Choose the organization(s) you're certified to teach through."
+    if certified and not v["courses"]:
+        e["courses"] = "Choose the courses you're certified to teach."
+    arc = "ARC" in v["certifying_orgs"]
+    v["red_cross_login_email"] = _clean(form, "red_cross_login_email", 200).lower() or None if arc else None
+    if arc and not (v["red_cross_login_email"] and _EMAIL.match(v["red_cross_login_email"])):
+        e["red_cross_login_email"] = "Enter the email you sign in to the Red Cross Learning Center with."
+    v["arc_2025_update"] = _yes_no(form, "arc_2025_update") if arc else None
+    v["aha_2025_update"] = _yes_no(form, "aha_2025_update") if "AHA" in v["certifying_orgs"] else None
+
+    have_cert = {o: False for o, _ in ORGS}
+    for key, org, label in CERT_SLOTS:
+        if org not in v["certifying_orgs"]:
+            continue
+        name = f"cert_{key}"
+        got = _read_files(files, name, label, False, 3, e)
+        expires = _date(form.get(f"{name}_expires", ""))
+        if got and expires is None:
+            e[f"{name}_expires"] = "Enter the expiration date printed on this certificate."
+        elif got and expires < today:
+            e[f"{name}_expires"] = f"This certificate expired on {expires:%b %-d, %Y}. Upload your current one."
+        elif expires and not got and name not in e:
+            e[name] = "Attach this certificate, or clear its expiration date."
+        for fname, kind, data in got:
+            c.uploads.append(Upload(name, "instructor_cert", fname, kind, data, key, expires))
+        have_cert[org] = have_cert[org] or bool(got)
+    for org, label in ORGS:
+        if org in v["certifying_orgs"] and not have_cert[org]:
+            first = next(k for k, o, _ in CERT_SLOTS if o == org)
+            e.setdefault(f"cert_{first}", f"Attach at least one {label} instructor certificate.")
+    for flag, org in (("arc_2025_update", "ARC"), ("aha_2025_update", "AHA")):
+        if v.get(flag):
+            name = f"update_{org.lower()}"
+            for fname, kind, data in _read_files(files, name, f"{org} 2025 update", False, 3, e):
+                c.uploads.append(Upload(name, "cert_update", fname, kind, data, f"{org.lower()}_2025_update"))
+
+    # Equipment
+    for name, label, required in EQUIPMENT:
+        raw = (form.get(name) or "").strip()
+        if not raw:
+            v[name] = None
+            if required:
+                e[name] = f"How many {label.lower()} do you have? Enter 0 if none."
+            continue
+        if not raw.isdigit() or int(raw) > 99:
+            e[name] = "Enter a number from 0 to 99."
+            v[name] = None
+        else:
+            v[name] = int(raw)
+    for name, label in (("has_laptop_hdmi", "a laptop with an HDMI cable or adapter"), ("has_printer", "a printer")):
+        v[name] = _yes_no(form, name)
+        if v[name] is None:
+            e[name] = f"Tell us whether you have {label}."
+
+    # Documents
+    for name, (doc_type, label, required, images_only, limit) in DOC_SLOTS.items():
+        got = _read_files(files, name, label, images_only, limit, e)
+        if required and not got and name not in e:
+            e[name] = f"Attach your {label.lower()}." if doc_type != "equipment_photo" else \
+                "Attach one photo with all your equipment laid out together."
+        for fname, kind, data in got:
+            c.uploads.append(Upload(name, doc_type, fname, kind, data))
+
+    # Goals
+    v["long_term_goal"] = _clean(form, "long_term_goal")
+    if v["long_term_goal"] not in GOALS:
+        e["long_term_goal"] = "Choose your long-term goal."
+    v["support_wanted"] = [s for s in form.getlist("support_wanted") if s in SUPPORT]
+    if not v["support_wanted"]:
+        e["support_wanted"] = "Choose at least one way we can support you."
+    v["background"] = (form.get("background") or "").strip()[:4000]
+    if len(v["background"]) < 20:
+        e["background"] = "Tell us a little more about your background (a few sentences)."
+
+    # Sign-off
+    if form.get("attest") != "yes":
+        e["attest"] = "Confirm that everything here is true and that we may verify it."
+    v["video_watched"] = form.get("video_watched") == "1"
+    v["source_page"] = _clean(form, "source_page", 500) or None
+    return c
+
+
+def _reference() -> str:
+    return "VA-" + "".join(secrets.choice(_REF_ALPHABET) for _ in range(6))
+
+
+def save(checked: Checked, client_ip: str | None) -> dict:
+    """Save a checked application and its uploads in one transaction. Returns {id, public_id, reference}."""
+    v = checked.values
+    row = {k: v[k] for k in (
+        "path", "first_name", "last_name", "email", "phone", "heard_from", "referred_by", "address_line1",
+        "address_line2", "city", "state_code", "postal_code", "will_drive_two_hours", "instructor_stage",
+        "certifying_orgs", "courses", "red_cross_login_email", "arc_2025_update", "aha_2025_update",
+        "adult_manikins", "infant_manikins", "aed_trainers", "limb_trainers", "adult_bvms", "infant_bvms",
+        "has_laptop_hdmi", "has_printer", "long_term_goal", "support_wanted", "background", "source_page")}
+    for attempt in range(5):
+        try:
+            with db.transaction() as conn:
+                saved = conn.execute(text("""
+                    INSERT INTO vendor_applications (
+                        reference, path, first_name, last_name, email, phone, heard_from, referred_by, address_line1,
+                        address_line2, city, state_code, postal_code, will_drive_two_hours, instructor_stage,
+                        certifying_orgs, courses, red_cross_login_email, arc_2025_update, aha_2025_update,
+                        adult_manikins, infant_manikins, aed_trainers, limb_trainers, adult_bvms, infant_bvms,
+                        has_laptop_hdmi, has_printer, long_term_goal, support_wanted, background, source_page,
+                        video_watched_at, attested_at, client_ip)
+                    VALUES (
+                        :reference, :path, :first_name, :last_name, :email, :phone, :heard_from, :referred_by,
+                        :address_line1, :address_line2, :city, :state_code, :postal_code, :will_drive_two_hours,
+                        :instructor_stage, :certifying_orgs, :courses, :red_cross_login_email, :arc_2025_update,
+                        :aha_2025_update, :adult_manikins, :infant_manikins, :aed_trainers, :limb_trainers,
+                        :adult_bvms, :infant_bvms, :has_laptop_hdmi, :has_printer, :long_term_goal, :support_wanted,
+                        :background, :source_page, CASE WHEN :video THEN now() END, now(), CAST(:ip AS inet))
+                    RETURNING id, public_id, reference
+                """), {**row, "reference": _reference(), "video": v["video_watched"], "ip": client_ip}).mappings().one()
+                for u in checked.uploads:
+                    conn.execute(text("""
+                        INSERT INTO vendor_application_documents (vendor_application_id, doc_type, cert_key,
+                            stated_expires_on, file_name, content_type, size_bytes, sha256, data)
+                        VALUES (:a, :t, :k, :x, :n, :ct, :s, :h, :d)
+                    """), {"a": saved["id"], "t": u.doc_type, "k": u.cert_key, "x": u.stated_expires_on,
+                           "n": u.file_name, "ct": u.content_type, "s": len(u.data),
+                           "h": hashlib.sha256(u.data).hexdigest(), "d": u.data})
+            return dict(saved)
+        except IntegrityError as exc:
+            if "vendor_applications_reference_key" in str(exc.orig) and attempt < 4:
+                continue                          # two applications drew the same reference: draw again
+            raise
+    raise RuntimeError("unreachable")

@@ -1,0 +1,79 @@
+{% extends "dash/layout.html" %}
+{% block title %}{{ a.first_name }} {{ a.last_name }} · vendor application{% endblock %}
+{% block head_meta %}<link rel="stylesheet" href="{{ url_for('static', filename='vendor-apply.css') }}">{% endblock %}
+{% block eyebrow %}Vendor application {{ a.reference }}{% endblock %}
+{% block heading %}{{ a.first_name }} <span class="accent">{{ a.last_name }}</span>{% endblock %}
+{% block subhead %}<p><span class="status wait">{{ labels[a.status] }}</span> · {{ paths[a.path] }} · sent {{ a.submitted_at.strftime('%b %-d, %Y at %-I:%M %p') }} UTC · <a href="{{ url_for('vendors.applications') }}">All applications</a></p>{% endblock %}
+{% block panel %}
+<section class="panel" aria-labelledby="docs-title">
+  <h2 id="docs-title">Documents</h2>
+  {% if docs %}
+  <div class="scroll-x"><table class="table">
+    <thead><tr><th></th><th>Document</th><th>File</th><th>Expires (stated)</th><th>Check</th><th></th></tr></thead>
+    <tbody>
+    {% for d in docs %}
+      {% set href = url_for('vendors.document', app_id=a.id, doc_id=d.id) %}
+      <tr>
+        <td>{% if d.content_type in ('image/jpeg', 'image/png', 'image/webp') %}<a href="{{ href }}" target="_blank" rel="noopener"><img class="doc-thumb" src="{{ href }}" alt="" loading="lazy"></a>{% endif %}</td>
+        <td><strong>{{ doc_labels[d.doc_type] }}</strong>{% if d.cert_key %}<br><span class="small muted">{{ cert_labels.get(d.cert_key, d.cert_key|replace('_', ' ')|upper) }}</span>{% endif %}</td>
+        <td><a href="{{ href }}" target="_blank" rel="noopener">{{ d.file_name }}</a><br><span class="small muted num">{{ (d.size_bytes / 1024)|round|int }} KB</span></td>
+        <td class="num">{{ d.stated_expires_on.strftime('%b %-d, %Y') if d.stated_expires_on else '—' }}</td>
+        <td><span class="status {{ 'ok' if d.check_status == 'passed' else 'bad' if d.check_status == 'failed' else 'wait' }}">{{ {'received': 'Not checked yet', 'passed': 'Passed', 'failed': 'Failed', 'in_review': 'In review'}[d.check_status] }}</span>
+            {% if d.check_reason %}<br><span class="small muted">{{ d.check_reason }}</span>{% endif %}</td>
+        <td><a class="btn-small" href="{{ href }}?download=1">Download</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <p class="small muted">Opening a document is recorded in the action log.</p>
+  {% else %}<div class="empty">No documents.</div>{% endif %}
+</section>
+
+<div class="grid-2">
+<section class="panel" aria-labelledby="who-title">
+  <h2 id="who-title">Contact and location</h2>
+  <dl class="answers">
+    <dt>Email</dt><dd><a href="mailto:{{ a.email }}">{{ a.email }}</a></dd>
+    <dt>Phone</dt><dd>{{ a.phone }}</dd>
+    <dt>Address</dt><dd>{{ a.address_line1 }}{% if a.address_line2 %}, {{ a.address_line2 }}{% endif %}
+{{ a.city }}, {{ a.state_code }} {{ a.postal_code }}</dd>
+    <dt>Drives up to 2 hours</dt><dd>{{ 'Yes' if a.will_drive_two_hours else 'No' }}</dd>
+    <dt>Heard about us</dt><dd>{{ a.heard_from }}{% if a.referred_by %} ({{ a.referred_by }}){% endif %}</dd>
+    <dt>Watched the intro video</dt><dd>{{ a.video_watched_at.strftime('%b %-d, %Y') if a.video_watched_at else 'No (or no video was set)' }}</dd>
+  </dl>
+</section>
+
+<section class="panel" aria-labelledby="cert-title">
+  <h2 id="cert-title">Certifications</h2>
+  <dl class="answers">
+    <dt>Stage</dt><dd>{{ stages[a.instructor_stage] }}</dd>
+    <dt>Certified through</dt><dd>{{ a.certifying_orgs|join(', ') or '—' }}</dd>
+    <dt>Courses</dt><dd>{{ a.courses|join(', ') or '—' }}</dd>
+    <dt>Red Cross login email</dt><dd>{{ a.red_cross_login_email or '—' }}</dd>
+    <dt>ARC 2025 update</dt><dd>{{ {True: 'Yes', False: 'No'}.get(a.arc_2025_update, '—') }}</dd>
+    <dt>AHA 2025 update</dt><dd>{{ {True: 'Yes', False: 'No'}.get(a.aha_2025_update, '—') }}</dd>
+  </dl>
+</section>
+
+<section class="panel" aria-labelledby="eq-title">
+  <h2 id="eq-title">Equipment</h2>
+  <dl class="answers">
+    {% for name, label, required in equipment %}
+    {% set n = a[name] %}
+    <dt>{{ label }}</dt><dd class="num">{{ '—' if n is none else n }}{% if required and n is not none and n < need_each %} <span class="status bad">Short</span>{% endif %}</dd>
+    {% endfor %}
+    <dt>Laptop with HDMI</dt><dd>{{ 'Yes' if a.has_laptop_hdmi else 'No' }}</dd>
+    <dt>Printer</dt><dd>{{ 'Yes' if a.has_printer else 'No' }}</dd>
+  </dl>
+</section>
+
+<section class="panel" aria-labelledby="goal-title">
+  <h2 id="goal-title">Goals and background</h2>
+  <dl class="answers">
+    <dt>Long-term goal</dt><dd>{{ a.long_term_goal }}</dd>
+    <dt>Support wanted</dt><dd>{{ a.support_wanted|join(', ') }}</dd>
+    <dt>Background</dt><dd>{{ a.background }}</dd>
+  </dl>
+</section>
+</div>
+{% endblock %}

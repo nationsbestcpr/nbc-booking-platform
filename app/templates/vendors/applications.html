@@ -1,0 +1,66 @@
+{% extends "dash/layout.html" %}
+{% block title %}Vendor applications{% endblock %}
+{% block head_meta %}<link rel="stylesheet" href="{{ url_for('static', filename='vendor-apply.css') }}">{% endblock %}
+{% block eyebrow %}Recruiting{% endblock %}
+{% block heading %}Vendor <span class="accent">Applications</span>{% endblock %}
+{% block subhead %}<p>Applications from the vendor instructor form, newest first. Each upload sits in its own slot; the automatic checks will mark them passed, failed or for review.</p>{% endblock %}
+{% block panel %}
+<div class="stats">
+  <div class="stat"><strong class="num">{{ counts.values()|sum }}</strong><span>Applications</span></div>
+  <div class="stat"><strong class="num">{{ counts.get('applied', 0) }}</strong><span>Waiting for checks</span></div>
+  <div class="stat"><strong class="num">{{ counts.get('manual_review', 0) }}</strong><span>Manual review</span></div>
+  <div class="stat"><strong class="num">{{ counts.get('verified', 0) }}</strong><span>Verified</span></div>
+</div>
+
+<section class="panel" aria-labelledby="list-title">
+  <div class="panel-head"><h2 id="list-title">Applications</h2>
+    <form method="get" class="inline-search" role="search">
+      {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+      <div class="field"><label class="sr-only" for="q">Search</label>
+        <input type="search" id="q" name="q" value="{{ q }}" placeholder="Name, email or VA- reference"></div>
+    </form>
+  </div>
+  <nav class="status-tabs" aria-label="By status">
+    <a href="{{ url_for('vendors.applications', q=q or None) }}"{% if not status %} aria-current="page"{% endif %}>All</a>
+    {% for code, label in labels.items() if counts.get(code) %}
+    <a href="{{ url_for('vendors.applications', status=code, q=q or None) }}"{% if status == code %} aria-current="page"{% endif %}>{{ label }} <span class="num">{{ counts[code] }}</span></a>
+    {% endfor %}
+  </nav>
+  {% if rows %}
+  <div class="scroll-x"><table class="table">
+    <thead><tr><th>Applicant</th><th>Reference</th><th>Path</th><th>Location</th><th>Certified through</th><th>Documents</th><th>Status</th><th>Sent</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td><a href="{{ url_for('vendors.application', app_id=r.id) }}">{{ r.first_name }} {{ r.last_name }}</a><br><span class="small muted">{{ r.email }}</span></td>
+        <td class="num">{{ r.reference }}</td>
+        <td>{{ paths[r.path] }}</td>
+        <td>{{ r.city }}, {{ r.state_code }}</td>
+        <td>{{ r.certifying_orgs|join(', ') if r.certifying_orgs else stages[r.instructor_stage] }}</td>
+        <td class="num">{{ r.docs }}</td>
+        <td><span class="status {{ 'ok' if r.status in ('verified', 'call_booked', 'signed', 'active') else 'bad' if r.status in ('declined', 'not_vendor_eligible', 'needs_fix') else 'wait' }}">{{ labels[r.status] }}</span></td>
+        <td class="num small">{{ r.submitted_at.strftime('%b %-d, %Y') }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="empty">No applications{% if status or q %} match{% endif %} yet.</div>
+  {% endif %}
+</section>
+
+<section class="panel" aria-labelledby="embed-title">
+  <h2 id="embed-title">Put the form on nationsbestcpr.com</h2>
+  <p class="small muted">Paste this where the form should appear. It grows to fit each step and scrolls the page to the form when the applicant moves on.</p>
+  <pre class="embed-code">&lt;iframe id="nbc-vendor-form" src="{{ embed_url }}" title="Vendor instructor application" style="width:100%;border:0;min-height:600px" loading="lazy"&gt;&lt;/iframe&gt;
+&lt;script&gt;
+window.addEventListener("message", function (e) {
+  var f = document.getElementById("nbc-vendor-form");
+  if (!f || e.source !== f.contentWindow || !e.data) return;
+  if (e.data.type === "nbc-vendor-form-height") f.style.height = e.data.height + "px";
+  if (e.data.type === "nbc-vendor-form-scroll") f.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+&lt;/script&gt;</pre>
+  <p class="small muted">Or link to it directly: <a href="{{ url_for('vendors.apply') }}">{{ url_for('vendors.apply', _external=True) }}</a></p>
+</section>
+{% endblock %}

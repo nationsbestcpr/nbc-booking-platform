@@ -1,0 +1,57 @@
+{# Field macros for the vendor application (imported with context: they read errors and form). #}
+{%- macro err(name) -%}
+<p class="error" id="err-{{ name }}" role="alert"{% if not errors.get(name) %} hidden{% endif %}>{{ errors.get(name, '') }}</p>
+{%- endmacro -%}
+
+{%- macro val(name) -%}{{ form.get(name) if form.get(name) is string else '' }}{%- endmacro -%}
+
+{%- macro picked(name, value) -%}
+{%- set v = form.get(name) -%}
+{%- if (v is string and v == value) or (v is not string and v and value in v) %} checked{% endif -%}
+{%- endmacro -%}
+
+{%- macro text(name, label, type='text', autocomplete=None, hint=None, required=True, inputmode=None, maxlength=200, placeholder=None) -%}
+<div class="field">
+  <label for="f-{{ name }}">{{ label }}{% if not required %} <span class="opt">optional</span>{% endif %}</label>
+  <input type="{{ type }}" id="f-{{ name }}" name="{{ name }}" value="{{ val(name) }}" maxlength="{{ maxlength }}"
+         {% if autocomplete %}autocomplete="{{ autocomplete }}"{% endif %} {% if inputmode %}inputmode="{{ inputmode }}"{% endif %}
+         {% if placeholder %}placeholder="{{ placeholder }}"{% endif %}
+         {% if required %}required{% endif %} aria-describedby="err-{{ name }}{% if hint %} hint-{{ name }}{% endif %}"
+         {% if errors.get(name) %}aria-invalid="true"{% endif %}>
+  {% if hint %}<span class="hint" id="hint-{{ name }}">{{ hint }}</span>{% endif %}
+  {{ err(name) }}
+</div>
+{%- endmacro -%}
+
+{%- macro yesno(name, legend, hint=None, yes='Yes', no='No') -%}
+<fieldset class="field yesno" data-required-group="{{ name }}">
+  <legend>{{ legend }}</legend>
+  {% if hint %}<span class="hint">{{ hint }}</span>{% endif %}
+  <div class="choice-tiles compact">
+    <label class="tile"><input type="radio" name="{{ name }}" value="yes"{{ picked(name, 'yes') }}><strong>{{ yes }}</strong></label>
+    <label class="tile"><input type="radio" name="{{ name }}" value="no"{{ picked(name, 'no') }}><strong>{{ no }}</strong></label>
+  </div>
+  {{ err(name) }}
+</fieldset>
+{%- endmacro -%}
+
+{%- macro upload(name, label, hint=None, required=True, images_only=False, max_files=1, capture=False) -%}
+<div class="field upload" data-upload>
+  <span class="label" id="lbl-{{ name }}">{{ label }}{% if not required %} <span class="opt">optional</span>{% endif %}</span>
+  {% if hint %}<span class="hint">{{ hint }}</span>{% endif %}
+  <label class="drop" for="f-{{ name }}">
+    <span class="drop-icon" aria-hidden="true">↑</span>
+    <span class="drop-text"><strong>{{ 'Choose a photo' if images_only else 'Choose a file' }}</strong> or drop it here</span>
+    <span class="drop-types">{{ 'JPG, PNG or HEIC photo' if images_only else 'PDF, JPG, PNG or HEIC' }} · up to 10 MB{% if max_files > 1 %} · up to {{ max_files }} files{% endif %}</span>
+  </label>
+  <input class="file-input" type="file" id="f-{{ name }}" name="{{ name }}" aria-labelledby="lbl-{{ name }}"
+         accept="{{ 'image/*,.heic,.heif' if images_only else 'application/pdf,image/*,.heic,.heif' }}"
+         {% if max_files > 1 %}multiple{% endif %} {% if capture %}capture="environment"{% endif %}
+         data-max-files="{{ max_files }}" {% if images_only %}data-images-only{% endif %} {% if required %}data-required-file{% endif %}
+         aria-describedby="err-{{ name }}">
+  <ul class="file-list" aria-live="polite"></ul>
+  {% if form %}<p class="hint reattach" hidden>Attach this again: files aren't kept when a form is sent back.</p>{% endif %}
+  {{ err(name) }}
+</div>
+{%- endmacro -%}
+
