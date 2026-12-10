@@ -57,6 +57,16 @@ window.addEventListener("message", function (e) {
 </script>
 ```
 
+## Publishing on Replit
+
+If Replit's publish offers "database changes" and they are approved after a
+migration added tables, Replit makes bare, empty copies of those tables in the
+published database first, and the migration then stops with "relation already
+exists" (this happened with 0015 on 12/10). `flask db upgrade` now removes such
+copies before migrating, but only when every one is empty and no other table
+points at them (`app/cli.py`, `drop_premade_tables`); otherwise it leaves them
+and the upgrade fails as before. Still: don't approve Replit's database changes.
+
 ## Not built yet (next steps in the spec)
 
 - The automatic checks: the 2-hour drive check against Locations (sets

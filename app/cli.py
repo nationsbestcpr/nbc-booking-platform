@@ -45,8 +45,75 @@ def _alembic() -> AlembicConfig:
 def upgrade(revision: str) -> None:
     """Bring the database up to REVISION (default: the latest)."""
     click.echo(f"Upgrading the {current_app.config['APP_ENV']} database to {revision} ...")
-    command.upgrade(_alembic(), revision)
+    cfg = _alembic()
+    _clear_premade_tables(cfg, revision)
+    command.upgrade(cfg, revision)
     click.echo("Done.")
+
+
+# Replit's publish can offer to make the published database "match" the
+# workspace's. Approving that after a migration added tables creates bare,
+# empty copies of them (no triggers, comments or reference rows) before the
+# published app has run the migration, which then stops with "relation already
+# exists". Such copies are removed first, but only when every one is empty and
+# nothing else points at them; otherwise the upgrade fails as before and the
+# developer decides.
+_CREATE_TABLE = re.compile(r"^\s*CREATE\s+TABLE\s+(?!IF\s+NOT\s+EXISTS)(?:public\.)?\"?([a-z_][a-z0-9_]*)\"?",
+                           re.IGNORECASE | re.MULTILINE)
+
+
+def tables_created_by(revisions: list[str]) -> list[str]:
+    """Tables that these migrations' frozen SQL files create, in creation order."""
+    names: list[str] = []
+    for rev in revisions:
+        for path in sorted((ROOT / "migrations" / "sql").glob(f"{rev}_*.sql")):
+            names += [n.lower() for n in _CREATE_TABLE.findall(path.read_text())]
+    return names
+
+
+def drop_premade_tables(conn, tables: list[str]) -> tuple[list[str], str | None]:
+    """Drop the tables in TABLES that already exist, if all are empty and only point at each other.
+
+    Returns (dropped, reason not dropped)."""
+    from sqlalchemy import text
+    present = [t for t in tables if conn.execute(text("SELECT to_regclass(:t)"), {"t": f"public.{t}"}).scalar()]
+    if not present:
+        return [], None
+    for t in present:
+        if conn.execute(text(f'SELECT EXISTS (SELECT 1 FROM "{t}")')).scalar():
+            return [], f"{t} already has rows"
+    outside = conn.execute(text("""
+        SELECT c.conrelid::regclass::text || ' -> ' || c.confrelid::regclass::text
+          FROM pg_constraint c
+         WHERE c.contype = 'f'
+           AND c.confrelid = ANY (CAST(:ts AS regclass[]))
+           AND NOT (c.conrelid = ANY (CAST(:ts AS regclass[])))
+    """), {"ts": [f"public.{t}" for t in present]}).scalars().all()
+    if outside:
+        return [], "other tables point at them (" + ", ".join(outside) + ")"
+    for t in reversed(present):
+        conn.execute(text(f'DROP TABLE "{t}"'))
+    return present, None
+
+
+def _clear_premade_tables(cfg: AlembicConfig, target: str) -> None:
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+    from . import db as _db
+    script = ScriptDirectory.from_config(cfg)
+    with _db.engine().begin() as conn:
+        current = MigrationContext.configure(conn).get_current_revision()
+        if current is None:
+            return                              # a new database: nothing can be ahead of it
+        pending = [s.revision for s in script.iterate_revisions(target, current)]
+        if not pending:
+            return
+        dropped, why_not = drop_premade_tables(conn, tables_created_by(list(reversed(pending))))
+    if dropped:
+        click.echo("Removed empty copies of " + ", ".join(dropped) + " that Replit's publish made before "
+                   "their migration ran; the migration creates them properly now.")
+    elif why_not:
+        click.echo(f"Note: tables a migration creates already exist, and were left alone: {why_not}.")
 
 
 @db_cli.command("downgrade", context_settings={"ignore_unknown_options": True})
