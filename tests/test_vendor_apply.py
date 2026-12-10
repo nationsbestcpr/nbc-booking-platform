@@ -249,3 +249,21 @@ def test_admins_set_the_video_and_the_check_settings(client, dbq, sign_in):
     values = {r["key"]: r["value"] for r in dbq.fetch_all("SELECT key, value FROM app_settings WHERE key LIKE 'vendor_%'")}
     assert values["vendor_intro_video_url"] is None and values["vendor_background_check_max_age_days"] is None
     assert values["vendor_checks_min_confidence"] == 0.8
+
+
+def test_test_site_has_fill_buttons_and_test_files(client):
+    html = client.get("/become-a-vendor").get_data(as_text=True)
+    assert html.count("data-demo-fill=") == 9 and 'data-demo-files="/become-a-vendor/demo-files/"' in html
+    r = client.get("/become-a-vendor/demo-files/09_Step7_W-9.pdf")
+    assert r.status_code == 200 and r.data.startswith(b"%PDF")
+    assert client.get("/become-a-vendor/demo-files/..%2Fvendor_applications.py").status_code == 404
+
+
+def test_the_live_site_has_no_fill_buttons(app, client):
+    app.config["APP_ENV"] = "production"
+    try:
+        html = client.get("/become-a-vendor").get_data(as_text=True)
+        assert "data-demo-fill" not in html and "data-demo-files" not in html
+        assert client.get("/become-a-vendor/demo-files/09_Step7_W-9.pdf").status_code == 404
+    finally:
+        app.config["APP_ENV"] = "local"

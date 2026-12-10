@@ -78,6 +78,16 @@ Without `ANTHROPIC_API_KEY` the jobs wait (no attempts used up) and staff can
 decide documents by hand. A check with Claude Sonnet costs a cent or two per
 document (more for long PDFs).
 
+## Demo: "Fill with test data"
+
+On the test site and local copies (not the live site; `VENDOR_FORM_DEMO_FILL=no` turns
+them off there too), every step has a **Fill with test data** button. It fills that step
+with one fictional applicant, Jordan Ellis of Richmond, VA (a fresh
+`jordan.ellis.demoNNNN@example.com` email per browser session), and attaches the
+matching test documents from `app/demo_files/vendor` (served at
+`/become-a-vendor/demo-files/`, a 404 on the live site). Every step agrees with the
+others and with the documents, so the Claude checks can pass them.
+
 ## Statuses
 
 `vendor_application_statuses`: the eleven built-in statuses from the build

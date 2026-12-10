@@ -29,7 +29,7 @@
   <div class="progress" hidden><div class="progress-bar"></div></div>
   <p class="step-count small muted" aria-live="polite" hidden></p>
 
-  <form class="vapply-form" method="post" action="{{ url_for('vendors.apply_submit') }}" enctype="multipart/form-data" novalidate id="vendor-form">
+  <form class="vapply-form" method="post" action="{{ url_for('vendors.apply_submit') }}" enctype="multipart/form-data" novalidate id="vendor-form"{% if demo %} data-demo-files="{{ demo_files }}"{% endif %}>
     {{ signed_form_input('/become-a-vendor') }}
     {% if embed %}<input type="hidden" name="embed" value="1">{% endif %}
     <input type="hidden" name="video_watched" value="{{ val('video_watched') or '0' }}" id="f-video_watched">
@@ -39,6 +39,7 @@
     {# 1 ------------------------------------------------------------------------------------------------ #}
     <section class="vstep" data-step="1" aria-labelledby="s1-title">
       <h2 id="s1-title"><span class="step-tag">Step 1</span> Welcome</h2>
+      {% if demo %}<button type="button" class="demo-fill" data-demo-fill="1" hidden>Fill with test data</button>{% endif %}
       {% if video %}
       <p>Start with this short video. It explains how vendor instructors work with us. <strong>Watch it to the end to continue.</strong></p>
       <div class="video" data-video="{{ video.kind }}" {% if video.id %}data-video-id="{{ video.id }}"{% endif %}>
@@ -77,6 +78,7 @@
     {# 2 ------------------------------------------------------------------------------------------------ #}
     <section class="vstep" data-step="2" aria-labelledby="s2-title">
       <h2 id="s2-title"><span class="step-tag">Step 2</span> Your path</h2>
+      {% if demo %}<button type="button" class="demo-fill" data-demo-fill="2" hidden>Fill with test data</button>{% endif %}
       <fieldset class="field" data-required-group="path">
         <legend>How would you like to work with us?</legend>
         <div class="choice-tiles big">
@@ -92,6 +94,7 @@
     {# 3 ------------------------------------------------------------------------------------------------ #}
     <section class="vstep" data-step="3" aria-labelledby="s3-title">
       <h2 id="s3-title"><span class="step-tag">Step 3</span> About you</h2>
+      {% if demo %}<button type="button" class="demo-fill" data-demo-fill="3" hidden>Fill with test data</button>{% endif %}
       <div class="row-2">
         {{ text('first_name', 'First name', autocomplete='given-name', maxlength=80) }}
         {{ text('last_name', 'Last name', autocomplete='family-name', maxlength=80) }}
@@ -116,6 +119,7 @@
     {# 4 ------------------------------------------------------------------------------------------------ #}
     <section class="vstep" data-step="4" aria-labelledby="s4-title">
       <h2 id="s4-title"><span class="step-tag">Step 4</span> Where you'll teach from</h2>
+      {% if demo %}<button type="button" class="demo-fill" data-demo-fill="4" hidden>Fill with test data</button>{% endif %}
       <p class="muted">We use your address to find the NBC class locations within a 2-hour drive of you.</p>
       {{ text('address_line1', 'Street address', autocomplete='address-line1') }}
       {{ text('address_line2', 'Apartment, suite, etc.', autocomplete='address-line2', required=False) }}
@@ -140,6 +144,7 @@
     {# 5 ------------------------------------------------------------------------------------------------ #}
     <section class="vstep" data-step="5" aria-labelledby="s5-title">
       <h2 id="s5-title"><span class="step-tag">Step 5</span> Your certifications</h2>
+      {% if demo %}<button type="button" class="demo-fill" data-demo-fill="5" hidden>Fill with test data</button>{% endif %}
       <fieldset class="field" data-required-group="instructor_stage">
         <legend>Where are you as an instructor?</legend>
         <div class="choice-tiles">
@@ -207,6 +212,7 @@
     {# 6 ------------------------------------------------------------------------------------------------ #}
     <section class="vstep" data-step="6" aria-labelledby="s6-title">
       <h2 id="s6-title"><span class="step-tag">Step 6</span> Your equipment</h2>
+      {% if demo %}<button type="button" class="demo-fill" data-demo-fill="6" hidden>Fill with test data</button>{% endif %}
       <p class="muted">Vendors bring their own training equipment: at least <strong>{{ need_each }} of each</strong> of the first four items.</p>
       <div class="counters">
         {% for name, label, required in equipment %}
@@ -235,6 +241,7 @@
     {# 7 ------------------------------------------------------------------------------------------------ #}
     <section class="vstep" data-step="7" aria-labelledby="s7-title">
       <h2 id="s7-title"><span class="step-tag">Step 7</span> Your documents</h2>
+      {% if demo %}<button type="button" class="demo-fill" data-demo-fill="7" hidden>Fill with test data</button>{% endif %}
       <p class="muted">Each document has its own slot. We check them as soon as you send the application.</p>
       {{ upload('doc_resume', 'Resume', max_files=5) }}
       {{ upload('doc_drivers_license', "Driver's license", hint='A clear photo of the front, not expired. The name must match this application.', max_files=2, capture=True) }}
@@ -255,6 +262,7 @@
     {# 8 ------------------------------------------------------------------------------------------------ #}
     <section class="vstep" data-step="8" aria-labelledby="s8-title">
       <h2 id="s8-title"><span class="step-tag">Step 8</span> Your goals</h2>
+      {% if demo %}<button type="button" class="demo-fill" data-demo-fill="8" hidden>Fill with test data</button>{% endif %}
       <fieldset class="field" data-required-group="long_term_goal">
         <legend>What's your long-term goal with teaching CPR?</legend>
         <div class="choice-tiles">
@@ -279,6 +287,7 @@
     {# 9 ------------------------------------------------------------------------------------------------ #}
     <section class="vstep" data-step="9" aria-labelledby="s9-title">
       <h2 id="s9-title"><span class="step-tag">Step 9</span> Review and send</h2>
+      {% if demo %}<button type="button" class="demo-fill" data-demo-fill="9" hidden>Fill with test data</button>{% endif %}
       <p class="muted">Check your answers. Use Edit to change anything.</p>
       <div class="review" id="review" aria-live="polite"></div>
       <label class="check attest"><input type="checkbox" name="attest" value="yes"{{ picked('attest', 'yes') }} required aria-describedby="err-attest">

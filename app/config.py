@@ -28,6 +28,8 @@ class Config:
     PASSWORD_MIN_LENGTH = 10
 
     # Sites that may show the vendor application in an iframe (space-separated origins, wildcards allowed).
+    # "Fill with test data" buttons on /become-a-vendor (demos). Never on the live site; off with "no".
+    VENDOR_FORM_DEMO_FILL = os.environ.get("VENDOR_FORM_DEMO_FILL", "yes").strip().lower() not in ("no", "0", "false", "off")
     VENDOR_FORM_FRAME_ANCESTORS = os.environ.get("VENDOR_FORM_FRAME_ANCESTORS",
                                                  "https://nationsbestcpr.com https://*.nationsbestcpr.com")
 

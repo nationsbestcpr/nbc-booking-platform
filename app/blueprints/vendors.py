@@ -5,6 +5,8 @@ Public (no account needed):
   POST /become-a-vendor               check and save it (app/vendor_applications.py)
   GET  /become-a-vendor/received      "We have your application", with its reference and the one-time follow link
   GET  /become-a-vendor/follow/<token> tie the application to the signed-in account (or make one first)
+  GET  /become-a-vendor/demo-files/<name>  the test documents the "Fill with test data" buttons attach
+                                      (test site and local only: app/demo_files/vendor)
 
 The applicant, signed in (their account follows the application):
   GET  /my/vendor-application                         status, what to do next, each document's result
@@ -41,7 +43,7 @@ from datetime import date, datetime, timezone
 from urllib.parse import parse_qs, urlparse
 
 from flask import (Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request,
-                   url_for)
+                   send_from_directory, url_for)
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
@@ -105,13 +107,29 @@ def allow_framing(resp: Response) -> Response:
     return resp
 
 
+DEMO_DIR = Path(__file__).resolve().parent.parent / "demo_files" / "vendor"
+
+
+def demo_fill_on() -> bool:
+    """The "Fill with test data" buttons: test site and local copies only, never the live site."""
+    return current_app.config["APP_ENV"] != "production" and bool(current_app.config.get("VENDOR_FORM_DEMO_FILL", True))
+
+
+@bp.get("/become-a-vendor/demo-files/<name>")
+def demo_file(name: str):
+    if not demo_fill_on() or not re.fullmatch(r"[\w.-]+\.(pdf|jpg)", name) or not (DEMO_DIR / name).is_file():
+        abort(404)
+    return send_from_directory(DEMO_DIR, name, max_age=300)
+
+
 def _page(errors: dict | None = None, form: dict | None = None, status: int = 200):
     return render_template(
         "vendors/apply.html", errors=errors or {}, form=form or {}, embed=_embedded(), video=_video(),
         paths=va.PATHS, heard_from=va.HEARD_FROM, stages=va.STAGES, orgs=va.ORGS, courses=va.COURSES,
         cert_slots=va.CERT_SLOTS, goals=va.GOALS, support=va.SUPPORT, equipment=va.EQUIPMENT,
         doc_slots=va.DOC_SLOTS, states=va.US_STATES, contact=va.CONTACT, need_each=va.REQUIRED_EACH,
-        today=date.today().isoformat()), status
+        today=date.today().isoformat(), demo=demo_fill_on(),
+        demo_files=url_for("vendors.demo_file", name="x")[:-1]), status
 
 
 @bp.get("/become-a-vendor")

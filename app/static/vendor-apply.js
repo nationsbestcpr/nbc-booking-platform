@@ -495,5 +495,96 @@
     startAt = hash ? Math.min(parseInt(hash, 10), furthest) : 1;
     if (resumeAt > 1 && savedNote) savedNote.textContent = "Welcome back: your answers were saved on this device";
   }
+
+  /* ---------- Demo: "Fill with test data" (test site only; the server leaves the buttons out on the live site) ----
+     Every step fills in the same fictional applicant, Jordan Ellis of Richmond, VA, and attaches the matching test
+     documents (/become-a-vendor/demo-files/), so names and dates agree across steps and with the documents. */
+  var demoBase = form.getAttribute("data-demo-files");
+  if (demoBase) {
+    var demoTag;
+    try { demoTag = sessionStorage.getItem("nbc-vendor-demo-tag"); } catch (e) {}
+    if (!demoTag) {
+      demoTag = String(Math.floor(1000 + Math.random() * 9000));
+      try { sessionStorage.setItem("nbc-vendor-demo-tag", demoTag); } catch (e) {}
+    }
+    var DEMO_EMAIL = "jordan.ellis.demo" + demoTag + "@example.com";
+    var DEMO = {
+      1: { video: true },
+      2: { path: "vendor" },
+      3: { first_name: "Jordan", last_name: "Ellis", email: DEMO_EMAIL, phone: "(804) 555-0173",
+           heard_from: "Search engine" },
+      4: { address_line1: "1418 Carrington Lane", address_line2: "", city: "Richmond", state_code: "VA",
+           postal_code: "23225", will_drive_two_hours: "yes" },
+      5: { instructor_stage: "part_time_years", certifying_orgs: ["ARC"], courses: ["FA/CPR/AED", "BLS"],
+           red_cross_login_email: "@email", arc_2025_update: "yes",
+           cert_arc_fa_cpr_aed_expires: "2027-03-31", cert_arc_bls_expires: "2027-03-31",
+           files: { cert_arc_fa_cpr_aed: ["01_Step5_ARC_FA-CPR-AED_Instructor_Certificate.pdf"],
+                    cert_arc_bls: ["02_Step5_ARC_BLS_Instructor_Certificate.pdf"],
+                    update_arc: ["03_Step5_ARC_2025_Update_Completion.pdf"] } },
+      6: { adult_manikins: "4", infant_manikins: "4", aed_trainers: "4", limb_trainers: "4", adult_bvms: "2",
+           infant_bvms: "2", has_laptop_hdmi: "yes", has_printer: "yes",
+           files: { doc_equipment_photo: ["04_Step6_Equipment_Photo.jpg"] } },
+      7: { files: { doc_resume: ["05_Step7_Resume.pdf"],
+                    doc_drivers_license: ["06_Step7_Drivers_License_Front.jpg", "07_Step7_Drivers_License_Back.jpg"],
+                    doc_background_check: ["08_Step7_Background_Check_Report.pdf"],
+                    doc_w9: ["09_Step7_W-9.pdf"],
+                    doc_liability_insurance: ["10_Step7_Liability_Insurance_Certificate_optional.pdf"] } },
+      8: { long_term_goal: "Subcontracting: teaching for other CPR businesses",
+           support_wanted: ["Just send me teaching opportunities", "Help issuing certifications and setting up classes"],
+           background: "I became an instructor after volunteering as a firefighter and EMT, where I trained new members " +
+                       "in CPR and AED use. I have taught Red Cross First Aid/CPR/AED and BLS classes part-time since " +
+                       "2020 for community groups, parents and urgent care staff, about 1,100 students so far." },
+      9: { attest: "yes" }
+    };
+    var setValue = function (name, value) {
+      var els = form.elements[name];
+      if (!els) return;
+      if (value === "@email") value = (form.elements.email && form.elements.email.value) || DEMO_EMAIL;
+      var list = (els.length !== undefined && els.tagName !== "SELECT") ? Array.prototype.slice.call(els) : [els];
+      var want = Array.isArray(value) ? value : [value];
+      list.forEach(function (el) {
+        if (el.type === "radio" || el.type === "checkbox") el.checked = want.indexOf(el.value) >= 0;
+        else el.value = want[0];
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      applyRules();                         // so the fields a choice reveals are there for the next value
+    };
+    var attach = function (name, files) {
+      var input = form.elements[name];
+      if (!input || !window.DataTransfer) return Promise.resolve();
+      return Promise.all(files.map(function (f) {
+        return fetch(demoBase + encodeURIComponent(f)).then(function (r) {
+          if (!r.ok) throw new Error(f);
+          return r.blob();
+        }).then(function (b) {
+          return new File([b], f, { type: /\.jpg$/.test(f) ? "image/jpeg" : "application/pdf" });
+        });
+      })).then(function (made) {
+        var dt = new DataTransfer();
+        made.forEach(function (file) { dt.items.add(file); });
+        input.files = dt.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    };
+    var fillStep = function (n, button) {
+      var data = DEMO[n] || {};
+      if (data.video && typeof finish === "function") finish();
+      Object.keys(data).forEach(function (k) { if (k !== "files" && k !== "video") setValue(k, data[k]); });
+      var jobs = Object.keys(data.files || {}).map(function (k) { return attach(k, data.files[k]); });
+      button.disabled = true; button.textContent = jobs.length ? "Attaching test files…" : "Filled";
+      Promise.all(jobs).then(function () {
+        button.textContent = "Filled with test data"; button.disabled = false;
+        clearErrors(steps[n - 1]); applyRules(); markStepper(); saveDraft();
+        if (n === total) buildReview();
+      }, function () {
+        button.textContent = "Couldn't attach a test file. Try again"; button.disabled = false;
+      });
+    };
+    Array.prototype.forEach.call(form.querySelectorAll("[data-demo-fill]"), function (b) {
+      b.hidden = false;
+      b.addEventListener("click", function () { fillStep(parseInt(b.getAttribute("data-demo-fill"), 10), b); });
+    });
+  }
   show(startAt, false);
 })();
