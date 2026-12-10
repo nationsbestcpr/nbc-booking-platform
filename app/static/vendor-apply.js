@@ -132,6 +132,9 @@
       if (!visible(input)) return;
       if (input.hasAttribute("data-required-file") && !input.files.length) fail(input.name, "Attach this document.");
     });
+    if (n === 3 && emailState.exists && form.elements.email &&
+        emailState.email === form.elements.email.value.trim().toLowerCase())
+      fail("email", "We already have an application from this email.");
     if (n === 5) checkCertificates(fail);
     if (n === 9) {
       var attest = form.elements.attest;
@@ -372,6 +375,36 @@
     return l ? l.childNodes[0].textContent.trim() : el.name;
   }
 
+  /* ---------- Already applied? Asked as soon as the email is typed (step 3) ---------- */
+  var emailState = { email: "", exists: false };
+  var existsBox = document.getElementById("email-exists"), testBox = document.getElementById("email-test-data");
+  function showEmailState(exists, testData) {
+    if (existsBox) existsBox.hidden = !exists;
+    if (testBox) testBox.hidden = !testData;
+    postHeight();
+  }
+  var checkUrl = form.getAttribute("data-email-check"), emailField = form.elements.email, emailTimer = null;
+  function checkEmail() {
+    if (!checkUrl || !emailField || !window.fetch) return;
+    var email = emailField.value.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { emailState = { email: email, exists: false }; showEmailState(false, false); return; }
+    fetch(checkUrl + "?email=" + encodeURIComponent(email), { credentials: "same-origin" })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (emailField.value.trim().toLowerCase() !== email) return;   // typed on since
+        emailState = { email: email, exists: !!res.exists };
+        showEmailState(!!res.exists, !!res.test_data);
+        if (res.exists) setError("email", "We already have an application from this email.");
+        else if (errorBox("email") && /already have an application/.test(errorBox("email").textContent)) setError("email", "");
+      })
+      .catch(function () {});
+  }
+  if (emailField) {
+    emailField.addEventListener("input", function () { clearTimeout(emailTimer); emailTimer = setTimeout(checkEmail, 700); });
+    emailField.addEventListener("change", checkEmail);
+    if (emailField.value) checkEmail();
+  }
+
   /* ---------- Draft kept on this device (answers only, never files) ---------- */
   var saveTimer = null;
   function saveDraft() {
@@ -470,6 +503,7 @@
         var first = null;
         Object.keys(res.errors).forEach(function (name) {
           setError(name, res.errors[name]);
+          if (name === "email" && /already have an application/.test(res.errors[name])) showEmailState(true, false);
           var s = stepOf(name); if (s && (first === null || s < first)) first = s;
         });
         markStepper();
@@ -511,13 +545,7 @@
      documents (/become-a-vendor/demo-files/), so names and dates agree across steps and with the documents. */
   var demoBase = form.getAttribute("data-demo-files");
   if (demoBase) {
-    var demoTag;
-    try { demoTag = sessionStorage.getItem("nbc-vendor-demo-tag"); } catch (e) {}
-    if (!demoTag) {
-      demoTag = String(Math.floor(1000 + Math.random() * 9000));
-      try { sessionStorage.setItem("nbc-vendor-demo-tag", demoTag); } catch (e) {}
-    }
-    var DEMO_EMAIL = "jordan.ellis.demo" + demoTag + "@example.com";
+    var DEMO_EMAIL = "jordan.ellis.demo@example.com";   // the same every time: sending it again replaces it
     var DEMO = {
       1: { video: true },
       2: { path: "vendor" },
@@ -580,6 +608,10 @@
     var fillStep = function (n, button) {
       var data = DEMO[n] || {};
       if (data.video && typeof finish === "function") finish();
+      if (n === 3 && !form.elements.demo) {           // tells the server this is the test applicant
+        var mark = document.createElement("input"); mark.type = "hidden"; mark.name = "demo"; mark.value = "1";
+        form.appendChild(mark);
+      }
       Object.keys(data).forEach(function (k) { if (k !== "files" && k !== "video") setValue(k, data[k]); });
       var jobs = Object.keys(data.files || {}).map(function (k) { return attach(k, data.files[k]); });
       button.disabled = true; button.textContent = jobs.length ? "Attaching test files…" : "Filled";

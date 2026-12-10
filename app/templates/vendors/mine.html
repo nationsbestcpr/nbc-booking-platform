@@ -14,11 +14,35 @@
 </section>
 {% else %}
 <section class="panel vstatus vstatus-{{ a.stage }}" aria-labelledby="status-title">
-  <span class="eyebrow">Status</span>
+  <span class="eyebrow">Where your application stands</span>
   <h2 id="status-title">{{ a.status_label }}</h2>
   <p>{{ a.applicant_message }}</p>
-  <p class="muted small">Since {{ a.status_changed_at|office_time }}</p>
+  <p class="muted small">Since {{ a.status_changed_at|office_time }}{% if docs %} · Documents: {{ counts.passed }} of {{ docs|length }} accepted{% if counts.received %}, {{ counts.received }} being checked{% endif %}{% if counts.in_review %}, {{ counts.in_review }} being reviewed{% endif %}{% if counts.failed %}, <strong>{{ counts.failed }} to upload again</strong>{% endif %}{% endif %}</p>
+  {% if todo %}
+  <div class="vnext">
+    <h3>What to do next</h3>
+    <ol>{% for t in todo %}<li>{{ t }}</li>{% endfor %}</ol>
+  </div>
+  {% elif a.stage == 'closed' %}
+  <p class="small">Questions? Vendor Relations: {{ contact.phone }} (call or text) · <a href="mailto:{{ contact.email }}">{{ contact.email }}</a>.</p>
+  {% endif %}
 </section>
+
+{% if step is not none %}
+<section class="panel" aria-labelledby="journey-title">
+  <h2 id="journey-title">Your steps to teaching with us</h2>
+  <ol class="journey">
+  {% for title, blurb in journey %}
+    {% set state = 'done' if loop.index0 < step or step == journey|length else ('now' if loop.index0 == step else 'later') %}
+    <li class="j-{{ state }}"{% if state == 'now' %} aria-current="step"{% endif %}>
+      <span class="j-dot" aria-hidden="true">{% if state == 'done' %}✓{% else %}{{ loop.index }}{% endif %}</span>
+      <span class="j-text"><strong>{{ title }}</strong>
+        <span class="small muted">{% if state == 'now' %}You're here. {% elif state == 'done' %}Done. {% endif %}{{ blurb }}</span></span>
+    </li>
+  {% endfor %}
+  </ol>
+</section>
+{% endif %}
 
 {% if messages %}
 <section class="panel" aria-labelledby="msg-title">

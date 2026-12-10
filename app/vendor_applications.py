@@ -14,6 +14,7 @@ status emails come after this and move the status on; see docs/vendor-applicatio
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import secrets
 from dataclasses import dataclass, field
@@ -503,3 +504,55 @@ def application_stage(user) -> str | None:
              ORDER BY a.submitted_at DESC LIMIT 1
         """, u=user.id, verified=bool(user.email_verified), e=user.email or "")
     return g._vendor_app_stage
+
+
+# --- Test data (the "Fill with test data" buttons, test site only) -----------------------------------------------
+# Sending the test applicant again replaces the earlier test application, so demos can be run again and again.
+# Real applicants can't use these addresses: example.com takes no mail, and the server only replaces them when the
+# form says it was filled with test data on a site where the buttons are on.
+
+DEMO_EMAIL = "jordan.ellis.demo@example.com"
+_DEMO_EMAIL = re.compile(r"^jordan\.ellis\.demo\d{0,4}@example\.com$")
+
+
+def is_demo_email(email: str | None) -> bool:
+    return bool(email) and bool(_DEMO_EMAIL.match(email.strip().lower()))
+
+
+def replace_demo(email: str, password: str | None) -> list[str]:
+    """Delete the earlier test applications for this test email (their documents and history go with them) and set
+    the test account's password to the one just chosen. Returns the references deleted."""
+    email = email.strip().lower()
+    if not is_demo_email(email):
+        raise ValueError("not a test address")
+    from werkzeug.security import generate_password_hash
+    with db.transaction() as conn:
+        gone = [r[0] for r in conn.execute(text("""
+            DELETE FROM vendor_applications WHERE lower(email) = :e RETURNING reference
+        """), {"e": email})]
+        if password:
+            conn.execute(text("""
+                UPDATE user_identities SET password_hash = :h, failed_attempts = 0, locked_until = NULL
+                 WHERE provider = 'password' AND subject = :e
+            """), {"h": generate_password_hash(password), "e": email})
+        if gone:
+            conn.execute(text("""
+                INSERT INTO audit_log (actor_type, action, entity_type, after, reason)
+                VALUES ('system', 'vendor_application.test_data_replaced', 'vendor_application',
+                        CAST(:after AS jsonb), 'Sent again with the "Fill with test data" buttons (test site)')
+            """), {"after": json.dumps({"email": email, "references": gone})})
+    return gone
+
+
+def existing_application(email: str, user_id: int | None = None) -> dict | None:
+    """An application already sent with this email (or by this account), newest first."""
+    return db.fetch_one("""
+        SELECT a.id, a.reference, a.submitted_at, a.user_account_id, s.stage
+          FROM vendor_applications a JOIN vendor_application_statuses s ON s.code = a.status
+         WHERE lower(a.email) = lower(:e) OR (CAST(:u AS bigint) IS NOT NULL AND a.user_account_id = :u)
+         ORDER BY a.submitted_at DESC LIMIT 1
+    """, e=email or "", u=user_id)
+
+
+ALREADY_APPLIED = ("We already have an application from this email. Sign in with it to see where your application "
+                   "stands, or contact Vendor Relations if something needs changing.")

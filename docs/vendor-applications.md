@@ -78,15 +78,27 @@ Without `ANTHROPIC_API_KEY` the jobs wait (no attempts used up) and staff can
 decide documents by hand. A check with Claude Sonnet costs a cent or two per
 document (more for long PDFs).
 
+## Sending again
+
+An email that already has an application can't send another one: step 3 asks
+(`/become-a-vendor/email-check`, yes or no only) as soon as the email is typed and points
+the applicant to sign in or contact Vendor Relations, and the server refuses a duplicate
+too. A signed-in applicant who already applied sees that at the top of the form.
+
 ## Demo: "Fill with test data"
 
 On the test site and local copies (not the live site; `VENDOR_FORM_DEMO_FILL=no` turns
 them off there too), every step has a **Fill with test data** button. It fills that step
-with one fictional applicant, Jordan Ellis of Richmond, VA (a fresh
-`jordan.ellis.demoNNNN@example.com` email per browser session), and attaches the
+with one fictional applicant, Jordan Ellis of Richmond, VA (always
+`jordan.ellis.demo@example.com`, password `TestDemo2026!`), and attaches the
 matching test documents from `app/demo_files/vendor` (served at
 `/become-a-vendor/demo-files/`, a 404 on the live site). Every step agrees with the
-others and with the documents, so the Claude checks can pass them.
+others and with the documents, so the Claude checks can pass them. Sending the test
+applicant again replaces the earlier test application (deleted with its documents and
+history; the account's password is reset to the one sent; logged as
+`vendor_application.test_data_replaced`), so a demo can be run again and again. Only when
+the form was filled with the buttons, the email is the test address, and the buttons are
+on: typed by hand, or on the live site, it's an ordinary duplicate.
 
 ## Statuses
 
@@ -134,6 +146,8 @@ goes on their account.
 
 From then on, signing in lands on **/my/vendor-application** while the application is in
 progress, and the sidebar shows **Vendor application**: the status and its message,
+what to do next for their status, their steps to teaching with us (sent, document
+checks, verified, onboarding call, agreement signed, active) with where they are,
 messages from Vendor Relations, and each document as Being checked / Accepted / Please
 upload a new one (with why, and an upload box) / Being reviewed. Review reasons are never
 shown to the applicant. Applications sent before accounts came with them can still be tied

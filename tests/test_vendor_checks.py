@@ -461,3 +461,82 @@ def test_heic_or_big_photos_go_to_review_without_a_converter(client, app, dbq, c
     assert a["status"] == "manual_review"
     assert vc.content_for({"doc_type": "resume", "content_type": "image/png", "cert_key": None},
                           b"\x89PNG" + b"\x00" * 10)[0]["source"]["media_type"] == "image/png"
+
+
+# --- Sending again ---------------------------------------------------------------------------------------------
+
+def test_a_real_applicant_cant_send_twice_and_is_told_early(client, dbq):
+    data = answers()
+    assert client.get(f"/become-a-vendor/email-check?email={data['email']}").get_json() == {"exists": False}
+    assert send(client, data, files()).status_code == 200
+    _sign_out(client)
+    assert client.get(f"/become-a-vendor/email-check?email={data['email'].upper()}").get_json() == {"exists": True}
+    again = send(client, answers(email=data["email"], red_cross_login_email=data["email"]), files())
+    assert again.status_code == 400 and "already have an application" in again.get_json()["errors"]["email"]
+    assert dbq.fetch_value("SELECT count(*) FROM vendor_applications WHERE email = :e", e=data["email"]) == 1
+
+
+def test_signed_in_with_an_application_the_form_says_so(client, dbq):
+    data = answers()
+    send(client, data, files())                          # signs in
+    html = client.get("/become-a-vendor").get_data(as_text=True)
+    assert "You've already applied" in html
+    second = answers(email=data["email"], red_cross_login_email=data["email"])
+    del second["password"], second["password_confirm"]
+    assert send(client, second, files()).status_code == 400
+
+
+def test_the_test_applicant_is_replaced_every_time(client, dbq):
+    demo = "jordan.ellis.demo@example.com"
+    check = client.get(f"/become-a-vendor/email-check?email={demo}").get_json()
+    assert check == {"exists": False, "test_data": True}
+    refs = []
+    for pw in ("TestDemo2026!", "AnotherDemo-2026"):
+        _sign_out(client)
+        data = answers(email=demo, red_cross_login_email=demo, first_name="Jordan", last_name="Ellis",
+                       password=pw, password_confirm=pw, demo="1")
+        r = send(client, data, files())
+        assert r.status_code == 200, r.get_json()
+        refs.append(dbq.fetch_value("SELECT reference FROM vendor_applications WHERE email = :e", e=demo))
+    assert refs[0] != refs[1]
+    assert dbq.fetch_value("SELECT count(*) FROM vendor_applications WHERE email = :e", e=demo) == 1
+    assert dbq.fetch_value("SELECT count(*) FROM user_accounts WHERE email = :e", e=demo) == 1
+    assert dbq.fetch_value("SELECT count(*) FROM audit_log WHERE action = 'vendor_application.test_data_replaced' "
+                           "AND after->'references' ? :r", r=refs[0]) == 1
+
+
+def test_test_data_is_not_replaced_without_the_fill_button_or_on_the_live_site(app, client, dbq):
+    demo = "jordan.ellis.demo@example.com"
+    _sign_out(client)
+    send(client, answers(email=demo, red_cross_login_email=demo, password="TestDemo2026!",
+                         password_confirm="TestDemo2026!", demo="1"), files())
+    _sign_out(client)
+    plain = send(client, answers(email=demo, red_cross_login_email=demo, password="TestDemo2026!",
+                                 password_confirm="TestDemo2026!"), files())
+    assert plain.status_code == 400                       # typed by hand: an ordinary duplicate
+    app.config["VENDOR_FORM_DEMO_FILL"] = False
+    try:
+        live = send(client, answers(email=demo, red_cross_login_email=demo, password="TestDemo2026!",
+                                    password_confirm="TestDemo2026!", demo="1"), files())
+        assert live.status_code == 400
+    finally:
+        app.config["VENDOR_FORM_DEMO_FILL"] = True
+
+
+# --- The applicant's page ----------------------------------------------------------------------------------------
+
+def test_the_applicants_page_lays_out_the_steps(client, app, dbq, claude):
+    a, _, _, _ = apply_and_check(client, app, dbq, claude, {"W-9": {**GOOD["W-9"], "signed": False}})
+    page = client.get("/my/vendor-application").get_data(as_text=True)
+    assert "What to do next" in page and "Please upload a new one" in page
+    assert "Your steps to teaching with us" in page
+    now = re.search(r'<li class="j-now" aria-current="step">.*?<strong>([^<]+)</strong>', page, re.S).group(1)
+    assert now == "Document checks"
+    assert re.search(r"Documents: \d+ of \d+ accepted.*1 to upload again", page, re.S)
+    with app.app_context():
+        from app import db
+        with db.transaction() as conn:
+            conn.execute(text("UPDATE vendor_applications SET status = 'call_booked' WHERE id = :a"), {"a": a["id"]})
+    page = client.get("/my/vendor-application").get_data(as_text=True)
+    now = re.search(r'<li class="j-now" aria-current="step">.*?<strong>([^<]+)</strong>', page, re.S).group(1)
+    assert now == "Onboarding call" and "Join your onboarding call" in page

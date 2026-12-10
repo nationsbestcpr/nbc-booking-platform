@@ -101,7 +101,8 @@ def _embedded() -> bool:
 @bp.after_request
 def allow_framing(resp: Response) -> Response:
     """The public pages may sit in a frame on the websites Recruiting settings lists (any website by default)."""
-    if request.endpoint in ("vendors.apply", "vendors.apply_submit", "vendors.received", "vendors.demo_file"):
+    if request.endpoint in ("vendors.apply", "vendors.apply_submit", "vendors.received", "vendors.demo_file",
+                            "vendors.email_check"):
         sites = embed_sites()
         resp.headers["Content-Security-Policy"] = "frame-ancestors " + ("*" if sites == ["*"] else
                                                                         " ".join(["'self'", *sites]))
@@ -149,6 +150,8 @@ def _page(errors: dict | None = None, form: dict | None = None, status: int = 20
         cert_slots=va.CERT_SLOTS, goals=va.GOALS, support=va.SUPPORT, equipment=va.EQUIPMENT,
         doc_slots=va.DOC_SLOTS, states=va.US_STATES, contact=va.CONTACT, need_each=va.REQUIRED_EACH,
         today=date.today().isoformat(), demo=demo_fill_on(), signed_in=auth.current_user(),
+        already=(va.existing_application("", auth.current_user().id) if auth.current_user() else None),
+        email_check_url=url_for("vendors.email_check"), sign_in_url=url_for("account.sign_in", next="/my/vendor-application"),
         min_password=current_app.config["PASSWORD_MIN_LENGTH"],
         demo_files=url_for("vendors.demo_file", name="x")[:-1]), status
 
@@ -183,10 +186,16 @@ def apply_submit():
 
     if not checked.ok:
         return refuse(checked.errors)
+    v = checked.values
+    if demo_fill_on() and request.form.get("demo") == "1" and va.is_demo_email(v["email"]):
+        gone = va.replace_demo(v["email"], checked.account_password)
+        if gone:
+            current_app.logger.info("Test application(s) %s replaced", ", ".join(gone))
+    elif va.existing_application(v["email"], user.id if user else None):
+        return refuse({"email": va.ALREADY_APPLIED})
     if user is not None:
         user_id = user.id
     else:
-        v = checked.values
         try:
             user_id = auth.create_account(first_name=v["first_name"], last_name=v["last_name"], email=v["email"],
                                           password=checked.account_password, intent="instructor")
@@ -209,6 +218,18 @@ def apply_submit():
     else:
         done = url_for("vendors.my_application", sent=saved["reference"])
     return jsonify({"ok": True, "redirect": done}) if wants_json else redirect(done)
+
+
+@bp.get("/become-a-vendor/email-check")
+def email_check():
+    """Step 3 asks, as soon as an email is typed, whether that email already applied (so nobody fills in the
+    whole form twice). Says only yes or no; the test applicant's address says it will be replaced."""
+    email = request.args.get("email", "").strip().lower()[:200]
+    if not va._EMAIL.match(email):
+        return jsonify({"exists": False})
+    if demo_fill_on() and va.is_demo_email(email):
+        return jsonify({"exists": False, "test_data": True})
+    return jsonify({"exists": va.existing_application(email) is not None})
 
 
 @bp.get("/become-a-vendor/received")
@@ -254,6 +275,37 @@ def follow(token: str):
 # --- The applicant -------------------------------------------------------------------------------------------------
 
 APPLICANT_CAN_UPLOAD = ("checking", "waiting_on_applicant", "with_staff")
+
+# The applicant's journey (build spec: steps 2 to 6), shown on their page.
+JOURNEY = [
+    ("Application sent", "Your answers and documents are in."),
+    ("Document checks", "We check each document automatically; Vendor Relations looks at anything unclear."),
+    ("Verified", "Every required document passed."),
+    ("Onboarding call", "A call with Vendor Relations to welcome you and answer questions."),
+    ("Agreement signed", "You sign the Vendor Agreement and the Handbook acknowledgment."),
+    ("Active", "After the Enrollware tutorial, you request open classes near you."),
+]
+# status -> (journey step it's on, 0-based; what the applicant does next)
+NEXT_STEPS = {
+    "applied": (1, ["We're checking your documents now. It usually takes a few minutes: refresh this page to see "
+                    "each result.", "Nothing for you to do yet."]),
+    "needs_fix": (1, ["Look for the documents marked \"Please upload a new one\" below: each says why.",
+                      "Upload a new copy of each one. We check it again straight away."]),
+    "bridge_course": (1, ["Vendor Relations will send you the details of the free virtual Red Cross Bridge Course.",
+                          "Take the course. When you pass, upload your new Red Cross instructor certificate below.",
+                          "We check it straight away and move your application on."]),
+    "manual_review": (1, ["Vendor Relations is looking at one or more of your documents by hand.",
+                          "Nothing for you to do right now: we'll contact you if we need anything."]),
+    "verified": (3, ["Vendor Relations will contact you to book your onboarding call.",
+                     "Keep an eye on your email and phone (calls and texts come from 434-200-8442)."]),
+    "call_booked": (3, ["Join your onboarding call at the time you booked.",
+                        "On the call you go over how classes work and sign the Vendor Agreement and Handbook "
+                        "acknowledgment."]),
+    "signed": (5, ["Complete the Enrollware tutorial we email you.",
+                   "Then your account opens for class requests."]),
+    "active": (6, ["You're all set: request open classes near you from your instructor portal."]),
+}
+STAGE_STEP = {"checking": 1, "waiting_on_applicant": 1, "with_staff": 1, "approved": 3, "active": 6, "closed": None}
 APPLICANT_CHECK = {"received": "Being checked", "passed": "Accepted", "failed": "Please upload a new one",
                    "in_review": "Being reviewed by Vendor Relations"}
 
@@ -279,7 +331,12 @@ def my_application():
         SELECT note, created_at FROM vendor_application_events
          WHERE vendor_application_id = :a AND for_applicant ORDER BY created_at DESC
     """, a=a["id"])
+    step, todo = NEXT_STEPS.get(a["status"], (STAGE_STEP.get(a["stage"]), [a["applicant_message"]]))
+    if a["stage"] == "closed":
+        step, todo = None, []
+    counts = {k: sum(1 for d in docs if d["check_status"] == k) for k in ("passed", "failed", "in_review", "received")}
     return render_template("vendors/mine.html", a=a, docs=docs, messages=messages, contact=va.CONTACT,
+                           journey=JOURNEY, step=step, todo=todo, counts=counts,
                            doc_labels=va.DOC_LABELS, cert_labels={k: l for k, _, l in va.CERT_SLOTS},
                            check_labels=APPLICANT_CHECK, can_upload=a["stage"] in APPLICANT_CAN_UPLOAD,
                            arc_slots=[(k, l) for k, o, l in va.CERT_SLOTS if o == "ARC"],

@@ -29,7 +29,7 @@
   <div class="progress" hidden><div class="progress-bar"></div></div>
   <p class="step-count small muted" aria-live="polite" hidden></p>
 
-  <form class="vapply-form" method="post" action="{{ url_for('vendors.apply_submit') }}" enctype="multipart/form-data" novalidate id="vendor-form"{% if demo %} data-demo-files="{{ demo_files }}"{% endif %}>
+  <form class="vapply-form" method="post" action="{{ url_for('vendors.apply_submit') }}" enctype="multipart/form-data" novalidate id="vendor-form" data-email-check="{{ email_check_url }}" data-sign-in="{{ sign_in_url }}"{% if demo %} data-demo-files="{{ demo_files }}"{% endif %}>
     {{ signed_form_input('/become-a-vendor') }}
     {% if embed %}<input type="hidden" name="embed" value="1">{% endif %}
     <input type="hidden" name="video_watched" value="{{ val('video_watched') or '0' }}" id="f-video_watched">
@@ -37,6 +37,12 @@
     <div class="hp" aria-hidden="true"><label>Leave this empty <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
 
     {# 1 ------------------------------------------------------------------------------------------------ #}
+    {% if already %}
+    <div class="notice warn already-applied" role="status">
+      <strong>You've already applied.</strong> Your application {{ already.reference }} is on your account.
+      <a href="{{ url_for('vendors.my_application') }}" target="_top">See where it stands</a>, or contact Vendor Relations if something needs changing.
+    </div>
+    {% endif %}
     <section class="vstep" data-step="1" aria-labelledby="s1-title">
       <h2 id="s1-title"><span class="step-tag">Step 1</span> Welcome</h2>
       {% if demo %}<button type="button" class="demo-fill" data-demo-fill="1" hidden>Fill with test data</button>{% endif %}
@@ -103,6 +109,12 @@
         {{ text('email', 'Email', type='email', autocomplete='email', hint='We send every update here.') }}
         {{ text('phone', 'Mobile phone', type='tel', autocomplete='tel', inputmode='tel', maxlength=40) }}
       </div>
+      <div class="notice warn email-exists" id="email-exists" role="alert" hidden>
+        <strong>We already have an application from this email.</strong>
+        <a href="{{ sign_in_url }}" target="_top">Sign in to see where it stands</a>, or contact Vendor Relations
+        (<a href="tel:+1{{ contact.phone|replace('-', '') }}">{{ contact.phone }}</a>, <a href="mailto:{{ contact.email }}">{{ contact.email }}</a>) if something needs changing.
+      </div>
+      <p class="notice ok email-test-data" id="email-test-data" hidden>Test data: sending it again replaces the earlier test application.</p>
       {% if signed_in %}
       <p class="notice ok account-note">You're signed in as {{ signed_in.display_name }} ({{ signed_in.email }}). This application goes on your account, so you can follow it whenever you sign in.</p>
       {% else %}
