@@ -1721,18 +1721,68 @@ COMMENT ON TABLE enrollware_import_rows IS 'Each row of an Enrollware export: th
 
 
 -- =============================================================================
--- 9b. VENDOR RECRUITING (0015): applications from /become-a-vendor
+-- 9b. VENDOR RECRUITING (0015, 0016): applications from /become-a-vendor
 -- =============================================================================
+-- Statuses ---------------------------------------------------------------------------------------------------------
+-- The built-in statuses are the build spec's (db/seed.sql); they can't be renamed, moved to another stage, switched
+-- off or deleted (only their wording for the applicant and the staff note can change). Admins add custom statuses,
+-- each in one of the fixed stages, which decides what the applicant can do and whether the automatic checks may
+-- move it.
+CREATE TABLE vendor_application_statuses (
+  code                    text PRIMARY KEY CHECK (code ~ '^[a-z][a-z0-9_]{1,39}$'),
+  label                   text NOT NULL CHECK (length(btrim(label)) BETWEEN 1 AND 60),
+  stage                   text NOT NULL CHECK (stage IN (
+                            'checking',               -- the automatic checks are working on it
+                            'waiting_on_applicant',   -- the applicant has something to do (upload a new document)
+                            'with_staff',             -- Vendor Relations has something to decide
+                            'approved',               -- verified; onboarding call and signing
+                            'active',                 -- an active vendor instructor
+                            'closed')),               -- ended: not eligible, declined, withdrawn
+  applicant_message       text NOT NULL CHECK (length(btrim(applicant_message)) > 0),   -- what the applicant reads
+  staff_note              text,                                 -- what it means and when to use it (staff only)
+  built_in                boolean NOT NULL DEFAULT false,
+  active                  boolean NOT NULL DEFAULT true,         -- a switched-off custom status can't be chosen
+  sort_order              integer NOT NULL DEFAULT 500,
+  created_by_user_id      bigint REFERENCES user_accounts (id),
+  created_at              timestamptz NOT NULL DEFAULT now(),
+  updated_at              timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT vendor_application_statuses_custom_by CHECK (built_in OR created_by_user_id IS NOT NULL)
+);
+CREATE UNIQUE INDEX vendor_application_statuses_label_key ON vendor_application_statuses (lower(btrim(label)));
+COMMENT ON TABLE vendor_application_statuses IS '[OWNED] The vendor application statuses: the build spec''s built-in list, plus custom ones admins add in a fixed stage.';
+
+CREATE FUNCTION trg_vendor_status_built_in_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.built_in THEN
+      RAISE EXCEPTION 'Built-in vendor application statuses can''t be deleted' USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF NEW.code <> OLD.code THEN
+    RAISE EXCEPTION 'A vendor application status keeps its code' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.built_in <> OLD.built_in THEN
+    RAISE EXCEPTION 'A status can''t become built-in or stop being built-in' USING ERRCODE = 'check_violation';
+  END IF;
+  IF OLD.built_in AND (NEW.label <> OLD.label OR NEW.stage <> OLD.stage OR NOT NEW.active
+                       OR NEW.sort_order <> OLD.sort_order) THEN
+    RAISE EXCEPTION 'Built-in statuses keep their name, stage and place; only their messages can change'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER vendor_application_statuses_built_in_fixed BEFORE UPDATE OR DELETE ON vendor_application_statuses
+  FOR EACH ROW EXECUTE FUNCTION trg_vendor_status_built_in_fixed();
+
 -- Applications -------------------------------------------------------------------------------------------------
--- One row per submitted application. The status follows the build spec's vendor statuses; the application
--- itself only ever sets 'applied' (the document checks and Vendor Relations move it on).
+-- One row per submitted application. The application itself only ever sets 'applied'; the document checks
+-- (app/vendor_checks.py) and Vendor Relations move it on.
 CREATE TABLE vendor_applications (
   id                      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   public_id               uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
   reference               text NOT NULL UNIQUE,                 -- shown to the applicant, e.g. VA-7K3M9Q
-  status                  text NOT NULL DEFAULT 'applied' CHECK (status IN (
-                            'applied', 'needs_fix', 'manual_review', 'bridge_course', 'not_vendor_eligible',
-                            'declined', 'verified', 'call_booked', 'signed', 'active', 'withdrawn')),
+  status                  text NOT NULL DEFAULT 'applied',
   path                    text NOT NULL CHECK (path IN ('vendor', 'vendor_associate')),
   associate_status        text NOT NULL DEFAULT 'not_selected' CHECK (associate_status IN (
                             'not_selected', 'application_sent', 'application_submitted', 'active')),
@@ -1782,18 +1832,46 @@ CREATE TABLE vendor_applications (
   submitted_at            timestamptz NOT NULL DEFAULT now(),
   created_at              timestamptz NOT NULL DEFAULT now(),
   updated_at              timestamptz NOT NULL DEFAULT now(),
+  -- Review (0016)
+  status_changed_at       timestamptz NOT NULL DEFAULT now(),
+  user_account_id         bigint REFERENCES user_accounts (id),       -- the applicant's own account
+  follow_token_hash       bytea,                       -- sha256 of the one-time "follow your application" link
+  follow_token_expires_at timestamptz,
+  date_of_birth           date,                        -- read from the driver's license (build spec)
+  checks_done_at          timestamptz,                 -- when every current document had been checked
   CONSTRAINT vendor_applications_red_cross_login CHECK (
     NOT ('ARC' = ANY (certifying_orgs)) OR red_cross_login_email IS NOT NULL),
   CONSTRAINT vendor_applications_associate_path CHECK (
-    path = 'vendor_associate' OR associate_status = 'not_selected')
+    path = 'vendor_associate' OR associate_status = 'not_selected'),
+  CONSTRAINT vendor_applications_status_fkey FOREIGN KEY (status) REFERENCES vendor_application_statuses (code),
+  CONSTRAINT vendor_applications_follow_token CHECK ((follow_token_hash IS NULL) = (follow_token_expires_at IS NULL))
 );
 CREATE INDEX vendor_applications_status_idx ON vendor_applications (status, submitted_at DESC);
 CREATE INDEX vendor_applications_email_idx ON vendor_applications (lower(email));
+CREATE UNIQUE INDEX vendor_applications_follow_token_key ON vendor_applications (follow_token_hash)
+  WHERE follow_token_hash IS NOT NULL;
+CREATE INDEX vendor_applications_account_idx ON vendor_applications (user_account_id)
+  WHERE user_account_id IS NOT NULL;
 COMMENT ON TABLE vendor_applications IS '[OWNED until the recruiting base takes it] 1099 vendor instructor applications from /become-a-vendor (replaces the old vendor form); the Vendor + Associate choice, the 2-hour drive commitment, certifications, equipment and goals.';
+
+-- A status that's switched off can't be newly set; the time of each change is kept.
+CREATE FUNCTION trg_vendor_application_status() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' OR NEW.status IS DISTINCT FROM OLD.status THEN
+    IF NOT EXISTS (SELECT 1 FROM vendor_application_statuses WHERE code = NEW.status AND active) THEN
+      RAISE EXCEPTION 'The status % is switched off', NEW.status USING ERRCODE = 'check_violation';
+    END IF;
+    NEW.status_changed_at := now();
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER vendor_applications_status BEFORE INSERT OR UPDATE OF status ON vendor_applications
+  FOR EACH ROW EXECUTE FUNCTION trg_vendor_application_status();
 
 -- Their uploads ------------------------------------------------------------------------------------------------
 -- Each upload goes in its own typed slot, so a W-9 can't land in the resume field. The file itself is kept here
--- (bytea) until file storage is chosen; the check fields are filled by the automatic checks.
+-- (bytea) until file storage is chosen. Claude reads each one (app/vendor_checks.py); code decides the result.
+-- A document the applicant uploads again replaces the old one (replaced_at), which is kept.
 CREATE TABLE vendor_application_documents (
   id                      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   vendor_application_id   bigint NOT NULL REFERENCES vendor_applications (id) ON DELETE CASCADE,
@@ -1814,14 +1892,47 @@ CREATE TABLE vendor_application_documents (
   checked_at              timestamptz,
   created_at              timestamptz NOT NULL DEFAULT now(),
   updated_at              timestamptz NOT NULL DEFAULT now(),
+  -- Checks and replacements (0016)
+  check_details           jsonb,          -- the fields the check read (never ID, Social Security or tax numbers)
+  expires_on              date,           -- the expiry date read from the document
+  source                  text NOT NULL DEFAULT 'application',
+  replaces_document_id    bigint REFERENCES vendor_application_documents (id),
+  replaced_at             timestamptz,    -- set when the applicant uploads a new one in its place
+  decided_by_user_id      bigint REFERENCES user_accounts (id),   -- staff decided it by hand
   CONSTRAINT vendor_application_documents_cert_typed CHECK (
     (doc_type IN ('instructor_cert', 'cert_update')) = (cert_key IS NOT NULL)),
   CONSTRAINT vendor_application_documents_checked CHECK (
-    check_status = 'received' OR checked_at IS NOT NULL)
+    check_status = 'received' OR checked_at IS NOT NULL),
+  CONSTRAINT vendor_application_documents_source_check CHECK (source IN ('application', 'resubmission')),
+  CONSTRAINT vendor_application_documents_resubmitted CHECK (replaces_document_id IS NULL OR source = 'resubmission')
 );
 CREATE INDEX vendor_application_documents_app_idx ON vendor_application_documents (vendor_application_id);
 CREATE INDEX vendor_application_documents_check_idx ON vendor_application_documents (check_status, created_at);
+CREATE INDEX vendor_application_documents_current_idx ON vendor_application_documents (vendor_application_id)
+  WHERE replaced_at IS NULL;
 COMMENT ON TABLE vendor_application_documents IS '[OWNED until the recruiting base takes it] The files a vendor applicant uploads, one typed slot each, with the automatic check''s result.';
+
+-- History and notes ------------------------------------------------------------------------------------------------
+-- Every status change, check result, staff decision and note. A status change made by staff carries a note.
+CREATE TABLE vendor_application_events (
+  id                      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  vendor_application_id   bigint NOT NULL REFERENCES vendor_applications (id) ON DELETE CASCADE,
+  kind                    text NOT NULL CHECK (kind IN (
+                            'submitted', 'status', 'note', 'check', 'document_decision', 'upload', 'account')),
+  from_status             text REFERENCES vendor_application_statuses (code),
+  to_status               text REFERENCES vendor_application_statuses (code),
+  document_id             bigint REFERENCES vendor_application_documents (id) ON DELETE SET NULL,
+  note                    text,
+  for_applicant           boolean NOT NULL DEFAULT false,      -- shown on the applicant's page
+  actor_user_id           bigint REFERENCES user_accounts (id), -- NULL: the automatic checks, or the applicant
+  created_at              timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT vendor_application_events_status CHECK (kind <> 'status' OR to_status IS NOT NULL),
+  CONSTRAINT vendor_application_events_staff_note CHECK (
+    kind NOT IN ('status', 'note', 'document_decision') OR actor_user_id IS NULL
+    OR length(btrim(coalesce(note, ''))) > 0)
+);
+CREATE INDEX vendor_application_events_app_idx ON vendor_application_events (vendor_application_id, created_at);
+COMMENT ON TABLE vendor_application_events IS '[LEDGER] What happened to each vendor application: status changes (with the staff note), check results, document decisions, uploads and notes.';
 
 -- =============================================================================
 -- 10. CONSENT AND NOTES

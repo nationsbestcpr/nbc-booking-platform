@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Follow your vendor application{% endblock %}
+{% block head_meta %}<link rel="stylesheet" href="{{ url_for('static', filename='vendor-apply.css') }}">{% endblock %}
+{% block content %}
+<div class="wrap vdone">
+  <span class="eyebrow">Vendor application</span>
+  {% if found is none %}
+  <h1 class="title">This link has <span class="accent">expired</span></h1>
+  <div class="panel">
+    <p>Follow links work once, for 30 days. If your account already follows your application, <a href="{{ url_for('vendors.my_application') }}">sign in to see it</a>.</p>
+    <p>Otherwise, Vendor Relations can send you a new link.</p>
+  </div>
+  {% elif taken %}
+  <h1 class="title">Already <span class="accent">followed</span></h1>
+  <div class="panel"><p>Application {{ found.reference }} is followed by another account. Sign in with that account, or contact Vendor Relations.</p></div>
+  {% else %}
+  <h1 class="title">Follow application <span class="accent">{{ found.reference }}</span></h1>
+  <div class="panel">
+    <p>Hi {{ found.first_name }}. Make an account, or sign in if you have one, to see your application's status whenever you sign in.</p>
+    <p class="vnav-row">
+      <a class="pill" href="{{ create }}">Make an account <span class="arrow" aria-hidden="true">→</span></a>
+      <a class="pill plain" href="{{ sign_in }}">Sign in</a>
+    </p>
+  </div>
+  {% endif %}
+  <p class="muted">Questions? Vendor Relations: <a href="tel:+1{{ contact.phone|replace('-', '') }}">{{ contact.phone }}</a> (call or text) · <a href="mailto:{{ contact.email }}">{{ contact.email }}</a> · {{ contact.hours }}.</p>
+</div>
+{% endblock %}

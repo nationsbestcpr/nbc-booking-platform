@@ -228,3 +228,52 @@ SELECT r, 'vendor_application.view' FROM (VALUES ('operations'), ('manager')) AS
 INSERT INTO app_settings (key, value, description) VALUES
   ('vendor_intro_video_url', 'null',
    'The "Becoming an NBC Vendor" video on /become-a-vendor: a YouTube or Vimeo link, or a direct .mp4 file. Empty: applicants read a short overview instead.');
+
+-- Vendor application review (0016): the built-in statuses, permissions and check settings.
+INSERT INTO vendor_application_statuses (code, label, stage, applicant_message, staff_note, built_in, sort_order) VALUES
+  ('applied', 'Applied', 'checking',
+   'We have your application and are checking your documents. This usually takes a few minutes.',
+   'Set when the application is sent. The automatic checks move it on when every document has been read.', true, 10),
+  ('needs_fix', 'Needs fix', 'waiting_on_applicant',
+   'One or more of your documents needs to be uploaded again. Each one below says why.',
+   'A document failed a check the applicant can fix. The applicant uploads a new one from their account; it is checked again.', true, 20),
+  ('bridge_course', 'Bridge course', 'waiting_on_applicant',
+   'Your instructor certificate is from AHA or HSI. Take the free virtual Red Cross Bridge Course, then upload your new Red Cross instructor certificate below.',
+   'Instructor certificate from AHA or HSI only. The applicant uploads the new Red Cross certificate; it is checked again.', true, 30),
+  ('manual_review', 'Manual review', 'with_staff',
+   'Vendor Relations is reviewing your application. We''ll be in touch.',
+   'A check wasn''t sure, or the background check needs a decision. Decide each flagged document, then set the next status.', true, 40),
+  ('verified', 'Verified', 'approved',
+   'All your documents passed. Vendor Relations will contact you to book your onboarding call.',
+   'Every required document passed. Next: the onboarding call.', true, 50),
+  ('call_booked', 'Call booked', 'approved',
+   'Your onboarding call with Vendor Relations is booked.',
+   'Onboarding call scheduled.', true, 60),
+  ('signed', 'Signed', 'approved',
+   'Thank you for signing the Vendor Agreement and Handbook acknowledgment. Next: the Enrollware tutorial.',
+   'Vendor Agreement and Handbook acknowledgment signed.', true, 70),
+  ('active', 'Active', 'active',
+   'You''re an active NBC vendor instructor and can request classes.',
+   'Enrollware tutorial done; class bidding on.', true, 80),
+  ('not_vendor_eligible', 'Not vendor-eligible', 'closed',
+   'Thank you for applying. We''re not able to move forward with your vendor application at this time.',
+   'Over 2 hours from every location, not willing to drive, or short on equipment.', true, 90),
+  ('declined', 'Declined', 'closed',
+   'Thank you for applying. We''re not able to move forward with your application.',
+   'Disqualifying background check. The applicant is never told the reason.', true, 100),
+  ('withdrawn', 'Withdrawn', 'closed',
+   'Your application was withdrawn. To apply again, contact Vendor Relations.',
+   'The applicant withdrew, or asked us to close it.', true, 110);
+INSERT INTO permissions (code, area, description, own_records_only) VALUES
+  ('vendor_application.manage', 'Recruiting',
+   'Change a vendor application''s status (with a note), decide flagged documents, write notes and check documents again', false),
+  ('vendor_application.statuses', 'Recruiting', 'Add and edit the custom vendor application statuses', false);
+INSERT INTO role_permissions (role_code, permission_code)
+SELECT r, 'vendor_application.manage' FROM (VALUES ('operations'), ('manager')) AS v (r);
+INSERT INTO app_settings (key, value, description) VALUES
+  ('vendor_checks_min_confidence', '0.8',
+   'Vendor document checks: a reading Claude is less sure of than this (0 to 1) goes to manual review instead of passing or failing.'),
+  ('vendor_checks_auto_decline', 'false',
+   'Vendor document checks: true declines an application whose background check Claude reads as disqualifying; false (the default) sends it to manual review for a person to decide.'),
+  ('vendor_background_check_max_age_days', 'null',
+   'Vendor document checks: how recent the background check report must be, in days. Empty: no limit (open decision in the build spec).');

@@ -1,0 +1,62 @@
+{% extends "dash/layout.html" %}
+{% block title %}Vendor application statuses{% endblock %}
+{% block head_meta %}<link rel="stylesheet" href="{{ url_for('static', filename='vendor-apply.css') }}">{% endblock %}
+{% block eyebrow %}Recruiting{% endblock %}
+{% block heading %}Application <span class="accent">Statuses</span>{% endblock %}
+{% block subhead %}<p>The built-in statuses follow the build spec and can't be renamed, moved or switched off; you can reword what the applicant reads. Add a custom status for anything else, in one of the fixed stages. The stage decides what the applicant can do. The automatic checks never move an application out of a custom status. · <a href="{{ url_for('vendors.applications') }}">Applications</a></p>{% endblock %}
+{% block panel %}
+<section class="panel" aria-labelledby="add-title">
+  <h2 id="add-title">Add a custom status</h2>
+  <form method="post" class="vstack-form status-add">
+    {{ csrf_input() }}
+    <div class="grid-2">
+      <div class="field"><label for="label">Name</label>
+        <input id="label" name="label" maxlength="60" value="{{ form.label }}" required>
+        {% if errors.label %}<span class="error-text">{{ errors.label }}</span>{% endif %}</div>
+      <div class="field"><label for="stage">Stage</label>
+        <select id="stage" name="stage" required><option value="">Choose…</option>
+          {% for code, label in stages %}<option value="{{ code }}"{% if form.stage == code %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+        {% if errors.stage %}<span class="error-text">{{ errors.stage }}</span>{% endif %}</div>
+    </div>
+    <div class="field"><label for="applicant_message">What the applicant reads</label>
+      <textarea id="applicant_message" name="applicant_message" rows="2" maxlength="1000" required>{{ form.applicant_message }}</textarea>
+      {% if errors.applicant_message %}<span class="error-text">{{ errors.applicant_message }}</span>{% endif %}</div>
+    <div class="field"><label for="staff_note">Note for staff: what it means and when to use it</label>
+      <textarea id="staff_note" name="staff_note" rows="2" maxlength="1000">{{ form.staff_note }}</textarea></div>
+    <p class="small muted">Stages: <strong>Waiting on the applicant</strong> lets them upload a new copy of any document that failed; <strong>With Vendor Relations</strong> and <strong>Being checked</strong> do too; <strong>Approved</strong>, <strong>Active</strong> and <strong>Closed</strong> don't.</p>
+    <button class="pill plain" type="submit">Add status</button>
+  </form>
+</section>
+
+{% for code, stage_label in stages %}
+{% set group = rows|selectattr('stage', 'equalto', code)|list %}
+{% if group %}
+<section class="panel" aria-labelledby="st-{{ code }}">
+  <h2 id="st-{{ code }}">{{ stage_label }}</h2>
+  {% for r in group %}
+  <details class="status-row{% if not r.active %} off{% endif %}">
+    <summary><strong>{{ r.label }}</strong>
+      {% if r.built_in %}<span class="status off">Built-in</span>{% else %}<span class="status wait">Custom</span>{% endif %}
+      {% if not r.active %}<span class="status bad">Switched off</span>{% endif %}
+      <span class="small muted">{{ in_use.get(r.code, 0) }} application{{ '' if in_use.get(r.code, 0) == 1 else 's' }}</span>
+      <br><span class="small muted">{{ r.applicant_message }}</span></summary>
+    <form method="post" action="{{ url_for('vendors.status_edit', code=r.code) }}" class="vstack-form">
+      {{ csrf_input() }}
+      {% if not r.built_in %}
+      <div class="grid-2">
+        <div class="field"><label for="l-{{ r.code }}">Name</label><input id="l-{{ r.code }}" name="label" maxlength="60" value="{{ r.label }}" required></div>
+        <div class="field"><label for="s-{{ r.code }}">Stage</label><select id="s-{{ r.code }}" name="stage">
+          {% for c, l in stages %}<option value="{{ c }}"{% if r.stage == c %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+      </div>
+      {% endif %}
+      <div class="field"><label for="m-{{ r.code }}">What the applicant reads</label><textarea id="m-{{ r.code }}" name="applicant_message" rows="2" maxlength="1000" required>{{ r.applicant_message }}</textarea></div>
+      <div class="field"><label for="n-{{ r.code }}">Note for staff</label><textarea id="n-{{ r.code }}" name="staff_note" rows="2" maxlength="1000">{{ r.staff_note or '' }}</textarea></div>
+      {% if not r.built_in %}<label class="check"><input type="checkbox" name="active" value="1"{% if r.active %} checked{% endif %}> Can be chosen (switch off to retire it; applications already in it keep it)</label>{% endif %}
+      <button class="btn-small primary" type="submit">Save</button>
+    </form>
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
+{% endfor %}
+{% endblock %}

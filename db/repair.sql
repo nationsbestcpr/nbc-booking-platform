@@ -358,3 +358,47 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS saved_payment_method_id text;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS saved_card_brand text;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS saved_card_last4 text;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS card_saved_at timestamptz;
+
+-- 0016: vendor application review (columns, constraints and the status trigger on the 0015 tables).
+ALTER TABLE vendor_applications ADD COLUMN IF NOT EXISTS status_changed_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE vendor_applications ADD COLUMN IF NOT EXISTS user_account_id bigint REFERENCES user_accounts (id);
+ALTER TABLE vendor_applications ADD COLUMN IF NOT EXISTS follow_token_hash bytea;
+ALTER TABLE vendor_applications ADD COLUMN IF NOT EXISTS follow_token_expires_at timestamptz;
+ALTER TABLE vendor_applications ADD COLUMN IF NOT EXISTS date_of_birth date;
+ALTER TABLE vendor_applications ADD COLUMN IF NOT EXISTS checks_done_at timestamptz;
+CREATE UNIQUE INDEX IF NOT EXISTS vendor_applications_follow_token_key ON vendor_applications (follow_token_hash)
+  WHERE follow_token_hash IS NOT NULL;
+CREATE INDEX IF NOT EXISTS vendor_applications_account_idx ON vendor_applications (user_account_id)
+  WHERE user_account_id IS NOT NULL;
+ALTER TABLE vendor_application_documents ADD COLUMN IF NOT EXISTS check_details jsonb;
+ALTER TABLE vendor_application_documents ADD COLUMN IF NOT EXISTS expires_on date;
+ALTER TABLE vendor_application_documents ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'application';
+ALTER TABLE vendor_application_documents ADD COLUMN IF NOT EXISTS replaces_document_id bigint
+  REFERENCES vendor_application_documents (id);
+ALTER TABLE vendor_application_documents ADD COLUMN IF NOT EXISTS replaced_at timestamptz;
+ALTER TABLE vendor_application_documents ADD COLUMN IF NOT EXISTS decided_by_user_id bigint REFERENCES user_accounts (id);
+CREATE INDEX IF NOT EXISTS vendor_application_documents_current_idx ON vendor_application_documents (vendor_application_id)
+  WHERE replaced_at IS NULL;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'vendor_applications_status_fkey') THEN
+    ALTER TABLE vendor_applications ADD CONSTRAINT vendor_applications_status_fkey
+      FOREIGN KEY (status) REFERENCES vendor_application_statuses (code);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'vendor_applications_follow_token') THEN
+    ALTER TABLE vendor_applications ADD CONSTRAINT vendor_applications_follow_token
+      CHECK ((follow_token_hash IS NULL) = (follow_token_expires_at IS NULL));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'vendor_application_documents_source_check') THEN
+    ALTER TABLE vendor_application_documents ADD CONSTRAINT vendor_application_documents_source_check
+      CHECK (source IN ('application', 'resubmission'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'vendor_application_documents_resubmitted') THEN
+    ALTER TABLE vendor_application_documents ADD CONSTRAINT vendor_application_documents_resubmitted
+      CHECK (replaces_document_id IS NULL OR source = 'resubmission');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'vendor_applications_status') THEN
+    CREATE TRIGGER vendor_applications_status BEFORE INSERT OR UPDATE OF status ON vendor_applications
+      FOR EACH ROW EXECUTE FUNCTION trg_vendor_application_status();
+  END IF;
+END $$;

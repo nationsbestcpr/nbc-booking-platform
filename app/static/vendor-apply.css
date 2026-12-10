@@ -172,3 +172,58 @@ html.js .vnav.last [data-submit] { display: inline-flex; }
 .doc-thumb { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); display: block; }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 18px; }
 .inline-search .field input { min-width: 260px; }
+
+/* Review: the applicant's page, staff actions, history, status list (0016) */
+.follow-box { border: 2px solid var(--navy); }
+.vnav-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.vstatus { border-left: 6px solid var(--navy); }
+.vstatus h2 { margin: 4px 0 8px; font-size: 1.5rem; color: var(--navy); }
+.vstatus-waiting_on_applicant { border-left-color: var(--red); }
+.vstatus-approved, .vstatus-active { border-left-color: var(--ok); }
+.vstatus-closed { border-left-color: var(--muted); }
+.vdocs { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.vdoc { border: 1.5px solid var(--line); border-radius: 14px; padding: 12px 16px; }
+.vdoc-failed { border-color: var(--red); background: #fffafa; }
+.vdoc-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.vdoc-reason { margin: 8px 0 0; font-weight: 600; color: var(--red-deep, #8a1f1f); }
+.vfix-form, .vstack-form { display: grid; gap: 10px; margin-top: 10px; }
+.vfix-form .field input[type="date"], .vfix-form .field input[type="email"],
+.vstack-form .field input, .vstack-form textarea, .vstack-form select {
+  width: 100%; border: 1.5px solid var(--line); border-radius: 10px; padding: 9px 12px; font: inherit; background: var(--white); }
+.vstack-form textarea:focus, .vstack-form input:focus { border-color: var(--navy); outline: none; box-shadow: 0 0 0 3px rgba(43,42,110,0.15); }
+.vstack-form label.check, .vfix-form label.check { display: flex; gap: 8px; align-items: center; font-weight: 500; }
+.row-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.vdoc-table tr.replaced td { opacity: 0.55; }
+.vdoc-actions { display: grid; gap: 6px; justify-items: start; min-width: 140px; }
+.vdoc-actions form { margin: 0; }
+details.decide > summary, details.reading > summary { cursor: pointer; list-style: none; }
+details.decide > summary::-webkit-details-marker, details.reading > summary::-webkit-details-marker { display: none; }
+details.decide[open] { min-width: 280px; }
+details.reading summary { color: var(--navy); font-weight: 600; margin-top: 6px; }
+details.reading .answers { margin-top: 6px; }
+.vhistory { list-style: none; padding: 0; margin: 0; display: grid; gap: 0; }
+.vhistory li { display: grid; grid-template-columns: 150px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.vhistory li:first-child { border-top: 0; }
+@media (max-width: 640px) { .vhistory li { grid-template-columns: 1fr; gap: 2px; } }
+.vh-status .vh-what strong { color: var(--navy); }
+.status-tabs a.empty-tab { color: var(--muted); }
+.status-row { border-top: 1px solid var(--line); padding: 12px 0; }
+.status-row:first-of-type { border-top: 0; }
+.status-row summary { cursor: pointer; }
+.status-row.off summary strong { color: var(--muted); }
+.status-row .status { margin-left: 6px; }
+.error-text { color: var(--red); font-size: 0.875rem; font-weight: 600; }
+.vfix-form .pill, .vstack-form .pill { justify-self: start; }
+.vdocs.staff .vdoc-row { display: grid; grid-template-columns: 56px 1fr auto; gap: 14px; align-items: start; }
+.vdocs.staff .doc-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+.doc-pdf { display: grid; place-items: center; font: 700 0.75rem var(--font); color: var(--red); background: #fdeceb; }
+.vdoc-state { display: grid; justify-items: end; gap: 4px; text-align: right; }
+.vdoc-reason.review { color: #7a4b00; }
+.vdocs.staff .vdoc-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; margin-top: 10px; min-width: 0; }
+.vdocs.staff details.decide[open] { flex-basis: 100%; }
+.vdocs.staff details.decide[open] > summary { margin-bottom: 4px; }
+.vdocs .vdoc.replaced { opacity: 0.6; }
+.reading-grid { display: grid; grid-template-columns: minmax(140px, max-content) 1fr; gap: 4px 16px; margin: 8px 0 4px; }
+.reading-grid dt { color: var(--muted); }
+.reading-grid dd { margin: 0; }
+@media (max-width: 640px) { .vdocs.staff .vdoc-row { grid-template-columns: 44px 1fr; } .vdoc-state { grid-column: 1 / -1; justify-items: start; text-align: left; } }

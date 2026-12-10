@@ -6,11 +6,18 @@
   <span class="eyebrow">Application received</span>
   <h1 class="title">Thank you for <span class="accent">applying</span></h1>
   {% if ref %}<p>Your reference: <span class="ref num">{{ ref }}</span></p>{% endif %}
+  {% if follow %}
+  <div class="panel follow-box">
+    <h2>Follow your application</h2>
+    <p>Make an account (or sign in) with this link to see your application's status whenever you sign in, and to upload a new document if one needs fixing. The link works once.</p>
+    <p><a class="pill" href="{{ url_for('vendors.follow', token=follow) }}" target="_blank" rel="noopener">Follow my application <span class="arrow" aria-hidden="true">→</span></a></p>
+  </div>
+  {% endif %}
   <div class="panel">
     <h2>What happens next</h2>
     <ol>
-      <li>We check your documents automatically. If anything needs fixing, we email you which document and why, with a link to upload it again.</li>
-      <li>Once everything checks out, we email you a link to book your onboarding call with Vendor Relations.</li>
+      <li>We check your documents automatically, usually within a few minutes. If one needs fixing, your account shows which one and why, and you upload a new one there.</li>
+      <li>Once everything checks out, Vendor Relations contacts you to book your onboarding call.</li>
       <li>On the call, you sign the vendor agreement and handbook acknowledgment. Then you get your welcome email, the scheduling tutorial and access to open classes.</li>
     </ol>
   </div>

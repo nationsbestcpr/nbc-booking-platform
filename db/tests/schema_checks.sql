@@ -896,5 +896,53 @@ SELECT pg_temp.check(user_has_permission((SELECT id FROM user_accounts WHERE ema
                                        AND permission_code = 'vendor_application.view'),
   'operations sees vendor applications; customer service doesn''t');
 
+-- 0016: vendor application review.
+SELECT pg_temp.check((SELECT count(*) = 11 AND bool_and(built_in) FROM vendor_application_statuses WHERE built_in),
+  'the eleven built-in vendor application statuses are there');
+SELECT pg_temp.expect_error($q$UPDATE vendor_applications SET status = 'no_such_status' WHERE reference = 'VA-TEST01'$q$,
+  '23514', 'an application''s status is one from the list');
+SELECT pg_temp.expect_error($q$UPDATE vendor_application_statuses SET label = 'Approved' WHERE code = 'verified'$q$,
+  '23514', 'built-in statuses keep their name');
+SELECT pg_temp.expect_error($q$DELETE FROM vendor_application_statuses WHERE code = 'needs_fix'$q$,
+  '23514', 'built-in statuses can''t be deleted');
+UPDATE vendor_application_statuses SET applicant_message = 'Checking your documents.' WHERE code = 'applied';
+SELECT pg_temp.check(true, 'a built-in status''s message for the applicant can be reworded');
+SELECT pg_temp.expect_error($q$INSERT INTO vendor_application_statuses (code, label, stage, applicant_message)
+                               VALUES ('waiting_insurance', 'Waiting on insurance', 'waiting_on_applicant', 'Send us your insurance.')$q$,
+  '23514', 'a custom status records the admin who added it');
+INSERT INTO vendor_application_statuses (code, label, stage, applicant_message, staff_note, created_by_user_id)
+VALUES ('waiting_insurance', 'Waiting on insurance', 'waiting_on_applicant', 'Send us your insurance.',
+        'Use when insurance is the last thing missing.', (SELECT id FROM user_accounts WHERE email = 'ops@example.test'));
+SELECT pg_temp.expect_error($q$UPDATE vendor_application_statuses SET stage = 'gone' WHERE code = 'waiting_insurance'$q$,
+  '23514', 'a custom status sits in one of the fixed stages');
+SELECT pg_temp.expect_error($q$INSERT INTO vendor_application_statuses (code, label, stage, applicant_message, created_by_user_id)
+                               VALUES ('insurance_wait', 'waiting on insurance ', 'with_staff', 'x', (SELECT id FROM user_accounts WHERE email = 'ops@example.test'))$q$,
+  '23505', 'two statuses can''t share a name');
+UPDATE vendor_applications SET status = 'waiting_insurance' WHERE reference = 'VA-TEST01';
+SELECT pg_temp.check((SELECT status_changed_at = now() FROM vendor_applications WHERE reference = 'VA-TEST01'),
+  'a status change records when it happened');
+UPDATE vendor_application_statuses SET active = false WHERE code = 'waiting_insurance';
+SELECT pg_temp.expect_error($q$UPDATE vendor_applications SET status = 'applied' WHERE reference = 'VA-TEST01';
+                               UPDATE vendor_applications SET status = 'waiting_insurance' WHERE reference = 'VA-TEST01'$q$,
+  '23514', 'a switched-off status can''t be newly set');
+SELECT pg_temp.expect_error($q$INSERT INTO vendor_application_events (vendor_application_id, kind, from_status, to_status, actor_user_id)
+                               SELECT id, 'status', 'applied', 'verified', (SELECT id FROM user_accounts WHERE email = 'ops@example.test') FROM va15$q$,
+  '23514', 'a status change made by staff carries a note');
+INSERT INTO vendor_application_events (vendor_application_id, kind, from_status, to_status)
+SELECT id, 'status', 'applied', 'needs_fix' FROM va15;
+SELECT pg_temp.check(true, 'the automatic checks change a status without a note');
+INSERT INTO vendor_application_documents (vendor_application_id, doc_type, file_name, content_type, size_bytes, sha256, data)
+SELECT id, 'resume', 'cv.pdf', 'application/pdf', 3, repeat('a', 64), 'abc'::bytea FROM va15;
+SELECT pg_temp.expect_error($q$INSERT INTO vendor_application_documents (vendor_application_id, doc_type, file_name,
+                                 content_type, size_bytes, sha256, data, replaces_document_id)
+                               SELECT va15.id, 'resume', 'cv2.pdf', 'application/pdf', 3, repeat('a', 64), 'abc'::bytea,
+                                      (SELECT id FROM vendor_application_documents LIMIT 1) FROM va15$q$,
+  '23514', 'a document that replaces another is a resubmission');
+SELECT pg_temp.expect_error($q$UPDATE vendor_applications SET follow_token_hash = 'x'::bytea WHERE reference = 'VA-TEST01'$q$,
+  '23514', 'a follow link has an expiry');
+SELECT pg_temp.check(user_has_permission((SELECT id FROM user_accounts WHERE email = 'ops@example.test'), 'vendor_application.manage')
+                     AND NOT EXISTS (SELECT 1 FROM role_permissions WHERE permission_code = 'vendor_application.statuses'),
+  'operations manages applications; only admins edit the status list');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

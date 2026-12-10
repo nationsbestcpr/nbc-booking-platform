@@ -1,0 +1,415 @@
+"""Claude's document checks, the status list, staff decisions and the applicant's own page (0016).
+
+Claude is never called for real: app.integrations.http.transport is replaced by FakeClaude, which answers each
+document with a reading the test chooses (by what the document was uploaded as)."""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import uuid
+from datetime import date, timedelta
+
+import pytest
+
+from app import vendor_checks as vc
+from app.integrations import http, outbox
+
+from test_vendor_apply import PDF, answers, dbq, files, send  # noqa: F401  (dbq is a fixture)
+
+FUTURE = (date.today() + timedelta(days=400)).isoformat()
+PAST = (date.today() - timedelta(days=30)).isoformat()
+CONF = {"min_confidence": 0.8, "auto_decline": False, "background_max_age_days": None}
+APP = {"first_name": "Morgan", "last_name": "Hale"}
+
+
+def reading(**fields):
+    base = {"readable": True, "is_expected_document": True, "document_kind": "as expected",
+            "person_name": "Morgan Hale", "confidence": 0.95, "notes": ""}
+    return {**base, **fields}
+
+
+GOOD = {
+    "Resume": reading(),
+    "Driver's license": reading(side="front", expiration_date=FUTURE, date_of_birth="1990-04-02", issuing_state="VA"),
+    "Instructor certificate (Red Cross": reading(organization="ARC", level="instructor", course="FA/CPR/AED Instructor",
+                                                  issue_date="2025-01-10", expiration_date=FUTURE),
+    "Instructor certificate (AHA": reading(organization="AHA", level="instructor", course="BLS Instructor",
+                                           issue_date="2025-01-10", expiration_date=FUTURE),
+    "2025 update": reading(organization="ARC", shows_2025_update=True, completion_date="2025-06-01"),
+    "Background check": reading(provider="SentryLink", report_date=date.today().isoformat(),
+                                includes_sex_offender_registry_search=True, result="clear", registry_listing=False,
+                                sexual_or_violent_offense_last_7_years=False, other_findings=False),
+    "W-9": reading(is_irs_w9=True, name_filled=True, tin_filled=True, signed=True, signature_date="2026-12-01"),
+    "Equipment photo": reading(person_name=None, equipment_out_of_bags=True, adult_manikins=4, infant_manikins=4,
+                               aed_trainers=5, limb_trainers=4),
+}
+
+
+class FakeClaude:
+    """Answers the Messages API with a forced record_reading tool call."""
+
+    def __init__(self, overrides: dict | None = None):
+        self.readings = {**GOOD, **(overrides or {})}
+        self.calls: list[dict] = []
+
+    def __call__(self, method, url, headers=None, params=None, json=None, data=None, timeout=None):
+        assert url == "https://api.anthropic.com/v1/messages" and headers["x-api-key"] == "test-key"
+        assert json["tool_choice"] == {"type": "tool", "name": "record_reading"}
+        ask = next(b["text"] for b in json["messages"][0]["content"] if b["type"] == "text")
+        uploaded_as = ask.split("\n", 1)[0].removeprefix("Uploaded as: ")
+        self.calls.append({"as": uploaded_as, "blocks": [b["type"] for b in json["messages"][0]["content"]]})
+        key = max((k for k in self.readings if uploaded_as.startswith(k)), key=len)
+        return _Response({"model": "claude-sonnet-5-5", "stop_reason": "tool_use",
+                          "usage": {"input_tokens": 1500, "output_tokens": 120},
+                          "content": [{"type": "tool_use", "id": "t1", "name": "record_reading",
+                                       "input": self.readings[key]}]})
+
+
+class _Response:
+    def __init__(self, body):
+        self.status_code, self.headers, self._body = 200, {}, body
+
+    def json(self):
+        return self._body
+
+    @property
+    def text(self):
+        return json.dumps(self._body)
+
+
+def run_checks(app):
+    """Run every due check (other tests' applications may have queued some too)."""
+    with app.app_context():
+        for _ in range(40):
+            if not sum(outbox.run_due(limit=50, targets=["internal"]).values()):
+                return
+
+
+@pytest.fixture()
+def claude(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+
+    def use(overrides=None):
+        fake = FakeClaude(overrides)
+        monkeypatch.setattr(http, "transport", fake)
+        return fake
+    return use
+
+
+def apply_and_check(client, app, dbq, claude, overrides=None, **answer_overrides):
+    data = answers(**answer_overrides)
+    r = send(client, data, files())
+    assert r.status_code == 200, (r.status_code, r.get_data(as_text=True)[:800])
+    fake = claude(overrides)
+    run_checks(app)
+    a = dbq.fetch_one("SELECT * FROM vendor_applications WHERE email = :e", e=data["email"])
+    docs = dbq.fetch_all("SELECT * FROM vendor_application_documents WHERE vendor_application_id = :a ORDER BY id",
+                         a=a["id"])
+    return a, docs, fake, r.get_json()
+
+
+# --- The rules, one document at a time -----------------------------------------------------------------------------
+
+def judge(doc_type, f, cert_key=None, conf=CONF):
+    return vc.judge({"doc_type": doc_type, "cert_key": cert_key}, APP, f, date.today(), conf)
+
+
+def test_low_confidence_or_the_wrong_document_never_passes():
+    assert judge("resume", reading(confidence=0.5)).status == "in_review"
+    wrong = judge("w9", reading(is_expected_document=False, document_kind="a utility bill"))
+    assert wrong.status == "failed" and "utility bill" in wrong.reason
+    assert judge("resume", reading(readable=False)).status == "failed"
+
+
+def test_a_license_needs_the_applicants_name_and_a_future_expiry_and_gives_the_date_of_birth():
+    ok = judge("drivers_license", GOOD["Driver's license"])
+    assert ok.status == "passed" and ok.date_of_birth == date(1990, 4, 2) and ok.expires_on.isoformat() == FUTURE
+    expired = judge("drivers_license", reading(side="front", expiration_date=PAST))
+    assert expired.status == "failed" and "expired" in expired.reason
+    other = judge("drivers_license", reading(side="front", expiration_date=FUTURE, person_name="Jordan Price"))
+    assert other.status == "failed" and "doesn't match" in other.reason
+    partial = judge("drivers_license", reading(side="front", expiration_date=FUTURE, person_name="Morgan Smith"))
+    assert partial.status == "in_review"
+    assert judge("drivers_license", reading(side="back", person_name=None)).status == "passed"
+
+
+def test_certificates_must_be_instructor_level_and_current():
+    assert judge("instructor_cert", GOOD["Instructor certificate (AHA"], "aha_bls").status == "passed"
+    provider = judge("instructor_cert", reading(organization="ARC", level="provider", expiration_date=FUTURE))
+    assert provider.status == "failed" and "provider" in provider.reason
+    assert judge("instructor_cert", reading(organization="other", level="instructor",
+                                            expiration_date=FUTURE)).status == "failed"
+    assert judge("instructor_cert", reading(organization="ARC", level="instructor",
+                                            expiration_date=PAST)).status == "failed"
+
+
+def test_background_checks_follow_the_spec():
+    assert judge("background_check", GOOD["Background check"]).status == "passed"
+    bad = judge("background_check", {**GOOD["Background check"], "registry_listing": True, "result": "findings"})
+    assert bad.status == "in_review" and bad.disqualifying
+    no_registry = judge("background_check", {**GOOD["Background check"],
+                                             "includes_sex_offender_registry_search": False})
+    assert no_registry.status == "failed" and "registry" in no_registry.reason
+    other = judge("background_check", {**GOOD["Background check"], "result": "findings", "other_findings": True})
+    assert other.status == "in_review" and not other.disqualifying
+    old = {**GOOD["Background check"], "report_date": (date.today() - timedelta(days=200)).isoformat()}
+    assert judge("background_check", old, conf={**CONF, "background_max_age_days": 90}).status == "failed"
+    assert judge("background_check", old).status == "passed"          # no age limit set
+
+
+def test_w9_equipment_and_insurance():
+    unsigned = judge("w9", {**GOOD["W-9"], "signed": False})
+    assert unsigned.status == "failed" and "signature" in unsigned.reason
+    short = judge("equipment_photo", {**GOOD["Equipment photo"], "infant_manikins": 2})
+    assert short.status == "in_review" and "2 infant manikins" in short.reason
+    assert judge("equipment_photo", {**GOOD["Equipment photo"], "equipment_out_of_bags": False}).status == "failed"
+    assert judge("liability_insurance", reading(coverage="auto", expiration_date=FUTURE)).status == "failed"
+
+
+# --- Deciding the application ----------------------------------------------------------------------------------
+
+def _docs(*rows):
+    return [{"doc_type": t, "check_status": s, "check_details": d or {}, "replaced_at": None} for t, s, d in rows]
+
+
+ALL_PASSED = [("resume", "passed", None), ("drivers_license", "passed", {"side": "front"}),
+              ("instructor_cert", "passed", {"organization": "ARC"}), ("background_check", "passed", None),
+              ("w9", "passed", None), ("equipment_photo", "passed", None)]
+STATED = {"adult_manikins": 4, "infant_manikins": 4, "aed_trainers": 4, "limb_trainers": 4,
+          "instructor_stage": "full_time"}
+
+
+def test_the_next_status_follows_the_build_spec():
+    assert vc.decide(STATED, _docs(*ALL_PASSED), CONF)[0] == "verified"
+    aha_only = [r if r[0] != "instructor_cert" else ("instructor_cert", "passed", {"organization": "AHA"})
+                for r in ALL_PASSED]
+    assert vc.decide(STATED, _docs(*aha_only), CONF)[0] == "bridge_course"
+    assert vc.decide(STATED, _docs(*ALL_PASSED, ("w9", "failed", None)), CONF)[0] == "needs_fix"
+    flagged = _docs(*ALL_PASSED, ("w9", "failed", None), ("background_check", "in_review", {"disqualifying": True}))
+    assert vc.decide(STATED, flagged, CONF)[0] == "manual_review"
+    assert vc.decide(STATED, flagged, {**CONF, "auto_decline": True})[0] == "declined"
+    assert vc.decide({**STATED, "aed_trainers": 2}, _docs(*ALL_PASSED), CONF)[0] == "not_vendor_eligible"
+    assert vc.decide(STATED, _docs(*ALL_PASSED, ("resume", "received", None)), CONF) is None
+    assert vc.decide(STATED, _docs(*ALL_PASSED, ("liability_insurance", "failed", None)), CONF)[0] == "verified"
+
+
+# --- End to end: queued on sending, read by Claude, settled ------------------------------------------------------
+
+def test_every_upload_is_checked_by_claude_and_a_clean_application_is_verified(client, app, dbq, claude):
+    a, docs, fake, _ = apply_and_check(client, app, dbq, claude)
+    assert len(docs) == 8 and len(fake.calls) >= 8
+    assert {"document", "image"} <= {c["blocks"][0] for c in fake.calls}
+    assert all(d["check_status"] == "passed" for d in docs), [(d["doc_type"], d["check_reason"]) for d in docs]
+    assert a["status"] == "verified" and a["checks_done_at"] is not None
+    assert a["date_of_birth"] == date(1990, 4, 2)
+    lic = next(d for d in docs if d["doc_type"] == "drivers_license")
+    assert lic["check_details"]["model"] == "claude-sonnet-5-5" and lic["expires_on"].isoformat() == FUTURE
+    events = dbq.fetch_all("SELECT kind, to_status, actor_user_id FROM vendor_application_events "
+                           "WHERE vendor_application_id = :a ORDER BY id", a=a["id"])
+    assert events[0]["kind"] == "submitted" and sum(e["kind"] == "check" for e in events) == 8
+    assert events[-1]["kind"] == "status" and events[-1]["to_status"] == "verified" and events[-1]["actor_user_id"] is None
+
+
+def test_an_aha_only_applicant_is_sent_to_the_bridge_course(client, app, dbq, claude):
+    a, _, _, _ = apply_and_check(client, app, dbq, claude, {
+        "Instructor certificate (Red Cross": reading(organization="AHA", level="instructor",
+                                                      expiration_date=FUTURE)})
+    assert a["status"] == "bridge_course"
+
+
+def test_without_the_api_key_documents_wait(client, app, dbq, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    data = answers()
+    send(client, data, files())
+    run_checks(app)
+    a = dbq.fetch_one("SELECT id, status FROM vendor_applications WHERE email = :e", e=data["email"])
+    assert a["status"] == "applied"
+    jobs = dbq.fetch_all("""SELECT j.status, j.attempts, j.last_error FROM outbox_jobs j
+                             JOIN vendor_application_documents d ON d.id = j.entity_id
+                            WHERE j.operation = 'vendor_document_check' AND d.vendor_application_id = :a""", a=a["id"])
+    assert jobs and all(j["status"] == "failed" and j["attempts"] == 0 and "ANTHROPIC_API_KEY" in j["last_error"]
+                        for j in jobs)
+
+
+# --- The applicant ---------------------------------------------------------------------------------------------
+
+def _follow_path(body):
+    t = re.search(r"[?&]t=([\w-]+)", body["redirect"]).group(1)
+    return f"/become-a-vendor/follow/{t}"
+
+
+def _make_account(client, post_form, email, next_url):
+    r = post_form(f"/create-account?next={next_url}", {"first_name": "Morgan", "last_name": "Hale", "email": email,
+                                                       "password": "a-long-test-password", "intent": "student",
+                                                       "next": next_url})
+    assert r.status_code == 302, re.findall(r'class="(?:field-)?error"[^>]*>([^<]+)<', r.get_data(as_text=True))
+    return r
+
+
+def test_the_applicant_follows_their_application_and_uploads_a_fix(client, app, dbq, claude, post_form):
+    a, docs, _, body = apply_and_check(client, app, dbq, claude, {
+        "W-9": {**GOOD["W-9"], "signed": False}})
+    assert a["status"] == "needs_fix"
+    follow = _follow_path(body)
+    received = client.get(body["redirect"]).get_data(as_text=True)
+    assert follow in received
+
+    signed_out = client.get(follow).get_data(as_text=True)
+    assert "Make an account" in signed_out and a["reference"] in signed_out
+    _make_account(client, post_form, a["email"], follow)
+    r = client.get(follow)
+    assert r.status_code == 302 and r.headers["Location"].endswith("/my/vendor-application")
+    assert client.get(follow).status_code == 404                    # works once
+
+    page = client.get("/my/vendor-application").get_data(as_text=True)
+    assert "Needs fix" in page and "missing your signature" in page and "Upload the new file" in page
+    w9 = next(d for d in docs if d["doc_type"] == "w9")
+    claude()                                                        # this time the W-9 is fine
+    r = client.post(f"/my/vendor-application/documents/{w9['id']}", content_type="multipart/form-data",
+                    data={"file": (io.BytesIO(PDF), "w9-signed.pdf"), "csrf_token": _csrf(client)})
+    assert r.status_code == 302
+    run_checks(app)
+    after = dbq.fetch_one("SELECT status FROM vendor_applications WHERE id = :a", a=a["id"])
+    assert after["status"] == "verified"
+    old = dbq.fetch_one("SELECT replaced_at FROM vendor_application_documents WHERE id = :d", d=w9["id"])
+    assert old["replaced_at"] is not None
+    assert "Verified" in client.get("/my/vendor-application").get_data(as_text=True)
+
+    # Signing in again lands on the application while it's in progress
+    with client.session_transaction() as sess:
+        sess.clear()
+    r = post_form("/sign-in", {"email": a["email"], "password": "a-long-test-password"})
+    assert r.headers["Location"].endswith("/my/vendor-application")
+
+
+def _csrf(client):
+    html = client.get("/my/vendor-application").get_data(as_text=True)
+    return re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+
+
+def test_another_account_cant_take_a_followed_application(client, app, dbq, claude, post_form):
+    a, _, _, body = apply_and_check(client, app, dbq, claude)
+    follow = _follow_path(body)
+    _make_account(client, post_form, f"someone-{uuid.uuid4().hex[:6]}@example.test", follow)
+    assert client.get(follow).status_code == 302
+    with client.session_transaction() as sess:
+        sess.clear()
+    with app.app_context():
+        from app import db, vendor_applications as va
+        with db.transaction() as conn:
+            raw = va.new_follow_link(conn, a["id"])
+    _make_account(client, post_form, f"third-{uuid.uuid4().hex[:6]}@example.test", f"/become-a-vendor/follow/{raw}")
+    assert client.get(f"/become-a-vendor/follow/{raw}").status_code == 409
+
+
+def test_no_application_no_page_for_others(client, post_form):
+    _make_account(client, post_form, f"student-{uuid.uuid4().hex[:6]}@example.test", "/my/vendor-application")
+    page = client.get("/my/vendor-application").get_data(as_text=True)
+    assert "No application linked" in page
+
+
+# --- Staff -------------------------------------------------------------------------------------------------------
+
+def test_staff_change_the_status_with_a_note_and_decide_documents(client, app, dbq, claude, sign_in, post_form):
+    a, docs, _, _ = apply_and_check(client, app, dbq, claude, {
+        "Background check": {**GOOD["Background check"], "result": "findings", "other_findings": True}})
+    assert a["status"] == "manual_review"
+    sign_in("ops@example.test")
+    page = client.get(f"/vendor-applications/{a['id']}").get_data(as_text=True)
+    assert "What Claude read" in page and "Change status" in page
+
+    bg = next(d for d in docs if d["doc_type"] == "background_check")
+    path = f"/vendor-applications/{a['id']}"
+    r = client.post(f"{path}/documents/{bg['id']}/decide",
+                    data={"decision": "passed", "note": "Old traffic fine only.", "csrf_token": _page_csrf(client, path)})
+    assert r.status_code == 302
+    after = dbq.fetch_one("SELECT status FROM vendor_applications WHERE id = :a", a=a["id"])
+    assert after["status"] == "verified"                            # the checks carry on from the decision
+
+    no_note = client.post(f"{path}/status", data={"status": "call_booked", "note": "",
+                                                  "csrf_token": _page_csrf(client, path)})
+    assert no_note.status_code == 302
+    assert dbq.fetch_value("SELECT status FROM vendor_applications WHERE id = :a", a=a["id"]) == "verified"
+    client.post(f"{path}/status", data={"status": "call_booked", "note": "Booked for Tuesday 10am.",
+                                        "message": "See you Tuesday at 10am Eastern.",
+                                        "csrf_token": _page_csrf(client, path)})
+    assert dbq.fetch_value("SELECT status FROM vendor_applications WHERE id = :a", a=a["id"]) == "call_booked"
+    shown = dbq.fetch_all("SELECT note FROM vendor_application_events WHERE vendor_application_id = :a "
+                          "AND for_applicant", a=a["id"])
+    assert [e["note"] for e in shown] == ["See you Tuesday at 10am Eastern."]
+    assert dbq.fetch_value("SELECT count(*) FROM audit_log WHERE entity_type = 'vendor_application' "
+                           "AND entity_id = :a AND action LIKE 'vendor_application.%'", a=a["id"]) >= 2
+
+
+def _page_csrf(client, path):
+    html = client.get(path).get_data(as_text=True)
+    return re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+
+
+def test_admins_add_custom_statuses_and_the_checks_leave_them_alone(client, app, dbq, claude, sign_in):
+    sign_in("ops@example.test")
+    assert client.get("/vendor-applications/statuses").status_code == 403
+    sign_in("admin@example.test")
+    path = "/vendor-applications/statuses"
+    label = f"Waiting on insurance {uuid.uuid4().hex[:4]}"
+    code = label.lower().replace(" ", "_")
+    r = client.post(path, data={"label": label, "stage": "waiting_on_applicant",
+                                "applicant_message": "Please send us your liability insurance.",
+                                "staff_note": "Use when insurance is the last thing missing.",
+                                "csrf_token": _page_csrf(client, path)})
+    assert r.status_code == 302
+    row = dbq.fetch_one("SELECT * FROM vendor_application_statuses WHERE label = :l", l=label)
+    assert row["code"] == code and not row["built_in"] and row["created_by_user_id"]
+    dup = client.post(path, data={"label": label.upper(), "stage": "with_staff", "applicant_message": "x",
+                                  "csrf_token": _page_csrf(client, path)})
+    assert dup.status_code == 400
+
+    # Built-in names stay; their messages can be reworded
+    client.post(f"{path}/verified", data={"label": "Approved!", "applicant_message": "All checked.",
+                                          "csrf_token": _page_csrf(client, path)})
+    v = dbq.fetch_one("SELECT label, applicant_message FROM vendor_application_statuses WHERE code = 'verified'")
+    assert v["label"] == "Verified" and v["applicant_message"] == "All checked."
+
+    with client.session_transaction() as sess:
+        sess.clear()                                                # applicants apply signed out
+    a, docs, _, _ = apply_and_check(client, app, dbq, claude, {"W-9": {**GOOD["W-9"], "signed": False}})
+    sign_in("admin@example.test")
+    detail = f"/vendor-applications/{a['id']}"
+    client.post(f"{detail}/status", data={"status": code, "note": "Asked by phone.",
+                                          "csrf_token": _page_csrf(client, detail)})
+    w9 = next(d for d in docs if d["doc_type"] == "w9")
+    claude()
+    client.post(f"{detail}/documents/{w9['id']}/check-again", data={"csrf_token": _page_csrf(client, detail)})
+    run_checks(app)
+    assert dbq.fetch_value("SELECT check_status FROM vendor_application_documents WHERE id = :d", d=w9["id"]) == "passed"
+    assert dbq.fetch_value("SELECT status FROM vendor_applications WHERE id = :a", a=a["id"]) == code
+
+    # Switched off: can't be chosen any more
+    client.post(f"{path}/{code}", data={"label": label, "stage": "waiting_on_applicant", "applicant_message": "x",
+                                        "csrf_token": _page_csrf(client, path)})
+    assert dbq.fetch_value("SELECT active FROM vendor_application_statuses WHERE code = :c", c=code) is False
+    assert f"{label} (custom)" not in client.get(detail).get_data(as_text=True)
+
+
+def test_photos_too_big_or_heic_are_converted_for_claude():
+    from PIL import Image
+    big = io.BytesIO()
+    Image.new("RGB", (3000, 2000), (200, 30, 30)).save(big, "PNG")
+    blocks = vc.content_for({"doc_type": "equipment_photo", "content_type": "image/heic", "cert_key": None},
+                            _heic_or_png(big.getvalue()))
+    assert blocks[0]["type"] == "image" and blocks[0]["source"]["media_type"] == "image/jpeg"
+
+
+def _heic_or_png(png: bytes) -> bytes:
+    """A real HEIC when pillow-heif can write one; otherwise the PNG (still opened and converted)."""
+    try:
+        import pillow_heif
+        from PIL import Image
+        pillow_heif.register_heif_opener()
+        out = io.BytesIO()
+        Image.open(io.BytesIO(png)).save(out, "HEIF")
+        return out.getvalue()
+    except Exception:
+        return png

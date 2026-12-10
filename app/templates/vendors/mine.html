@@ -1,0 +1,80 @@
+{% extends "dash/layout.html" %}
+{% block title %}Your vendor application{% endblock %}
+{% block head_meta %}<link rel="stylesheet" href="{{ url_for('static', filename='vendor-apply.css') }}">{% endblock %}
+{% block eyebrow %}Vendor instructor application{% endblock %}
+{% block heading %}Your <span class="accent">application</span>{% endblock %}
+{% block subhead %}{% if a %}<p>Reference <span class="num">{{ a.reference }}</span> · sent {{ a.submitted_at|office_time }}</p>{% endif %}{% endblock %}
+{% block panel %}
+{% if a is none %}
+<section class="panel">
+  <h2>No application linked to this account</h2>
+  <p>If you applied, open the "Follow my application" link from the page you saw after sending it, then sign in with this account. If you sign in with Google or Microsoft using the email you applied with, your application shows here by itself.</p>
+  <p><a class="pill" href="{{ url_for('vendors.apply') }}">Apply to be a vendor instructor <span class="arrow" aria-hidden="true">→</span></a></p>
+  <p class="muted small">Questions? Vendor Relations: {{ contact.phone }} (call or text) · <a href="mailto:{{ contact.email }}">{{ contact.email }}</a> · {{ contact.hours }}.</p>
+</section>
+{% else %}
+<section class="panel vstatus vstatus-{{ a.stage }}" aria-labelledby="status-title">
+  <span class="eyebrow">Status</span>
+  <h2 id="status-title">{{ a.status_label }}</h2>
+  <p>{{ a.applicant_message }}</p>
+  <p class="muted small">Since {{ a.status_changed_at|office_time }}</p>
+</section>
+
+{% if messages %}
+<section class="panel" aria-labelledby="msg-title">
+  <h2 id="msg-title">Messages from Vendor Relations</h2>
+  <ul class="list">{% for m in messages %}
+    <li><span>{{ m.note }}<br><span class="meta num">{{ m.created_at|office_time }}</span></span></li>
+  {% endfor %}</ul>
+</section>
+{% endif %}
+
+{% if a.status == 'bridge_course' and can_upload %}
+<section class="panel" aria-labelledby="bridge-title">
+  <h2 id="bridge-title">Add your Red Cross instructor certificate</h2>
+  <p>After the Bridge Course, upload your new Red Cross instructor certificate here. We check it straight away.</p>
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('vendors.my_certificate') }}" class="vfix-form">
+    {{ csrf_input() }}
+    <div class="field"><label for="cert_key">Certificate</label>
+      <select id="cert_key" name="cert_key" required><option value="">Choose…</option>
+        {% for k, l in arc_slots %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="cert_expires">Expires</label><input type="date" id="cert_expires" name="expires_on" min="{{ today }}" required></div>
+    {% if not a.red_cross_login_email %}
+    <div class="field"><label for="rc_login">Red Cross Learning Center login email</label><input type="email" id="rc_login" name="red_cross_login_email" required></div>
+    {% endif %}
+    <div class="field"><label for="cert_file">File (PDF or photo, up to 10 MB)</label><input type="file" id="cert_file" name="file" accept="application/pdf,image/*" required></div>
+    <button class="pill" type="submit">Upload certificate <span class="arrow" aria-hidden="true">→</span></button>
+  </form>
+</section>
+{% endif %}
+
+<section class="panel" aria-labelledby="docs-title">
+  <h2 id="docs-title">Your documents</h2>
+  <ul class="vdocs">
+  {% for d in docs %}
+    <li class="vdoc vdoc-{{ d.check_status }}">
+      <div class="vdoc-head">
+        <span><strong>{{ doc_labels[d.doc_type] }}</strong>{% if cert_labels.get(d.cert_key) %} · {{ cert_labels[d.cert_key] }}{% endif %}<br>
+          <span class="small muted">{{ d.file_name }}</span></span>
+        <span class="status {{ 'ok' if d.check_status == 'passed' else 'bad' if d.check_status == 'failed' else 'wait' }}">{{ check_labels[d.check_status] }}</span>
+      </div>
+      {% if d.check_status == 'failed' %}
+        {% if d.check_reason %}<p class="vdoc-reason">{{ d.check_reason }}</p>{% endif %}
+        {% if can_upload %}
+        <form method="post" enctype="multipart/form-data" action="{{ url_for('vendors.my_replace', doc_id=d.id) }}" class="vfix-form">
+          {{ csrf_input() }}
+          {% if d.cert_key %}<div class="field"><label for="exp-{{ d.id }}">Expires</label><input type="date" id="exp-{{ d.id }}" name="expires_on" min="{{ today }}"></div>{% endif %}
+          <div class="field"><label for="file-{{ d.id }}">New file (PDF or photo, up to 10 MB)</label>
+            <input type="file" id="file-{{ d.id }}" name="file" accept="{{ 'image/*' if d.doc_type == 'equipment_photo' else 'application/pdf,image/*' }}" required></div>
+          <button class="pill" type="submit">Upload the new file <span class="arrow" aria-hidden="true">→</span></button>
+        </form>
+        {% endif %}
+      {% endif %}
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+
+<p class="muted small">Questions? Vendor Relations: {{ contact.phone }} (call or text) · <a href="mailto:{{ contact.email }}">{{ contact.email }}</a> · {{ contact.hours }}.</p>
+{% endif %}
+{% endblock %}

@@ -3,11 +3,15 @@
 {% block head_meta %}<link rel="stylesheet" href="{{ url_for('static', filename='vendor-apply.css') }}">{% endblock %}
 {% block eyebrow %}Recruiting{% endblock %}
 {% block heading %}Vendor <span class="accent">Applications</span>{% endblock %}
-{% block subhead %}<p>Applications from the vendor instructor form, newest first. Each upload sits in its own slot; the automatic checks will mark them passed, failed or for review.</p>{% endblock %}
+{% block subhead %}<p>Applications from the vendor instructor form, latest change first. Claude reads each upload; the rules mark it passed, failed (the applicant uploads a new one) or for review, then move the application on.{% if 'vendor_application.statuses' in current_user.permissions %} · <a href="{{ url_for('vendors.status_list') }}">Edit the status list</a>{% endif %}</p>{% endblock %}
 {% block panel %}
+{% if not checks_on %}
+<div class="notice warn" role="status"><strong>Automatic checks are off.</strong> Add the secret ANTHROPIC_API_KEY (and republish) to have Claude check documents. Until then, documents wait as "Waiting for the check" and you can decide them by hand.</div>
+{% endif %}
 <div class="stats">
   <div class="stat"><strong class="num">{{ counts.values()|sum }}</strong><span>Applications</span></div>
-  <div class="stat"><strong class="num">{{ counts.get('applied', 0) }}</strong><span>Waiting for checks</span></div>
+  <div class="stat"><strong class="num">{{ counts.get('applied', 0) }}</strong><span>Being checked</span></div>
+  <div class="stat"><strong class="num">{{ counts.get('needs_fix', 0) + counts.get('bridge_course', 0) }}</strong><span>Waiting on the applicant</span></div>
   <div class="stat"><strong class="num">{{ counts.get('manual_review', 0) }}</strong><span>Manual review</span></div>
   <div class="stat"><strong class="num">{{ counts.get('verified', 0) }}</strong><span>Verified</span></div>
 </div>
@@ -22,13 +26,13 @@
   </div>
   <nav class="status-tabs" aria-label="By status">
     <a href="{{ url_for('vendors.applications', q=q or None) }}"{% if not status %} aria-current="page"{% endif %}>All</a>
-    {% for code, label in labels.items() if counts.get(code) %}
-    <a href="{{ url_for('vendors.applications', status=code, q=q or None) }}"{% if status == code %} aria-current="page"{% endif %}>{{ label }} <span class="num">{{ counts[code] }}</span></a>
+    {% for t in tabs %}
+    <a href="{{ url_for('vendors.applications', status=t.code, q=q or None) }}"{% if status == t.code %} aria-current="page"{% endif %}{% if not counts.get(t.code) %} class="empty-tab"{% endif %}>{{ t.label }} <span class="num">{{ counts.get(t.code, 0) }}</span></a>
     {% endfor %}
   </nav>
   {% if rows %}
   <div class="scroll-x"><table class="table">
-    <thead><tr><th>Applicant</th><th>Reference</th><th>Path</th><th>Location</th><th>Certified through</th><th>Documents</th><th>Status</th><th>Sent</th></tr></thead>
+    <thead><tr><th>Applicant</th><th>Reference</th><th>Path</th><th>Location</th><th>Certified through</th><th>Documents</th><th>Status</th><th>Changed</th></tr></thead>
     <tbody>
     {% for r in rows %}
       <tr>
@@ -37,9 +41,9 @@
         <td>{{ paths[r.path] }}</td>
         <td>{{ r.city }}, {{ r.state_code }}</td>
         <td>{{ r.certifying_orgs|join(', ') if r.certifying_orgs else stages[r.instructor_stage] }}</td>
-        <td class="num">{{ r.docs }}</td>
-        <td><span class="status {{ 'ok' if r.status in ('verified', 'call_booked', 'signed', 'active') else 'bad' if r.status in ('declined', 'not_vendor_eligible', 'needs_fix') else 'wait' }}">{{ labels[r.status] }}</span></td>
-        <td class="num small">{{ r.submitted_at.strftime('%b %-d, %Y') }}</td>
+        <td class="num">{{ r.docs }}{% if r.flagged %} <span class="status wait" title="For review">{{ r.flagged }} to review</span>{% endif %}{% if r.unchecked %} <span class="small muted">{{ r.unchecked }} unchecked</span>{% endif %}</td>
+        <td><span class="status {{ {'approved': 'ok', 'active': 'ok', 'closed': 'off', 'waiting_on_applicant': 'bad'}.get(r.stage, 'wait') }}">{{ r.status_label }}</span></td>
+        <td class="num small">{{ r.status_changed_at|office_time }}</td>
       </tr>
     {% endfor %}
     </tbody>

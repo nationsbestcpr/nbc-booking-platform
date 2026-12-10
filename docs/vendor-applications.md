@@ -3,7 +3,8 @@
 The 1099 vendor instructor application lives in the booking app at
 **`/become-a-vendor`** and is embedded on nationsbestcpr.com. It replaces the
 old vendor form (built from the *Automated Vendor Onboarding – Build Spec*,
-step 2: intro video page and application portal).
+steps 2 and 3: intro video page and application portal, and the document
+checks).
 
 ## The form
 
@@ -29,10 +30,89 @@ their bytes, 10 MB a file; the equipment slot takes one photo only.
 ## What's saved
 
 `vendor_applications` (status `applied`) and one `vendor_application_documents`
-row per file (`received`), in one transaction (`app/vendor_applications.py`).
-The files are kept in the database (bytea) until file storage is chosen.
-Staff with `vendor_application.view` (operations, manager, Superadmin) see
-them under **Recruiting → Vendor applications**; opening a document is logged.
+row per file (`received`), in one transaction (`app/vendor_applications.py`),
+with a check job queued for each file and a one-time follow link. The files
+are kept in the database (bytea) until file storage is chosen. Staff with
+`vendor_application.view` (operations, manager, Superadmin) see them under
+**Recruiting → Vendor applications**; opening a document is logged.
+
+## Automatic checks: Claude reads, code decides
+
+`app/vendor_checks.py`, run by the worker (outbox job `internal` /
+`vendor_document_check`):
+
+1. Each document goes to Claude (`app/integrations/anthropic.py`, secret
+   `ANTHROPIC_API_KEY`, model `ANTHROPIC_MODEL`, default `claude-sonnet-5-5`):
+   a PDF as it is, a photo scaled to fit (HEIC converted). Claude fills in a
+   fixed list of fields for that kind of document through a forced tool call:
+   name, side, expiry, issuer, instructor or provider level, the 2025 update,
+   registry search and result categories, W-9 completeness, equipment counts,
+   plus how sure it is. It never returns ID, Social Security or tax numbers.
+2. Code judges each document (`judge`): **passed**, **failed** (the applicant
+   reads why and uploads a new one), or **for review** (staff decide). A
+   reading below `vendor_checks_min_confidence` (0.8) always goes to review.
+   Rules follow the build spec: names must match the application, nothing
+   expired, instructor level only, background check with the national sex
+   offender registry search (age limit: `vendor_background_check_max_age_days`,
+   empty = none), W-9 named, numbered and signed, equipment out of its bags
+   with 4 of each. Liability insurance is logged, never blocks.
+3. When every current document has a result, `decide` sets the next status:
+   fewer than 4 of a required item on the application → Not vendor-eligible;
+   anything for review → Manual review; anything failed → Needs fix; not
+   certified → Manual review; an AHA or HSI instructor certificate but no Red
+   Cross one → Bridge course; otherwise → Verified. A background check read as
+   disqualifying goes to Manual review, or straight to Declined only if
+   `vendor_checks_auto_decline` is turned on.
+
+The checks only move an application out of Applied, Needs fix, Bridge course
+or Manual review. A status staff chose from the rest of the list, and every
+custom status, stays until staff change it.
+
+Without `ANTHROPIC_API_KEY` the jobs wait (no attempts used up) and staff can
+decide documents by hand. A check with Claude Sonnet costs a cent or two per
+document (more for long PDFs).
+
+## Statuses
+
+`vendor_application_statuses`: the eleven built-in statuses from the build
+spec (fixed: their names, stages and order can't change and they can't be
+removed; only the applicant's message and the staff note can be reworded),
+plus custom statuses admins add on **Recruiting → Application statuses**
+(permission `vendor_application.statuses`, admins only). Every custom status
+belongs to one fixed stage, which decides what the applicant can do:
+
+| Stage | Built-in | Applicant can upload a new copy of a failed document |
+|---|---|---|
+| Being checked | Applied | yes |
+| Waiting on the applicant | Needs fix, Bridge course | yes (Bridge course: add a Red Cross certificate) |
+| With Vendor Relations | Manual review | yes |
+| Approved, onboarding | Verified, Call booked, Signed | no |
+| Active | Active | no |
+| Closed | Not vendor-eligible, Declined, Withdrawn | no |
+
+A switched-off custom status can't be chosen any more (the database refuses
+it); applications already in it keep it.
+
+## Staff (permission `vendor_application.manage`: operations, managers)
+
+On an application: change the status (choose from the list; a note saying
+why is required, and an optional message for the applicant), add notes
+(staff only, or shown to the applicant), decide a document by hand (pass it,
+or ask for a new one with what the applicant reads; this is the manual review
+queue), check a document again, and make a new follow link to send. Every
+action is in the application's History and in the action log.
+
+## The applicant's page
+
+After sending, the applicant gets a one-time **Follow my application** link.
+Opening it, then making an account or signing in, ties the application to that
+account (an account whose email Google or Microsoft confirmed is tied to an
+application with the same email by itself). From then on, signing in lands
+on **/my/vendor-application** (while the application is in progress) and the
+sidebar shows **Vendor application**: the status and its message, messages
+from Vendor Relations, and each document as Being checked / Accepted / Please
+upload a new one (with why, and an upload box) / Being reviewed. Review reasons
+are never shown to the applicant.
 
 ## Embedding
 
@@ -66,14 +146,16 @@ exists" (this happened with 0015 on 12/10). `flask db upgrade` now removes such
 copies before migrating, but only when every one is empty and no other table
 points at them (`app/cli.py`, `drop_premade_tables`); otherwise it leaves them
 and the upgrade fails as before. Still: don't approve Replit's database changes.
+Migrations that change existing tables (0016 does) can't be cleaned up that
+way: there, approving them makes the published app stop at "column already
+exists". The safe order for a release with a migration: in the workspace, Git
+→ Pull, then publish straight away (before Run upgrades the workspace
+database), so the published app runs the migration itself.
 
 ## Not built yet (next steps in the spec)
 
-- The automatic checks: the 2-hour drive check against Locations (sets
-  `nearest_site_id`, `drive_minutes`), and reading each document with an AI
-  vision model whose extracted fields are judged by code (pass, fix and
-  resubmit, or manual review). They fill `check_status`, `check_reason`,
-  `checked_at` and move the application's status.
-- The status emails and reminders, the manual review queue's buttons, the
+- The 2-hour drive check against Locations (sets `nearest_site_id`,
+  `drive_minutes`).
+- The status emails and reminders (fix-and-resubmit, verified, declined), the
   onboarding call booking, e-signature and activation.
 - Sending applications to the recruiting base in Airtable (write-back is off).

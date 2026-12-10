@@ -49,7 +49,8 @@ def create_account():
         return redirect(auth.safe_next(request.args.get("next")))
     next_url = request.values.get("next", "")
     errors: dict[str, str] = {}
-    form = {"first_name": "", "last_name": "", "email": "", "intent": request.args.get("as", "student")}
+    form = {"first_name": "", "last_name": "", "email": request.args.get("email", "").strip()[:200],
+            "intent": request.args.get("as", "student")}
     if request.method == "POST":
         form = {k: request.form.get(k, "") for k in ("first_name", "last_name", "email", "intent")}
         try:

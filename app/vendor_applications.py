@@ -369,16 +369,102 @@ def save(checked: Checked, client_ip: str | None) -> dict:
                     RETURNING id, public_id, reference
                 """), {**row, "reference": _reference(), "video": v["video_watched"], "ip": client_ip}).mappings().one()
                 for u in checked.uploads:
-                    conn.execute(text("""
-                        INSERT INTO vendor_application_documents (vendor_application_id, doc_type, cert_key,
-                            stated_expires_on, file_name, content_type, size_bytes, sha256, data)
-                        VALUES (:a, :t, :k, :x, :n, :ct, :s, :h, :d)
-                    """), {"a": saved["id"], "t": u.doc_type, "k": u.cert_key, "x": u.stated_expires_on,
-                           "n": u.file_name, "ct": u.content_type, "s": len(u.data),
-                           "h": hashlib.sha256(u.data).hexdigest(), "d": u.data})
-            return dict(saved)
+                    add_document(conn, saved["id"], u)
+                conn.execute(text("""
+                    INSERT INTO vendor_application_events (vendor_application_id, kind, to_status)
+                    VALUES (:a, 'submitted', 'applied')
+                """), {"a": saved["id"]})
+                follow = new_follow_link(conn, saved["id"])
+            return {**dict(saved), "follow_token": follow}
         except IntegrityError as exc:
             if "vendor_applications_reference_key" in str(exc.orig) and attempt < 4:
                 continue                          # two applications drew the same reference: draw again
             raise
     raise RuntimeError("unreachable")
+
+
+def add_document(conn, app_id: int, u: Upload, *, replaces: int | None = None) -> int:
+    """Save one upload and queue its automatic check (app/vendor_checks.py), in the caller's transaction."""
+    from . import vendor_checks
+    doc_id = conn.execute(text("""
+        INSERT INTO vendor_application_documents (vendor_application_id, doc_type, cert_key, stated_expires_on,
+            file_name, content_type, size_bytes, sha256, data, source, replaces_document_id)
+        VALUES (:a, :t, :k, :x, :n, :ct, :s, :h, :d, :src, :r)
+        RETURNING id
+    """), {"a": app_id, "t": u.doc_type, "k": u.cert_key, "x": u.stated_expires_on, "n": u.file_name,
+           "ct": u.content_type, "s": len(u.data), "h": hashlib.sha256(u.data).hexdigest(), "d": u.data,
+           "src": "resubmission" if replaces or u.field == "resubmission" else "application", "r": replaces}).scalar_one()
+    vendor_checks.queue(conn, doc_id)
+    return doc_id
+
+
+# --- Following an application from an account ----------------------------------------------------------------------
+# The page after sending shows a one-time link: opening it signed in (or after making an account) ties the
+# application to that account, so the applicant sees its status whenever they sign in. Holding the link proves they
+# sent it; only its hash is kept. An account whose email Google or Microsoft confirmed is tied to an application
+# with the same email without the link.
+
+FOLLOW_DAYS = 30
+
+
+def _hash(raw: str) -> bytes:
+    return hashlib.sha256(raw.encode()).digest()
+
+
+def new_follow_link(conn, app_id: int) -> str:
+    raw = secrets.token_urlsafe(32)
+    conn.execute(text("""
+        UPDATE vendor_applications SET follow_token_hash = :h, follow_token_expires_at = now() + make_interval(days => :d)
+         WHERE id = :a
+    """), {"h": _hash(raw), "d": FOLLOW_DAYS, "a": app_id})
+    return raw
+
+
+def by_follow_token(raw: str) -> dict | None:
+    if not raw or len(raw) > 100:
+        return None
+    return db.fetch_one("""
+        SELECT id, reference, first_name, email, user_account_id FROM vendor_applications
+         WHERE follow_token_hash = :h AND follow_token_expires_at > now()
+    """, h=_hash(raw))
+
+
+def link_account(conn, app_id: int, user_id: int, how: str) -> None:
+    conn.execute(text("""
+        UPDATE vendor_applications SET user_account_id = :u, follow_token_hash = NULL, follow_token_expires_at = NULL
+         WHERE id = :a
+    """), {"u": user_id, "a": app_id})
+    conn.execute(text("""
+        INSERT INTO vendor_application_events (vendor_application_id, kind, note) VALUES (:a, 'account', :n)
+    """), {"a": app_id, "n": how})
+
+
+def for_account(user) -> dict | None:
+    """The newest application this account follows. Ties one with the same, confirmed email first."""
+    if user.email_verified:
+        loose = db.fetch_all("""
+            SELECT id FROM vendor_applications WHERE lower(email) = lower(:e) AND user_account_id IS NULL
+        """, e=user.email)
+        if loose:
+            with db.transaction() as conn:
+                for r in loose:
+                    link_account(conn, r["id"], user.id, "Tied to the account with the same confirmed email.")
+    return db.fetch_one("""
+        SELECT a.*, s.label AS status_label, s.stage, s.applicant_message
+          FROM vendor_applications a JOIN vendor_application_statuses s ON s.code = a.status
+         WHERE a.user_account_id = :u
+         ORDER BY a.submitted_at DESC LIMIT 1
+    """, u=user.id)
+
+
+def application_stage(user) -> str | None:
+    """The stage of the newest application this account has (or would be tied to by its confirmed email), or None.
+    For the sidebar and the page after signing in; once per request."""
+    from flask import g
+    if not hasattr(g, "_vendor_app_stage"):
+        g._vendor_app_stage = db.fetch_value("""
+            SELECT s.stage FROM vendor_applications a JOIN vendor_application_statuses s ON s.code = a.status
+             WHERE a.user_account_id = :u OR (:verified AND lower(a.email) = lower(:e) AND a.user_account_id IS NULL)
+             ORDER BY a.submitted_at DESC LIMIT 1
+        """, u=user.id, verified=bool(user.email_verified), e=user.email or "")
+    return g._vendor_app_stage

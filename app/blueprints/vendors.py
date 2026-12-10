@@ -3,7 +3,13 @@
 Public (no account needed):
   GET  /become-a-vendor               the step-by-step application (?embed=1: no header or footer, for an iframe)
   POST /become-a-vendor               check and save it (app/vendor_applications.py)
-  GET  /become-a-vendor/received      "We have your application", with its reference
+  GET  /become-a-vendor/received      "We have your application", with its reference and the one-time follow link
+  GET  /become-a-vendor/follow/<token> tie the application to the signed-in account (or make one first)
+
+The applicant, signed in (their account follows the application):
+  GET  /my/vendor-application                         status, what to do next, each document's result
+  POST /my/vendor-application/documents/<doc>         upload a new file for a document that needs fixing
+  POST /my/vendor-application/certificate             add a Red Cross instructor certificate (Bridge course)
 
 These pages may be framed by the sites in VENDOR_FORM_FRAME_ANCESTORS (nationsbestcpr.com by default),
 and the form carries a signed token instead of the session's (app/security.py), so it works inside a
@@ -13,20 +19,32 @@ Staff (permission vendor_application.view):
   GET  /vendor-applications                       the list, newest first, by status
   GET  /vendor-applications/<id>                  one application with its documents
   GET  /vendor-applications/<id>/documents/<doc>  open a document (?download=1 to save it)
+Staff (permission vendor_application.manage):
+  POST /vendor-applications/<id>/status            set a status from the list, with a note (and a message for the applicant)
+  POST /vendor-applications/<id>/notes             add a note (staff only, or shown to the applicant)
+  POST /vendor-applications/<id>/documents/<doc>/decide        pass a document, or ask for a new one
+  POST /vendor-applications/<id>/documents/<doc>/check-again   send it to Claude again
+  POST /vendor-applications/<id>/follow-link       a fresh follow link to send the applicant
+Admins (permission vendor_application.statuses):
+  GET/POST /vendor-applications/statuses           the status list: built-in ones' messages, custom ones
 """
 
 from __future__ import annotations
 
 import re
-from datetime import date
+import secrets
+from datetime import date, datetime, timezone
 from urllib.parse import parse_qs, urlparse
 
-from flask import (Blueprint, Response, abort, current_app, jsonify, redirect, render_template, request,
+from flask import (Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request,
                    url_for)
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from .. import audit, auth, db
 from .. import vendor_applications as va
+from .. import vendor_checks as vc
+from ..integrations import anthropic
 
 bp = Blueprint("vendors", __name__)
 
@@ -98,18 +116,178 @@ def apply_submit():
         return _page(checked.errors, form, 400)
     saved = va.save(checked, request.remote_addr)
     current_app.logger.info("Vendor application %s received", saved["reference"])
-    done = url_for("vendors.received", ref=saved["reference"], embed="1" if _embedded() else None)
+    done = url_for("vendors.received", ref=saved["reference"], t=saved["follow_token"],
+                   embed="1" if _embedded() else None)
     return jsonify({"ok": True, "redirect": done}) if wants_json else redirect(done)
 
 
 @bp.get("/become-a-vendor/received")
 def received():
     ref = request.args.get("ref", "")
+    token = request.args.get("t", "")
     return render_template("vendors/received.html", ref=ref if re.fullmatch(r"VA-[A-Z0-9]{6}", ref) else None,
+                           follow=token if re.fullmatch(r"[\w-]{20,80}", token) else None,
                            embed=_embedded(), contact=va.CONTACT)
 
 
+@bp.get("/become-a-vendor/follow/<token>")
+def follow(token: str):
+    """Open the one-time link from the page after sending: the signed-in account follows the application."""
+    found = va.by_follow_token(token)
+    user = auth.current_user()
+    if found is None:
+        return render_template("vendors/follow.html", found=None, contact=va.CONTACT), 404
+    if user is None:
+        here = url_for("vendors.follow", token=token)
+        return render_template("vendors/follow.html", found=found, contact=va.CONTACT,
+                               create=url_for("account.create_account", next=here, email=found["email"]),
+                               sign_in=url_for("account.sign_in", next=here))
+    if found["user_account_id"] not in (None, user.id):
+        return render_template("vendors/follow.html", found=found, taken=True, contact=va.CONTACT), 409
+    with db.transaction() as conn:
+        va.link_account(conn, found["id"], user.id, "Followed from the link on the page after sending.")
+    flash("Your application is linked to this account. You'll see its status here whenever you sign in.", "ok")
+    return redirect(url_for("vendors.my_application"))
+
+
+# --- The applicant -------------------------------------------------------------------------------------------------
+
+APPLICANT_CAN_UPLOAD = ("checking", "waiting_on_applicant", "with_staff")
+APPLICANT_CHECK = {"received": "Being checked", "passed": "Accepted", "failed": "Please upload a new one",
+                   "in_review": "Being reviewed by Vendor Relations"}
+
+
+@bp.get("/my/vendor-application")
+@auth.login_required
+def my_application():
+    user = auth.current_user()
+    a = va.for_account(user)
+    if a is None:
+        return render_template("vendors/mine.html", a=None, contact=va.CONTACT)
+    docs = db.fetch_all("""
+        SELECT id, doc_type, cert_key, file_name, check_status, check_reason, created_at
+          FROM vendor_application_documents
+         WHERE vendor_application_id = :a AND replaced_at IS NULL
+         ORDER BY CASE doc_type WHEN 'instructor_cert' THEN 1 WHEN 'cert_update' THEN 2 ELSE 3 END, id
+    """, a=a["id"])
+    messages = db.fetch_all("""
+        SELECT note, created_at FROM vendor_application_events
+         WHERE vendor_application_id = :a AND for_applicant ORDER BY created_at DESC
+    """, a=a["id"])
+    return render_template("vendors/mine.html", a=a, docs=docs, messages=messages, contact=va.CONTACT,
+                           doc_labels=va.DOC_LABELS, cert_labels={k: l for k, _, l in va.CERT_SLOTS},
+                           check_labels=APPLICANT_CHECK, can_upload=a["stage"] in APPLICANT_CAN_UPLOAD,
+                           arc_slots=[(k, l) for k, o, l in va.CERT_SLOTS if o == "ARC"],
+                           today=date.today().isoformat())
+
+
+def _own_application() -> dict:
+    user = auth.current_user()
+    a = va.for_account(user)
+    if a is None:
+        abort(404)
+    if a["stage"] not in APPLICANT_CAN_UPLOAD:
+        flash("This application can't take new uploads. Contact Vendor Relations if something needs changing.", "error")
+        abort(redirect(url_for("vendors.my_application")))
+    return a
+
+
+def _one_upload(field: str, label: str, images_only: bool = False) -> tuple[str, str, bytes]:
+    errors: dict[str, str] = {}
+    files = va._read_files(request.files, field, label, images_only, 1, errors)
+    if errors or not files:
+        flash(errors.get(field) or "Choose a file to upload.", "error")
+        abort(redirect(url_for("vendors.my_application")))
+    return files[0]
+
+
+@bp.post("/my/vendor-application/documents/<int:doc_id>")
+@auth.login_required
+def my_replace(doc_id: int):
+    """A new file for a document the checks (or Vendor Relations) asked to have uploaded again."""
+    a = _own_application()
+    old = db.fetch_one("""
+        SELECT id, doc_type, cert_key, stated_expires_on FROM vendor_application_documents
+         WHERE id = :d AND vendor_application_id = :a AND replaced_at IS NULL AND check_status = 'failed'
+    """, d=doc_id, a=a["id"])
+    if old is None:
+        abort(404)
+    label = va.DOC_LABELS.get(old["doc_type"], "document")
+    name, kind, data = _one_upload("file", label, images_only=old["doc_type"] == "equipment_photo")
+    expires = va._date(request.form.get("expires_on", "")) if old["cert_key"] else None
+    with db.transaction() as conn:
+        conn.execute(text("SELECT 1 FROM vendor_applications WHERE id = :a FOR NO KEY UPDATE"), {"a": a["id"]})
+        gone = conn.execute(text("""
+            UPDATE vendor_application_documents SET replaced_at = now()
+             WHERE id = :d AND replaced_at IS NULL AND check_status = 'failed'
+        """), {"d": doc_id}).rowcount
+        if not gone:
+            abort(409)
+        new_id = va.add_document(conn, a["id"], va.Upload("resubmission", old["doc_type"], name, kind, data,
+                                                          old["cert_key"], expires or old["stated_expires_on"]),
+                                 replaces=doc_id)
+        conn.execute(text("""
+            INSERT INTO vendor_application_events (vendor_application_id, kind, document_id, note)
+            VALUES (:a, 'upload', :d, :n)
+        """), {"a": a["id"], "d": new_id, "n": f"The applicant uploaded a new {label.lower()}."})
+    flash(f"Thank you. Your new {label.lower()} is being checked.", "ok")
+    return redirect(url_for("vendors.my_application"))
+
+
+@bp.post("/my/vendor-application/certificate")
+@auth.login_required
+def my_certificate():
+    """Add a Red Cross instructor certificate (after the Bridge Course, or one that was missing)."""
+    a = _own_application()
+    slot = request.form.get("cert_key", "")
+    if slot not in {k for k, o, _ in va.CERT_SLOTS if o == "ARC"}:
+        flash("Choose which Red Cross certificate this is.", "error")
+        return redirect(url_for("vendors.my_application"))
+    expires = va._date(request.form.get("expires_on", ""))
+    if expires is None or expires < date.today():
+        flash("Enter the certificate's expiry date (it can't be in the past).", "error")
+        return redirect(url_for("vendors.my_application"))
+    login = request.form.get("red_cross_login_email", "").strip()[:200] or a["red_cross_login_email"]
+    if not login or not va._EMAIL.match(login):
+        flash("Enter the email you sign in to the Red Cross Learning Center with.", "error")
+        return redirect(url_for("vendors.my_application"))
+    name, kind, data = _one_upload("file", "Red Cross instructor certificate")
+    with db.transaction() as conn:
+        conn.execute(text("SELECT 1 FROM vendor_applications WHERE id = :a FOR NO KEY UPDATE"), {"a": a["id"]})
+        new_id = va.add_document(conn, a["id"], va.Upload("resubmission", "instructor_cert", name, kind, data,
+                                                          slot, expires))
+        conn.execute(text("""
+            UPDATE vendor_applications
+               SET red_cross_login_email = :login,
+                   certifying_orgs = CASE WHEN 'ARC' = ANY (certifying_orgs) THEN certifying_orgs
+                                          ELSE array_append(certifying_orgs, 'ARC') END
+             WHERE id = :a
+        """), {"a": a["id"], "login": login})
+        conn.execute(text("""
+            INSERT INTO vendor_application_events (vendor_application_id, kind, document_id, note)
+            VALUES (:a, 'upload', :d, 'The applicant added a Red Cross instructor certificate.')
+        """), {"a": a["id"], "d": new_id})
+    flash("Thank you. Your Red Cross certificate is being checked.", "ok")
+    return redirect(url_for("vendors.my_application"))
+
+
 # --- Staff -------------------------------------------------------------------------------------------------------
+
+STAGES = [("checking", "Being checked"), ("waiting_on_applicant", "Waiting on the applicant"),
+          ("with_staff", "With Vendor Relations"), ("approved", "Approved, onboarding"), ("active", "Active"),
+          ("closed", "Closed")]
+STAGE_LABELS = dict(STAGES)
+
+
+def statuses(*, active_only: bool = False) -> list[dict]:
+    return db.fetch_all("""
+        SELECT code, label, stage, applicant_message, staff_note, built_in, active, sort_order
+          FROM vendor_application_statuses
+         WHERE (NOT :only OR active)
+         ORDER BY array_position(ARRAY['checking', 'waiting_on_applicant', 'with_staff', 'approved', 'active',
+                                       'closed'], stage), sort_order, label
+    """, only=active_only)
+
 
 @bp.get("/vendor-applications")
 @auth.permission_required("vendor_application.view")
@@ -117,38 +295,299 @@ def applications():
     status = request.args.get("status", "")
     q = request.args.get("q", "").strip()
     rows = db.fetch_all("""
-        SELECT a.id, a.reference, a.status, a.path, a.first_name, a.last_name, a.email, a.city, a.state_code,
-               a.instructor_stage, a.certifying_orgs, a.submitted_at,
-               (SELECT count(*) FROM vendor_application_documents d WHERE d.vendor_application_id = a.id) AS docs
+        SELECT a.id, a.reference, a.status, s.label AS status_label, s.stage, a.path, a.first_name, a.last_name,
+               a.email, a.city, a.state_code, a.instructor_stage, a.certifying_orgs, a.submitted_at,
+               a.status_changed_at,
+               count(d.id) FILTER (WHERE d.replaced_at IS NULL) AS docs,
+               count(d.id) FILTER (WHERE d.replaced_at IS NULL AND d.check_status = 'in_review') AS flagged,
+               count(d.id) FILTER (WHERE d.replaced_at IS NULL AND d.check_status = 'received') AS unchecked
           FROM vendor_applications a
+          JOIN vendor_application_statuses s ON s.code = a.status
+          LEFT JOIN vendor_application_documents d ON d.vendor_application_id = a.id
          WHERE (:status = '' OR a.status = :status)
            AND (:q = '' OR a.first_name || ' ' || a.last_name ILIKE '%' || :q || '%' OR a.email ILIKE '%' || :q || '%'
                 OR a.reference ILIKE :q)
-         ORDER BY a.submitted_at DESC
+         GROUP BY a.id, s.label, s.stage
+         ORDER BY a.status_changed_at DESC
          LIMIT 200
     """, status=status, q=q)
     counts = {r["status"]: r["n"] for r in db.fetch_all(
         "SELECT status, count(*) AS n FROM vendor_applications GROUP BY status")}
-    return render_template("vendors/applications.html", rows=rows, counts=counts, status=status, q=q,
-                           labels=va.STATUS_LABELS, stages=dict(va.STAGES), paths={p: l for p, l, _ in va.PATHS},
+    tabs = [s for s in statuses() if s["active"] or counts.get(s["code"])]
+    return render_template("vendors/applications.html", rows=rows, counts=counts, status=status, q=q, tabs=tabs,
+                           stages=dict(va.STAGES), paths={p: l for p, l, _ in va.PATHS},
+                           checks_on=anthropic.configured(),
                            embed_url=url_for("vendors.apply", embed="1", _external=True))
 
 
 @bp.get("/vendor-applications/<int:app_id>")
 @auth.permission_required("vendor_application.view")
 def application(app_id: int):
-    a = db.fetch_one("SELECT * FROM vendor_applications WHERE id = :id", id=app_id)
+    a = db.fetch_one("""
+        SELECT a.*, s.label AS status_label, s.stage, s.staff_note AS status_note, u.display_name AS account_name,
+               u.email AS account_email
+          FROM vendor_applications a
+          JOIN vendor_application_statuses s ON s.code = a.status
+          LEFT JOIN user_accounts u ON u.id = a.user_account_id
+         WHERE a.id = :id
+    """, id=app_id)
     if a is None:
         abort(404)
     docs = db.fetch_all("""
-        SELECT id, doc_type, cert_key, stated_expires_on, file_name, content_type, size_bytes, check_status,
-               check_reason, created_at
-          FROM vendor_application_documents WHERE vendor_application_id = :id ORDER BY id
+        SELECT d.id, d.doc_type, d.cert_key, d.stated_expires_on, d.expires_on, d.file_name, d.content_type,
+               d.size_bytes, d.check_status, d.check_reason, d.check_details, d.checked_at, d.source, d.replaced_at,
+               d.created_at, u.display_name AS decided_by
+          FROM vendor_application_documents d LEFT JOIN user_accounts u ON u.id = d.decided_by_user_id
+         WHERE d.vendor_application_id = :id
+         ORDER BY d.replaced_at IS NOT NULL, d.id
     """, id=app_id)
-    return render_template("vendors/application.html", a=a, docs=docs, labels=va.STATUS_LABELS,
+    events = db.fetch_all("""
+        SELECT e.kind, e.note, e.for_applicant, e.created_at, f.label AS from_label, t.label AS to_label,
+               u.display_name AS actor
+          FROM vendor_application_events e
+          LEFT JOIN vendor_application_statuses f ON f.code = e.from_status
+          LEFT JOIN vendor_application_statuses t ON t.code = e.to_status
+          LEFT JOIN user_accounts u ON u.id = e.actor_user_id
+         WHERE e.vendor_application_id = :id
+         ORDER BY e.created_at DESC, e.id DESC
+    """, id=app_id)
+    user = auth.current_user()
+    return render_template("vendors/application.html", a=a, docs=docs, events=events,
+                           statuses=statuses(active_only=True), stage_labels=STAGE_LABELS,
+                           can_manage="vendor_application.manage" in user.permissions,
                            doc_labels=va.DOC_LABELS, cert_labels={k: l for k, _, l in va.CERT_SLOTS},
-                           stages=dict(va.STAGES), paths={p: l for p, l, _ in va.PATHS}, equipment=va.EQUIPMENT,
-                           need_each=va.REQUIRED_EACH)
+                           check_labels=vc.CHECK_LABELS, stages=dict(va.STAGES), paths={p: l for p, l, _ in va.PATHS},
+                           equipment=va.EQUIPMENT, need_each=va.REQUIRED_EACH, checks_on=anthropic.configured(),
+                           auto_statuses=vc.AUTO_STATUSES)
+
+
+def _app_or_404(conn, app_id: int) -> dict:
+    a = conn.execute(text("SELECT * FROM vendor_applications WHERE id = :a FOR NO KEY UPDATE"),
+                     {"a": app_id}).mappings().first()
+    if a is None:
+        abort(404)
+    return dict(a)
+
+
+def _back(app_id: int):
+    return redirect(url_for("vendors.application", app_id=app_id))
+
+
+@bp.post("/vendor-applications/<int:app_id>/status")
+@auth.permission_required("vendor_application.manage")
+def set_status(app_id: int):
+    """Set a status from the list. Staff always say why (the note); a message for the applicant is optional."""
+    user = auth.current_user()
+    code = request.form.get("status", "")
+    note = request.form.get("note", "").strip()[:2000]
+    message = request.form.get("message", "").strip()[:2000]
+    if not note:
+        flash("Write a note saying why the status changes.", "error")
+        return _back(app_id)
+    chosen = db.fetch_one("SELECT code, label FROM vendor_application_statuses WHERE code = :c AND active", c=code)
+    if chosen is None:
+        flash("Choose a status from the list.", "error")
+        return _back(app_id)
+    with db.transaction() as conn:
+        a = _app_or_404(conn, app_id)
+        if a["status"] == code:
+            flash(f"It's already {chosen['label']}.", "error")
+            return _back(app_id)
+        conn.execute(text("UPDATE vendor_applications SET status = :s WHERE id = :a"), {"s": code, "a": app_id})
+        conn.execute(text("""
+            INSERT INTO vendor_application_events (vendor_application_id, kind, from_status, to_status, note, actor_user_id)
+            VALUES (:a, 'status', :f, :t, :n, :u)
+        """), {"a": app_id, "f": a["status"], "t": code, "n": note, "u": user.id})
+        if message:
+            conn.execute(text("""
+                INSERT INTO vendor_application_events (vendor_application_id, kind, note, for_applicant, actor_user_id)
+                VALUES (:a, 'note', :n, true, :u)
+            """), {"a": app_id, "n": message, "u": user.id})
+        audit.record(conn, "vendor_application.status", "vendor_application", app_id,
+                     before={"status": a["status"]}, after={"status": code, "message_to_applicant": bool(message)},
+                     reason=note)
+    flash(f"Status set to {chosen['label']}.", "ok")
+    return _back(app_id)
+
+
+@bp.post("/vendor-applications/<int:app_id>/notes")
+@auth.permission_required("vendor_application.manage")
+def add_note(app_id: int):
+    user = auth.current_user()
+    note = request.form.get("note", "").strip()[:2000]
+    shown = request.form.get("for_applicant") == "1"
+    if not note:
+        flash("Write the note first.", "error")
+        return _back(app_id)
+    with db.transaction() as conn:
+        _app_or_404(conn, app_id)
+        conn.execute(text("""
+            INSERT INTO vendor_application_events (vendor_application_id, kind, note, for_applicant, actor_user_id)
+            VALUES (:a, 'note', :n, :shown, :u)
+        """), {"a": app_id, "n": note, "shown": shown, "u": user.id})
+        audit.record(conn, "vendor_application.note", "vendor_application", app_id, after={"for_applicant": shown})
+    flash("Note added" + (" (the applicant sees it)." if shown else "."), "ok")
+    return _back(app_id)
+
+
+@bp.post("/vendor-applications/<int:app_id>/documents/<int:doc_id>/decide")
+@auth.permission_required("vendor_application.manage")
+def decide_document(app_id: int, doc_id: int):
+    """Vendor Relations decides a document by hand (the manual review queue): pass it, or ask for a new one."""
+    user = auth.current_user()
+    decision = request.form.get("decision", "")
+    note = request.form.get("note", "").strip()[:2000]
+    reason = request.form.get("reason", "").strip()[:500]
+    if decision not in ("passed", "failed"):
+        abort(400)
+    if not note:
+        flash("Write a note saying why.", "error")
+        return _back(app_id)
+    if decision == "failed" and not reason:
+        flash("Say what the applicant should upload instead (they read this).", "error")
+        return _back(app_id)
+    with db.transaction() as conn:
+        a = _app_or_404(conn, app_id)
+        d = conn.execute(text("""
+            SELECT id, doc_type, check_status FROM vendor_application_documents
+             WHERE id = :d AND vendor_application_id = :a AND replaced_at IS NULL
+        """), {"d": doc_id, "a": app_id}).mappings().first()
+        if d is None:
+            abort(404)
+        conn.execute(text("""
+            UPDATE vendor_application_documents
+               SET check_status = :s, check_reason = :r, decided_by_user_id = :u, checked_at = now()
+             WHERE id = :d
+        """), {"s": decision, "r": reason if decision == "failed" else None, "u": user.id, "d": doc_id})
+        label = va.DOC_LABELS.get(d["doc_type"], d["doc_type"])
+        conn.execute(text("""
+            INSERT INTO vendor_application_events (vendor_application_id, kind, document_id, note, actor_user_id)
+            VALUES (:a, 'document_decision', :d, :n, :u)
+        """), {"a": app_id, "d": doc_id, "u": user.id,
+               "n": f"{label}: {'passed' if decision == 'passed' else 'asked for a new one'}. {note}"})
+        audit.record(conn, "vendor_application.document_decision", "vendor_application", app_id,
+                     before={"document_id": doc_id, "check_status": d["check_status"]},
+                     after={"document_id": doc_id, "check_status": decision}, reason=note)
+        moved = vc.settle(conn, app_id)
+    flash(f"{label} {'passed' if decision == 'passed' else 'sent back to the applicant'}."
+          + (" The application moved on automatically." if moved else ""), "ok")
+    return _back(app_id)
+
+
+@bp.post("/vendor-applications/<int:app_id>/documents/<int:doc_id>/check-again")
+@auth.permission_required("vendor_application.manage")
+def check_again(app_id: int, doc_id: int):
+    with db.transaction() as conn:
+        _app_or_404(conn, app_id)
+        n = conn.execute(text("""
+            UPDATE vendor_application_documents
+               SET check_status = 'received', check_reason = NULL, checked_at = NULL, decided_by_user_id = NULL
+             WHERE id = :d AND vendor_application_id = :a AND replaced_at IS NULL
+        """), {"d": doc_id, "a": app_id}).rowcount
+        if not n:
+            abort(404)
+        vc.queue(conn, doc_id, again=datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f"))
+        audit.record(conn, "vendor_application.check_again", "vendor_application", app_id,
+                     after={"document_id": doc_id})
+    flash("Sent to Claude again. The result shows here in a minute or two." if anthropic.configured() else
+          "Queued. It's checked once ANTHROPIC_API_KEY is set.", "ok")
+    return _back(app_id)
+
+
+@bp.post("/vendor-applications/<int:app_id>/follow-link")
+@auth.permission_required("vendor_application.manage")
+def new_follow_link(app_id: int):
+    with db.transaction() as conn:
+        a = _app_or_404(conn, app_id)
+        if a["user_account_id"]:
+            flash("This application already has an account following it.", "error")
+            return _back(app_id)
+        raw = va.new_follow_link(conn, app_id)
+        audit.record(conn, "vendor_application.follow_link", "vendor_application", app_id)
+    link = url_for("vendors.follow", token=raw, _external=True)
+    flash(f"Send this link to {a['first_name']} (it works once, for {va.FOLLOW_DAYS} days; earlier links stop "
+          f"working): {link}", "ok")
+    return _back(app_id)
+
+
+# --- The status list (admins) ----------------------------------------------------------------------------------
+
+def _slug(label: str) -> str:
+    return (re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_") or "status")[:40].rstrip("_")
+
+
+@bp.route("/vendor-applications/statuses", methods=["GET", "POST"])
+@auth.permission_required("vendor_application.statuses")
+def status_list():
+    user = auth.current_user()
+    errors: dict[str, str] = {}
+    form = {"label": "", "stage": "", "applicant_message": "", "staff_note": ""}
+    if request.method == "POST":
+        form = {k: request.form.get(k, "").strip() for k in form}
+        if not form["label"]:
+            errors["label"] = "Give the status a name."
+        if form["stage"] not in STAGE_LABELS:
+            errors["stage"] = "Choose the stage it belongs to."
+        if not form["applicant_message"]:
+            errors["applicant_message"] = "Write what the applicant reads at this status."
+        if not errors:
+            code = _slug(form["label"])
+            if not re.match(r"^[a-z]", code):
+                code = "s_" + code
+            try:
+                with db.transaction() as conn:
+                    if conn.execute(text("SELECT 1 FROM vendor_application_statuses WHERE code = :c"),
+                                    {"c": code}).first():
+                        code = f"{code[:34]}_{secrets.token_hex(2)}"
+                    conn.execute(text("""
+                        INSERT INTO vendor_application_statuses (code, label, stage, applicant_message, staff_note,
+                                                                 created_by_user_id)
+                        VALUES (:c, :l, :s, :m, :n, :u)
+                    """), {"c": code, "l": form["label"][:60], "s": form["stage"],
+                           "m": form["applicant_message"][:1000], "n": form["staff_note"][:1000] or None,
+                           "u": user.id})
+                    audit.record(conn, "vendor_application.status_added", "vendor_application_status", None,
+                                 after={"code": code, "label": form["label"], "stage": form["stage"]})
+            except IntegrityError:
+                errors["label"] = "There's already a status with that name."
+            else:
+                flash(f"Added the status {form['label']}.", "ok")
+                return redirect(url_for("vendors.status_list"))
+    in_use = {r["status"]: r["n"] for r in db.fetch_all(
+        "SELECT status, count(*) AS n FROM vendor_applications GROUP BY status")}
+    return render_template("vendors/statuses.html", rows=statuses(), stages=STAGES, stage_labels=STAGE_LABELS,
+                           in_use=in_use, errors=errors, form=form), (400 if errors else 200)
+
+
+@bp.post("/vendor-applications/statuses/<code>")
+@auth.permission_required("vendor_application.statuses")
+def status_edit(code: str):
+    row = db.fetch_one("SELECT * FROM vendor_application_statuses WHERE code = :c", c=code)
+    if row is None:
+        abort(404)
+    label = request.form.get("label", row["label"]).strip()[:60] if not row["built_in"] else row["label"]
+    stage = request.form.get("stage", row["stage"]) if not row["built_in"] else row["stage"]
+    message = request.form.get("applicant_message", "").strip()[:1000]
+    note = request.form.get("staff_note", "").strip()[:1000] or None
+    active = row["built_in"] or request.form.get("active") == "1"
+    if not label or not message or stage not in STAGE_LABELS:
+        flash("A status needs a name, a stage and a message for the applicant.", "error")
+        return redirect(url_for("vendors.status_list"))
+    try:
+        with db.transaction() as conn:
+            conn.execute(text("""
+                UPDATE vendor_application_statuses
+                   SET label = :l, stage = :s, applicant_message = :m, staff_note = :n, active = :act
+                 WHERE code = :c
+            """), {"l": label, "s": stage, "m": message, "n": note, "act": active, "c": code})
+            audit.record(conn, "vendor_application.status_edited", "vendor_application_status", None,
+                         before={k: row[k] for k in ("code", "label", "stage", "active")},
+                         after={"code": code, "label": label, "stage": stage, "active": active})
+    except IntegrityError:
+        flash("There's already a status with that name.", "error")
+    else:
+        flash(f"Saved {label}.", "ok")
+    return redirect(url_for("vendors.status_list"))
 
 
 @bp.get("/vendor-applications/<int:app_id>/documents/<int:doc_id>")

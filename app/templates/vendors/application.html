@@ -3,32 +3,115 @@
 {% block head_meta %}<link rel="stylesheet" href="{{ url_for('static', filename='vendor-apply.css') }}">{% endblock %}
 {% block eyebrow %}Vendor application {{ a.reference }}{% endblock %}
 {% block heading %}{{ a.first_name }} <span class="accent">{{ a.last_name }}</span>{% endblock %}
-{% block subhead %}<p><span class="status wait">{{ labels[a.status] }}</span> · {{ paths[a.path] }} · sent {{ a.submitted_at.strftime('%b %-d, %Y at %-I:%M %p') }} UTC · <a href="{{ url_for('vendors.applications') }}">All applications</a></p>{% endblock %}
+{% block subhead %}<p><span class="status {{ {'approved': 'ok', 'active': 'ok', 'closed': 'off', 'waiting_on_applicant': 'bad'}.get(a.stage, 'wait') }}">{{ a.status_label }}</span> · {{ paths[a.path] }} · sent {{ a.submitted_at|office_time }} · <a href="{{ url_for('vendors.applications') }}">All applications</a></p>{% endblock %}
 {% block panel %}
+{% if not checks_on %}
+<div class="notice warn" role="status"><strong>Automatic checks are off</strong> until the secret ANTHROPIC_API_KEY is set. Decide documents by hand below.</div>
+{% endif %}
+<div class="grid-2">
+<section class="panel" aria-labelledby="status-title">
+  <h2 id="status-title">Status</h2>
+  <p><span class="status {{ {'approved': 'ok', 'active': 'ok', 'closed': 'off', 'waiting_on_applicant': 'bad'}.get(a.stage, 'wait') }}">{{ a.status_label }}</span>
+     <span class="small muted">{{ stage_labels[a.stage] }} · since {{ a.status_changed_at|office_time }}</span></p>
+  {% if a.status_note %}<p class="small muted">{{ a.status_note }}</p>{% endif %}
+  <p class="small muted">{% if a.status in auto_statuses %}The automatic checks move this status on when documents are checked or decided.{% else %}Set by hand: the automatic checks leave it alone.{% endif %}</p>
+  {% if can_manage %}
+  <form method="post" action="{{ url_for('vendors.set_status', app_id=a.id) }}" class="vstack-form">
+    {{ csrf_input() }}
+    <div class="field"><label for="new-status">Change to</label>
+      <select id="new-status" name="status" required><option value="">Choose…</option>
+        {% for st in statuses %}{% if loop.first or st.stage != loop.previtem.stage %}{% if not loop.first %}</optgroup>{% endif %}<optgroup label="{{ stage_labels[st.stage] }}">{% endif %}
+          <option value="{{ st.code }}"{% if st.code == a.status %} disabled{% endif %}>{{ st.label }}{% if not st.built_in %} (custom){% endif %}</option>
+        {% if loop.last %}</optgroup>{% endif %}{% endfor %}
+      </select></div>
+    <div class="field"><label for="status-note">Why (staff only, required)</label><textarea id="status-note" name="note" rows="2" required maxlength="2000"></textarea></div>
+    <div class="field"><label for="status-msg">Message for the applicant (optional; shown on their page)</label><textarea id="status-msg" name="message" rows="2" maxlength="2000"></textarea></div>
+    <button class="pill plain" type="submit">Change status</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="panel" aria-labelledby="acct-title">
+  <h2 id="acct-title">Applicant's account</h2>
+  {% if a.user_account_id %}
+    <p>Followed by <strong>{{ a.account_name }}</strong> ({{ a.account_email }}). They see the status, your messages and which documents to upload again when they sign in.</p>
+  {% else %}
+    <p class="muted">No account follows this application yet{% if a.follow_token_expires_at %}; the follow link from the page after sending works until {{ a.follow_token_expires_at|office_time }}{% endif %}.</p>
+    {% if can_manage %}
+    <form method="post" action="{{ url_for('vendors.new_follow_link', app_id=a.id) }}">{{ csrf_input() }}
+      <button class="btn-small" type="submit">Make a new follow link to send them</button></form>
+    {% endif %}
+  {% endif %}
+  {% if a.date_of_birth %}<p class="small">Date of birth (from the driver's license): <span class="num">{{ a.date_of_birth.strftime('%b %-d, %Y') }}</span></p>{% endif %}
+  {% if can_manage %}
+  <h3>Add a note</h3>
+  <form method="post" action="{{ url_for('vendors.add_note', app_id=a.id) }}" class="vstack-form">
+    {{ csrf_input() }}
+    <div class="field"><label for="note" class="sr-only">Note</label><textarea id="note" name="note" rows="2" required maxlength="2000"></textarea></div>
+    <label class="check"><input type="checkbox" name="for_applicant" value="1"> Show it to the applicant</label>
+    <button class="btn-small" type="submit">Add note</button>
+  </form>
+  {% endif %}
+</section>
+</div>
+
 <section class="panel" aria-labelledby="docs-title">
   <h2 id="docs-title">Documents</h2>
   {% if docs %}
-  <div class="scroll-x"><table class="table">
-    <thead><tr><th></th><th>Document</th><th>File</th><th>Expires (stated)</th><th>Check</th><th></th></tr></thead>
-    <tbody>
-    {% for d in docs %}
-      {% set href = url_for('vendors.document', app_id=a.id, doc_id=d.id) %}
-      <tr>
-        <td>{% if d.content_type in ('image/jpeg', 'image/png', 'image/webp') %}<a href="{{ href }}" target="_blank" rel="noopener"><img class="doc-thumb" src="{{ href }}" alt="" loading="lazy"></a>{% endif %}</td>
-        <td><strong>{{ doc_labels[d.doc_type] }}</strong>{% if d.cert_key %}<br><span class="small muted">{{ cert_labels.get(d.cert_key, d.cert_key|replace('_', ' ')|upper) }}</span>{% endif %}</td>
-        <td><a href="{{ href }}" target="_blank" rel="noopener">{{ d.file_name }}</a><br><span class="small muted num">{{ (d.size_bytes / 1024)|round|int }} KB</span></td>
-        <td class="num">{{ d.stated_expires_on.strftime('%b %-d, %Y') if d.stated_expires_on else '—' }}</td>
-        <td><span class="status {{ 'ok' if d.check_status == 'passed' else 'bad' if d.check_status == 'failed' else 'wait' }}">{{ {'received': 'Not checked yet', 'passed': 'Passed', 'failed': 'Failed', 'in_review': 'In review'}[d.check_status] }}</span>
-            {% if d.check_reason %}<br><span class="small muted">{{ d.check_reason }}</span>{% endif %}</td>
-        <td><a class="btn-small" href="{{ href }}?download=1">Download</a></td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table></div>
-  <p class="small muted">Opening a document is recorded in the action log.</p>
+  <ul class="vdocs staff">
+  {% for d in docs %}
+    {% set href = url_for('vendors.document', app_id=a.id, doc_id=d.id) %}
+    {% set f = d.check_details or {} %}
+    <li class="vdoc vdoc-{{ d.check_status }}{% if d.replaced_at %} replaced{% endif %}">
+      <div class="vdoc-row">
+        {% if d.content_type in ('image/jpeg', 'image/png', 'image/webp') %}<a href="{{ href }}" target="_blank" rel="noopener"><img class="doc-thumb" src="{{ href }}" alt="" loading="lazy"></a>{% else %}<span class="doc-thumb doc-pdf" aria-hidden="true">PDF</span>{% endif %}
+        <div class="vdoc-main">
+          <strong>{{ doc_labels[d.doc_type] }}</strong>{% if cert_labels.get(d.cert_key) %} · {{ cert_labels[d.cert_key] }}{% endif %}
+          <br><a href="{{ href }}" target="_blank" rel="noopener">{{ d.file_name }}</a> <span class="small muted num">{{ (d.size_bytes / 1024)|round|int }} KB</span>
+          {% if d.source == 'resubmission' %}<span class="small muted"> · uploaded again {{ d.created_at|office_time }}</span>{% endif %}
+          {% if d.replaced_at %}<span class="small muted"> · replaced {{ d.replaced_at|office_time }}</span>{% endif %}
+          {% if d.expires_on or d.stated_expires_on %}<br><span class="small">Expires {% if d.expires_on %}<span class="num">{{ d.expires_on.strftime('%b %-d, %Y') }}</span> (read){% endif %}{% if d.expires_on and d.stated_expires_on %} · {% endif %}{% if d.stated_expires_on %}<span class="num">{{ d.stated_expires_on.strftime('%b %-d, %Y') }}</span> (stated){% endif %}</span>{% endif %}
+        </div>
+        <div class="vdoc-state">
+          <span class="status {{ 'ok' if d.check_status == 'passed' else 'bad' if d.check_status == 'failed' else 'wait' }}">{{ check_labels[d.check_status] }}</span>
+          <span class="small muted">{% if d.decided_by %}by {{ d.decided_by }}{% elif d.checked_at %}by Claude{% endif %}</span>
+        </div>
+      </div>
+      {% if d.check_reason %}<p class="vdoc-reason{% if d.check_status != 'failed' %} review{% endif %}">{{ d.check_reason }}</p>{% endif %}
+      {% if f %}
+      <details class="reading"><summary class="small">What Claude read{% if f.confidence is not none %} ({{ (f.confidence * 100)|round|int }}% sure){% endif %}</summary>
+        <dl class="reading-grid small">
+          {% for k, v in f.items() if k not in ('confidence', 'model', 'input_tokens', 'output_tokens', 'disqualifying') %}
+          <dt>{{ k|replace('_', ' ')|capitalize }}</dt><dd>{{ 'Yes' if v is sameas true else 'No' if v is sameas false else ('—' if v is none or v == '' else v) }}</dd>
+          {% endfor %}
+        </dl>
+        <p class="small muted">{{ f.model }}{% if f.input_tokens %} · {{ f.input_tokens }} + {{ f.output_tokens }} tokens{% endif %}</p>
+      </details>
+      {% endif %}
+      <div class="vdoc-actions">
+        <a class="btn-small" href="{{ href }}?download=1">Download</a>
+        {% if can_manage and not d.replaced_at %}
+        <form method="post" action="{{ url_for('vendors.check_again', app_id=a.id, doc_id=d.id) }}">{{ csrf_input() }}
+          <button class="btn-small" type="submit">Check again</button></form>
+        <details class="decide"><summary class="btn-small">Decide by hand</summary>
+          <form method="post" action="{{ url_for('vendors.decide_document', app_id=a.id, doc_id=d.id) }}" class="vstack-form">
+            {{ csrf_input() }}
+            <div class="field"><label for="dn-{{ d.id }}">Note (staff only, required)</label><textarea id="dn-{{ d.id }}" name="note" rows="2" required maxlength="2000"></textarea></div>
+            <div class="field"><label for="dr-{{ d.id }}">If asking for a new one: what the applicant reads</label><textarea id="dr-{{ d.id }}" name="reason" rows="2" maxlength="500"></textarea></div>
+            <div class="row-buttons">
+              <button class="btn-small primary" type="submit" name="decision" value="passed">Pass it</button>
+              <button class="btn-small danger" type="submit" name="decision" value="failed">Ask for a new one</button>
+            </div>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+    </li>
+  {% endfor %}
+  </ul>
+  <p class="small muted">Opening a document is recorded in the action log. Claude only reads; the rules decide (passed, needs a new upload, or for review), and a person decides anything flagged for review.</p>
   {% else %}<div class="empty">No documents.</div>{% endif %}
 </section>
-
 <div class="grid-2">
 <section class="panel" aria-labelledby="who-title">
   <h2 id="who-title">Contact and location</h2>
@@ -76,4 +159,22 @@
   </dl>
 </section>
 </div>
+
+<section class="panel" aria-labelledby="hist-title">
+  <h2 id="hist-title">History and notes</h2>
+  {% if events %}
+  <ul class="vhistory">
+  {% for e in events %}
+    <li class="vh-{{ e.kind }}">
+      <span class="vh-when num small muted">{{ e.created_at|office_time }}</span>
+      <span class="vh-what">
+        {% if e.kind == 'status' %}<strong>{{ e.from_label or '—' }} → {{ e.to_label }}</strong>{% elif e.kind == 'submitted' %}<strong>Application sent</strong>{% elif e.kind == 'note' %}<strong>Note</strong>{% if e.for_applicant %} <span class="status ok">Shown to the applicant</span>{% endif %}{% elif e.kind == 'check' %}<strong>Check</strong>{% elif e.kind == 'document_decision' %}<strong>Document decided</strong>{% elif e.kind == 'upload' %}<strong>New upload</strong>{% else %}<strong>Account</strong>{% endif %}
+        {% if e.note %}<br>{{ e.note }}{% endif %}
+        <br><span class="small muted">{{ e.actor or ('Automatic checks' if e.kind in ('status', 'check') else 'The applicant' if e.kind in ('upload', 'account', 'submitted') else '') }}</span>
+      </span>
+    </li>
+  {% endfor %}
+  </ul>
+  {% else %}<div class="empty">Nothing yet.</div>{% endif %}
+</section>
 {% endblock %}

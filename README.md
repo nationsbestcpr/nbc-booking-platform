@@ -25,7 +25,8 @@ app/                 Flask app
     admin.py         /admin: the Superadmin's user management (overview, users, add a person, roles)
     admin_keys.py    /admin/api-keys: keys for the NBC Ops Hub, and the API access list
     api.py           /api/v1: the desk's work for the NBC Ops Hub (docs/api.md)
-    vendors.py       /become-a-vendor (the vendor instructor application, embeddable) and /vendor-applications
+    vendors.py       /become-a-vendor (the vendor instructor application, embeddable), /my/vendor-application
+                     (the applicant's status), /vendor-applications (staff) and its status list
     console.py       /console: where staff are told their desk is; the old desk as a Superadmin fallback
     webhooks.py      /webhooks/stripe, /webhooks/ghl (stubs until phases 3 and 4)
     health.py        /healthz
@@ -310,6 +311,13 @@ problems to fix, with Sync now / Retry / Mark fixed buttons.
 
 Put each secret in the workspace's Secrets **and** the published app's
 secrets (Publishing → Adjust settings → Secrets), then republish.
+
+**Claude** (reads vendor applicants' documents; docs/vendor-applications.md)
+1. console.anthropic.com → API keys → Create key. Copy it → `ANTHROPIC_API_KEY`.
+2. Optional `ANTHROPIC_MODEL` (default `claude-sonnet-5-5`; `claude-haiku-5-5` costs less,
+   `claude-opus-5-5` reads hard documents best).
+Without the key, documents wait as "Waiting for the check" and staff decide them by hand;
+once it's set, the worker checks them on its next pass.
 
 **Airtable** (classes, locations, courses → engine; read only: the app only
 ever sends GET requests to Airtable, and the token has read scopes only)

@@ -29,14 +29,18 @@ from flask import Flask, abort, current_app, request
 from . import auth
 
 Item = tuple[str, str, tuple[str, ...]]          # (endpoint, label, any of these permissions)
+# Not a permission: shown to an account that has a vendor application (app/vendor_applications.py).
+VENDOR_APPLICANT = "@vendor_applicant"
 
 # area -> (title, home endpoint, [(section label, [items])])
 _MY_ACCOUNT: tuple[str, list[Item]] = ("My account", [
+    ("vendors.my_application", "Vendor application", (VENDOR_APPLICANT,)),
     ("me.profile", "Profile", ()),
     ("me.settings", "Password", ()),
 ])
 _RECRUITING: tuple[str, list[Item]] = ("Recruiting", [
     ("vendors.applications", "Vendor applications", ("vendor_application.view",)),
+    ("vendors.status_list", "Application statuses", ("vendor_application.statuses",)),
 ])
 AREAS: dict[str, tuple[str, str, list[tuple[str, list[Item]]]]] = {
     "admin": ("Superadmin", "admin.home", [
@@ -125,11 +129,18 @@ def nav_for(user: auth.CurrentUser) -> list[dict]:
     sections = []
     for label, items in AREAS[user.area][2]:
         visible = [{"endpoint": e, "label": l, "current": _is_current(e, current)}
-                   for e, l, perms in items if (not perms or any(p in user.permissions for p in perms))
+                   for e, l, perms in items if (not perms or any(_holds(user, p) for p in perms))
                    and not (live and e in TEST_SITE_ONLY)]
         if visible:
             sections.append({"label": label, "items": visible})
     return sections
+
+
+def _holds(user: auth.CurrentUser, perm: str) -> bool:
+    if perm == VENDOR_APPLICANT:
+        from . import vendor_applications
+        return vendor_applications.application_stage(user) is not None
+    return perm in user.permissions
 
 
 def tabs_for(user: auth.CurrentUser) -> list[dict]:
