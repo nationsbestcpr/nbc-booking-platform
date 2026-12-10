@@ -197,14 +197,27 @@ def content_for(doc: dict, data: bytes) -> list[dict]:
     return [block, {"type": "text", "text": ask}]
 
 
+class Unreadable(Exception):
+    """A file Claude can't take as it is (HEIC, or a photo over the size limit) and no converter is installed."""
+
+
+SEND_AS_IS = ("image/jpeg", "image/png", "image/webp")
+MAX_PHOTO_BYTES = 7 * 1024 * 1024        # Claude takes up to 10 MB of base64 per image
+
+
 def _image(data: bytes, content_type: str) -> tuple[str, bytes]:
-    """JPEG, PNG and WebP up to the size limit go as they are; HEIC and big photos are converted to JPEG."""
-    if content_type in ("image/jpeg", "image/png", "image/webp") and len(data) <= 5 * 1024 * 1024:
+    """JPEG, PNG and WebP photos up to 7 MB go as they are. HEIC and bigger photos are converted to JPEG when
+    Pillow is installed (it isn't on Replit, whose package firewall refuses it); otherwise they go to review."""
+    if content_type in SEND_AS_IS and len(data) <= MAX_PHOTO_BYTES:
         return content_type, data
-    from PIL import Image, ImageOps
-    if content_type in ("image/heic", "image/heif"):
-        import pillow_heif
-        pillow_heif.register_heif_opener()
+    try:
+        from PIL import Image, ImageOps
+        if content_type in ("image/heic", "image/heif"):
+            import pillow_heif
+            pillow_heif.register_heif_opener()
+    except ImportError:
+        raise Unreadable("an iPhone (HEIC) photo" if content_type in ("image/heic", "image/heif")
+                         else "a photo over 7 MB") from None
     img = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
     img.thumbnail((MAX_IMAGE_EDGE, MAX_IMAGE_EDGE))
     out = io.BytesIO()
@@ -465,10 +478,15 @@ def run_check(job: dict) -> None:
     """, d=doc_id)
     if doc is None or doc["replaced_at"] is not None or doc["decided_by_user_id"] is not None:
         return                                    # gone, replaced, or decided by staff meanwhile: nothing to do
-    fields, usage = anthropic.read(system=SYSTEM, content=content_for(doc, bytes(doc["data"])),
-                                   schema=schema_for(doc["doc_type"]))
-    result = judge(doc, doc, fields, date.today(), settings())
-    details = {**fields, **usage, "disqualifying": result.disqualifying}
+    try:
+        content = content_for(doc, bytes(doc["data"]))
+    except Unreadable as exc:
+        fields, usage = {}, {}
+        result = Result("in_review", f"Claude can't take {exc} as it is. Open it and decide by hand.")
+    else:
+        fields, usage = anthropic.read(system=SYSTEM, content=content, schema=schema_for(doc["doc_type"]))
+        result = judge(doc, doc, fields, date.today(), settings())
+    details = {**fields, **usage, "disqualifying": result.disqualifying} if fields else None
     with db.transaction() as conn:
         changed = conn.execute(text("""
             UPDATE vendor_application_documents

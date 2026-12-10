@@ -393,23 +393,24 @@ def test_admins_add_custom_statuses_and_the_checks_leave_them_alone(client, app,
     assert f"{label} (custom)" not in client.get(detail).get_data(as_text=True)
 
 
-def test_photos_too_big_or_heic_are_converted_for_claude():
-    from PIL import Image
-    big = io.BytesIO()
-    Image.new("RGB", (3000, 2000), (200, 30, 30)).save(big, "PNG")
-    blocks = vc.content_for({"doc_type": "equipment_photo", "content_type": "image/heic", "cert_key": None},
-                            _heic_or_png(big.getvalue()))
-    assert blocks[0]["type"] == "image" and blocks[0]["source"]["media_type"] == "image/jpeg"
+def test_heic_or_big_photos_go_to_review_without_a_converter(client, app, dbq, claude, monkeypatch):
+    import builtins
+    real_import = builtins.__import__
 
-
-def _heic_or_png(png: bytes) -> bytes:
-    """A real HEIC when pillow-heif can write one; otherwise the PNG (still opened and converted)."""
-    try:
-        import pillow_heif
-        from PIL import Image
-        pillow_heif.register_heif_opener()
-        out = io.BytesIO()
-        Image.open(io.BytesIO(png)).save(out, "HEIF")
-        return out.getvalue()
-    except Exception:
-        return png
+    def no_pillow(name, *args, **kwargs):
+        if name.startswith(("PIL", "pillow_heif")):
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+    monkeypatch.setattr(builtins, "__import__", no_pillow)
+    heic = b"\x00\x00\x00\x18ftypheic" + b"\x00" * 64
+    data = answers()
+    send(client, data, files(doc_equipment_photo=(heic, "IMG_0001.HEIC")))
+    claude()
+    run_checks(app)
+    a = dbq.fetch_one("SELECT id, status FROM vendor_applications WHERE email = :e", e=data["email"])
+    photo = dbq.fetch_one("SELECT check_status, check_reason, check_details FROM vendor_application_documents "
+                          "WHERE vendor_application_id = :a AND doc_type = 'equipment_photo'", a=a["id"])
+    assert photo["check_status"] == "in_review" and "HEIC" in photo["check_reason"] and photo["check_details"] is None
+    assert a["status"] == "manual_review"
+    assert vc.content_for({"doc_type": "resume", "content_type": "image/png", "cert_key": None},
+                          b"\x89PNG" + b"\x00" * 10)[0]["source"]["media_type"] == "image/png"

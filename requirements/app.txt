@@ -6,8 +6,6 @@ python-dotenv==1.0.1
 alembic==1.14.0
 requests==2.32.3
 openpyxl==3.1.5
-pillow==12.2.0          # vendor document checks: resize photos for Claude
-pillow-heif==1.1.1      # ... and read iPhone (HEIC) photos
 
 # development and tests
 pytest==8.3.4

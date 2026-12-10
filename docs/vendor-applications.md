@@ -43,7 +43,10 @@ are kept in the database (bytea) until file storage is chosen. Staff with
 
 1. Each document goes to Claude (`app/integrations/anthropic.py`, secret
    `ANTHROPIC_API_KEY`, model `ANTHROPIC_MODEL`, default `claude-sonnet-5-5`):
-   a PDF as it is, a photo scaled to fit (HEIC converted). Claude fills in a
+   a PDF as it is; a JPG, PNG or WebP photo up to 7 MB as it is. An iPhone
+   (HEIC) photo or a bigger one goes to review for staff: Replit's package
+   firewall refuses Pillow, which would convert them (the code uses it when
+   it's installed). Claude fills in a
    fixed list of fields for that kind of document through a forced tool call:
    name, side, expiry, issuer, instructor or provider level, the 2025 update,
    registry search and result categories, W-9 completeness, equipment counts,
