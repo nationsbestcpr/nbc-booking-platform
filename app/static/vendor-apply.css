@@ -227,3 +227,6 @@ details.reading .answers { margin-top: 6px; }
 .reading-grid dt { color: var(--muted); }
 .reading-grid dd { margin: 0; }
 @media (max-width: 640px) { .vdocs.staff .vdoc-row { grid-template-columns: 44px 1fr; } .vdoc-state { grid-column: 1 / -1; justify-items: start; text-align: left; } }
+.vstack-form label.check input, .vfix-form label.check input { width: auto; flex: none; margin: 0; }
+.vstack-form fieldset.field { border: 0; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
+.settings-video video { width: 100%; border-radius: 14px; display: block; background: #000; }

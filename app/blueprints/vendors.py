@@ -27,12 +27,16 @@ Staff (permission vendor_application.manage):
   POST /vendor-applications/<id>/follow-link       a fresh follow link to send the applicant
 Admins (permission vendor_application.statuses):
   GET/POST /vendor-applications/statuses           the status list: built-in ones' messages, custom ones
+Admins (permission settings.manage):
+  GET/POST /vendor-applications/settings           the intro video and the document checks' settings
 """
 
 from __future__ import annotations
 
+import json
 import re
 import secrets
+from pathlib import Path
 from datetime import date, datetime, timezone
 from urllib.parse import parse_qs, urlparse
 
@@ -51,9 +55,11 @@ bp = Blueprint("vendors", __name__)
 DEFAULT_FRAME_ANCESTORS = "https://nationsbestcpr.com https://*.nationsbestcpr.com"
 
 
-def _video() -> dict | None:
-    """The intro video setting as {kind: youtube|vimeo|file, src}; None when not set."""
-    url = db.fetch_value("SELECT value #>> '{}' FROM app_settings WHERE key = 'vendor_intro_video_url'")
+BUILT_IN_VIDEO = "video/nbc-vendor-intro.mp4"     # app/static: the NBC video, with a poster and captions
+
+
+def _video_from(url: str | None) -> dict | None:
+    """A video link as {kind: youtube|vimeo|file, ...}; None when empty or not one we can play."""
     if not url:
         return None
     u = urlparse(url)
@@ -70,6 +76,19 @@ def _video() -> dict | None:
             return {"kind": "vimeo", "id": m.group(1)}
     if u.scheme == "https" and u.path.lower().endswith((".mp4", ".webm", ".m4v")):
         return {"kind": "file", "src": url}
+    return None
+
+
+def _video() -> dict | None:
+    """The intro video: the link in the setting vendor_intro_video_url, or else the NBC video that ships with the
+    app (app/static/video), with its poster and English captions."""
+    chosen = _video_from(db.fetch_value("SELECT value #>> '{}' FROM app_settings WHERE key = 'vendor_intro_video_url'"))
+    if chosen:
+        return chosen
+    if (Path(current_app.static_folder) / BUILT_IN_VIDEO).is_file():
+        return {"kind": "file", "src": url_for("static", filename=BUILT_IN_VIDEO),
+                "poster": url_for("static", filename="video/nbc-vendor-intro.jpg"),
+                "captions": url_for("static", filename="video/nbc-vendor-intro.vtt")}
     return None
 
 
@@ -508,6 +527,61 @@ def new_follow_link(app_id: int):
     flash(f"Send this link to {a['first_name']} (it works once, for {va.FOLLOW_DAYS} days; earlier links stop "
           f"working): {link}", "ok")
     return _back(app_id)
+
+
+# --- Recruiting settings (permission settings.manage) -----------------------------------------------------------
+
+@bp.route("/vendor-applications/settings", methods=["GET", "POST"])
+@auth.permission_required("settings.manage")
+def recruiting_settings():
+    """The intro video and the document checks' settings (app_settings), with their own checks."""
+    keys = ("vendor_intro_video_url", "vendor_checks_min_confidence", "vendor_checks_auto_decline",
+            "vendor_background_check_max_age_days")
+    now = {r["key"]: r["value"] for r in db.fetch_all("SELECT key, value FROM app_settings WHERE key = ANY(:k)",
+                                                      k=list(keys))}
+    errors: dict[str, str] = {}
+    if request.method == "POST":
+        new = dict(now)
+        link = request.form.get("video_url", "").strip()
+        if link and _video_from(link) is None:
+            errors["video_url"] = "Use a YouTube or Vimeo link, or an https link to an .mp4 or .webm file."
+        new["vendor_intro_video_url"] = link or None
+        try:
+            pct = float(request.form.get("min_confidence", "").strip().rstrip("%"))
+            if not 50 <= pct <= 100:
+                raise ValueError
+            new["vendor_checks_min_confidence"] = round(pct / 100, 2)
+        except ValueError:
+            errors["min_confidence"] = "Use a number from 50 to 100."
+        new["vendor_checks_auto_decline"] = request.form.get("auto_decline") == "yes"
+        age = request.form.get("max_age_days", "").strip()
+        if age:
+            if not age.isdigit() or not 1 <= int(age) <= 3650:
+                errors["max_age_days"] = "Use a number of days (1 or more), or leave it empty for no limit."
+            else:
+                new["vendor_background_check_max_age_days"] = int(age)
+        else:
+            new["vendor_background_check_max_age_days"] = None
+        if not errors:
+            changed = {k: v for k, v in new.items() if v != now.get(k)}
+            if changed:
+                user = auth.current_user()
+                with db.transaction() as conn:
+                    for k, v in changed.items():
+                        conn.execute(text("""
+                            UPDATE app_settings SET value = CAST(:v AS jsonb), updated_by_user_id = :u, updated_at = now()
+                             WHERE key = :k
+                        """), {"v": json.dumps(v), "u": user.id, "k": k})
+                        audit.record(conn, "setting.update", "app_setting", None,
+                                     before={"key": k, "value": now.get(k)}, after={"key": k, "value": v})
+                flash("Saved.", "ok")
+            else:
+                flash("No change to save.", "ok")
+            return redirect(url_for("vendors.recruiting_settings"))
+        now = new
+    return render_template("vendors/settings.html", s=now, errors=errors, video=_video(),
+                           built_in=url_for("static", filename=BUILT_IN_VIDEO), form=request.form), \
+        (400 if errors else 200)
 
 
 # --- The status list (admins) ----------------------------------------------------------------------------------

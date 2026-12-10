@@ -217,3 +217,35 @@ def test_the_intro_video_setting_becomes_an_embedded_player(app, client):
     finally:
         with app.app_context(), db.engine().begin() as conn:
             conn.execute(text("UPDATE app_settings SET value = 'null' WHERE key = 'vendor_intro_video_url'"))
+
+
+def test_without_a_link_the_nbc_video_plays_with_captions(client):
+    html = client.get("/become-a-vendor").get_data(as_text=True)
+    assert 'data-video="file"' in html and "/static/video/nbc-vendor-intro.mp4" in html
+    assert 'poster="/static/video/nbc-vendor-intro.jpg"' in html and 'kind="captions"' in html
+    assert client.get("/static/video/nbc-vendor-intro.vtt").get_data(as_text=True).startswith("WEBVTT")
+
+
+def test_admins_set_the_video_and_the_check_settings(client, dbq, sign_in):
+    sign_in("ops@example.test")
+    assert client.get("/vendor-applications/settings").status_code == 403
+    sign_in("admin@example.test")
+    path = "/vendor-applications/settings"
+    page = client.get(path).get_data(as_text=True)
+    assert "the NBC video that comes with the app" in page
+    csrf = re.search(r'name="csrf_token" value="([^"]+)"', page).group(1)
+    bad = client.post(path, data={"video_url": "https://example.com/video.avi", "min_confidence": "80",
+                                  "auto_decline": "no", "max_age_days": "", "csrf_token": csrf})
+    assert bad.status_code == 400 and "YouTube or Vimeo" in bad.get_data(as_text=True)
+    ok = client.post(path, data={"video_url": "https://vimeo.com/123456789", "min_confidence": "90",
+                                 "auto_decline": "no", "max_age_days": "180", "csrf_token": csrf})
+    assert ok.status_code == 302
+    values = {r["key"]: r["value"] for r in dbq.fetch_all("SELECT key, value FROM app_settings WHERE key LIKE 'vendor_%'")}
+    assert values["vendor_intro_video_url"] == "https://vimeo.com/123456789"
+    assert values["vendor_checks_min_confidence"] == 0.9 and values["vendor_background_check_max_age_days"] == 180
+    assert 'data-video="vimeo"' in client.get("/become-a-vendor").get_data(as_text=True)
+    client.post(path, data={"video_url": "", "min_confidence": "80", "auto_decline": "no", "max_age_days": "",
+                            "csrf_token": csrf})
+    values = {r["key"]: r["value"] for r in dbq.fetch_all("SELECT key, value FROM app_settings WHERE key LIKE 'vendor_%'")}
+    assert values["vendor_intro_video_url"] is None and values["vendor_background_check_max_age_days"] is None
+    assert values["vendor_checks_min_confidence"] == 0.8

@@ -14,7 +14,7 @@ files) are kept on the applicant's device, so a reload doesn't lose them.
 
 | Step | Asks |
 |---|---|
-| 1 Welcome | The "Becoming an NBC Vendor" video, watched to the end (setting `vendor_intro_video_url`: YouTube, Vimeo or a direct .mp4). Without a video: a short overview. What to have ready. |
+| 1 Welcome | The intro video, watched to the end: the NBC video that ships with the app (`app/static/video/nbc-vendor-intro.mp4`, 2:13, with a poster and English captions), or a YouTube, Vimeo or .mp4 link set on **Recruiting → Recruiting settings** (`vendor_intro_video_url`). What to have ready. |
 | 2 Your path | Vendor, or Vendor + Associate Partner |
 | 3 About you | Name, email, mobile, how they heard about us (and who referred them) |
 | 4 Location | Address (for the 2-hour drive check); will they drive up to 2 hours with no extra pay |
@@ -70,6 +70,9 @@ are kept in the database (bytea) until file storage is chosen. Staff with
 The checks only move an application out of Applied, Needs fix, Bridge course
 or Manual review. A status staff chose from the rest of the list, and every
 custom status, stays until staff change it.
+
+Admins change the confidence threshold, auto-decline and the background check's age limit on **Recruiting →
+Recruiting settings** (permission `settings.manage`).
 
 Without `ANTHROPIC_API_KEY` the jobs wait (no attempts used up) and staff can
 decide documents by hand. A check with Claude Sonnet costs a cent or two per

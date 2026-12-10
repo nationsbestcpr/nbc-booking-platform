@@ -1,0 +1,47 @@
+{% extends "dash/layout.html" %}
+{% block title %}Recruiting settings{% endblock %}
+{% block head_meta %}<link rel="stylesheet" href="{{ url_for('static', filename='vendor-apply.css') }}">{% endblock %}
+{% block eyebrow %}Recruiting{% endblock %}
+{% block heading %}Recruiting <span class="accent">Settings</span>{% endblock %}
+{% block subhead %}<p>The video at the start of the vendor application, and how the automatic document checks decide. · <a href="{{ url_for('vendors.applications') }}">Applications</a></p>{% endblock %}
+{% block panel %}
+{% set err = errors %}
+<form method="post" class="vstack-form">
+  {{ csrf_input() }}
+  <section class="panel" aria-labelledby="video-title">
+    <h2 id="video-title">Intro video</h2>
+    <p class="small muted">Applicants watch it to the end before the form opens. Leave the link empty to use the NBC video that comes with the app.</p>
+    <div class="field"><label for="video_url">Video link (YouTube, Vimeo, or an https link to an .mp4 file)</label>
+      <input type="url" id="video_url" name="video_url" value="{{ form.get('video_url', s.vendor_intro_video_url or '') }}" placeholder="Empty: the NBC video">
+      {% if err.video_url %}<span class="error-text">{{ err.video_url }}</span>{% endif %}</div>
+    {% if video and video.kind == 'file' %}
+    <div class="video settings-video"><video controls playsinline preload="metadata" src="{{ video.src }}"{% if video.poster %} poster="{{ video.poster }}"{% endif %}>
+      {% if video.captions %}<track kind="captions" src="{{ video.captions }}" srclang="en" label="English">{% endif %}</video></div>
+    <p class="small muted">Showing now: {{ 'the NBC video that comes with the app' if video.src == built_in else video.src }}.</p>
+    {% elif video %}
+    <p class="small muted">Showing now: the {{ video.kind|capitalize }} video set above.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel" aria-labelledby="checks-title">
+    <h2 id="checks-title">Automatic document checks</h2>
+    <div class="grid-2">
+      <div class="field"><label for="min_confidence">Send to review when Claude is less sure than (%)</label>
+        <input type="number" id="min_confidence" name="min_confidence" min="50" max="100" step="1"
+               value="{{ form.get('min_confidence', ((s.vendor_checks_min_confidence or 0.8) * 100)|round|int) }}">
+        {% if err.min_confidence %}<span class="error-text">{{ err.min_confidence }}</span>{% endif %}
+        <span class="hint small muted">Higher sends more documents to a person.</span></div>
+      <div class="field"><label for="max_age_days">Background check must be from the past (days)</label>
+        <input type="number" id="max_age_days" name="max_age_days" min="1" max="3650"
+               value="{{ form.get('max_age_days', s.vendor_background_check_max_age_days if s.vendor_background_check_max_age_days is not none else '') }}" placeholder="No limit">
+        {% if err.max_age_days %}<span class="error-text">{{ err.max_age_days }}</span>{% endif %}
+        <span class="hint small muted">Empty: no limit (an open decision in the build spec).</span></div>
+    </div>
+    <fieldset class="field"><legend>A background check Claude reads as disqualifying</legend>
+      <label class="check"><input type="radio" name="auto_decline" value="no"{% if not s.vendor_checks_auto_decline %} checked{% endif %}> Goes to manual review for a person to decide (recommended)</label>
+      <label class="check"><input type="radio" name="auto_decline" value="yes"{% if s.vendor_checks_auto_decline %} checked{% endif %}> Declines the application straight away</label>
+    </fieldset>
+  </section>
+  <button class="pill" type="submit">Save settings <span class="arrow" aria-hidden="true">→</span></button>
+</form>
+{% endblock %}

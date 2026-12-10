@@ -43,7 +43,9 @@
       <p>Start with this short video. It explains how vendor instructors work with us. <strong>Watch it to the end to continue.</strong></p>
       <div class="video" data-video="{{ video.kind }}" {% if video.id %}data-video-id="{{ video.id }}"{% endif %}>
         {% if video.kind == 'file' %}
-        <video controls playsinline preload="metadata" src="{{ video.src }}"></video>
+        <video controls playsinline preload="metadata" src="{{ video.src }}"{% if video.poster %} poster="{{ video.poster }}"{% endif %}>
+          {% if video.captions %}<track kind="captions" src="{{ video.captions }}" srclang="en" label="English">{% endif %}
+        </video>
         {% else %}
         <div id="intro-player"></div>
         {% endif %}

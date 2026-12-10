@@ -41,6 +41,7 @@ _MY_ACCOUNT: tuple[str, list[Item]] = ("My account", [
 _RECRUITING: tuple[str, list[Item]] = ("Recruiting", [
     ("vendors.applications", "Vendor applications", ("vendor_application.view",)),
     ("vendors.status_list", "Application statuses", ("vendor_application.statuses",)),
+    ("vendors.recruiting_settings", "Recruiting settings", ("settings.manage",)),
 ])
 AREAS: dict[str, tuple[str, str, list[tuple[str, list[Item]]]]] = {
     "admin": ("Superadmin", "admin.home", [
