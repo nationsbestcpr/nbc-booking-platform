@@ -270,3 +270,57 @@ def test_the_test_applicant_replaces_both_applications(client, dbq):
         assert send(client, data, files()).status_code == 200
     assert dbq.fetch_value("SELECT count(*) FROM vendor_applications WHERE email = :e", e=demo) == 1
     assert dbq.fetch_value("SELECT count(*) FROM associate_applications WHERE email = :e", e=demo) == 1
+
+
+def test_one_test_applicant_per_path_each_with_their_own_documents():
+    """The Fill with test data buttons use a different fictional person for each path, and every file they attach
+    is on the test site."""
+    import re as _re
+    from pathlib import Path
+    from app import vendor_applications as va
+    root = Path(__file__).resolve().parent.parent
+    js = (root / "app/static/vendor-apply.js").read_text()
+    emails = _re.findall(r'email: "([a-z.]+demo@example\.com)"', js)
+    assert sorted(emails) == sorted(va.TEST_APPLICANTS.values()) and len(set(emails)) == 3
+    assert all(va.is_demo_email(e) for e in emails)
+    for name in set(_re.findall(r'"((?:RC_)?\d\d_Step\d_[\w.-]+\.(?:pdf|jpg))"', js)):
+        assert (root / "app/demo_files/vendor" / name).is_file(), name
+    assert "Renee" in js and "Marcus" in js and "Jordan" in js
+
+
+def test_sending_a_test_applicant_again_also_clears_their_older_numbered_leftovers(client, app, dbq):
+    old = "jordan.ellis.demo1600@example.com"
+    _sign_out(client)
+    send(client, answers(email=old, red_cross_login_email=old, first_name="Jordan", last_name="Ellis"), files())
+    assert dbq.fetch_value("SELECT count(*) FROM vendor_applications WHERE email = :e", e=old) == 1
+    renee = "renee.carter.demo@example.com"
+    _sign_out(client)
+    send(client, answers(email=renee, red_cross_login_email=renee, first_name="Renee", last_name="Carter",
+                         demo="1"), files())
+    assert dbq.fetch_value("SELECT count(*) FROM vendor_applications WHERE email = :e", e=old) == 1   # not hers
+    demo = "jordan.ellis.demo@example.com"
+    _sign_out(client)
+    send(client, answers(email=demo, red_cross_login_email=demo, first_name="Jordan", last_name="Ellis",
+                         demo="1"), files())
+    assert dbq.fetch_value("SELECT count(*) FROM vendor_applications WHERE email = :e", e=old) == 0
+    assert dbq.fetch_value("SELECT count(*) FROM vendor_applications WHERE email IN (:a, :b)", a=demo, b=renee) == 2
+
+
+def test_the_test_site_start_removes_leftover_test_applications_only(client, app, dbq):
+    from app import vendor_applications as va
+    old, keep = "marcus.webb.demo77@example.com", "marcus.webb.demo@example.com"
+    for email in (old, keep):
+        _sign_out(client)
+        send(client, answers(email=email, red_cross_login_email=email, first_name="Marcus", last_name="Webb",
+                             path="associate"), files())
+    with app.app_context():
+        gone = va.remove_test_leftovers()
+    assert len(gone) == 1 and gone[0].startswith("AP-")
+    assert dbq.fetch_value("SELECT count(*) FROM associate_applications WHERE email = :e", e=old) == 0
+    assert dbq.fetch_value("SELECT count(*) FROM associate_applications WHERE email = :e", e=keep) == 1
+    app.config["APP_ENV"], env = "production", app.config["APP_ENV"]
+    try:
+        with app.app_context():
+            assert va.remove_test_leftovers() == []
+    finally:
+        app.config["APP_ENV"] = env

@@ -87,10 +87,18 @@ def pass_once() -> dict:
 
 
 def on_start() -> dict:
-    """First things after a publish: GHL stage and custom field ids, then a full Airtable sync."""
+    """First things after a publish: on the test site, clear leftover test applications; GHL stage and custom
+    field ids; then a full Airtable sync."""
     from . import airtable, airtable_sync, ghl, runs
     from .http import IntegrationError
+    from .. import vendor_applications
     done: dict = {}
+    try:
+        gone = vendor_applications.remove_test_leftovers()
+        if gone:
+            done["test_applications_removed"] = ", ".join(gone)
+    except Exception as exc:  # never stops the worker
+        done["test_applications_removed"] = f"error: {exc}"
     if ghl.configured():
         for name, step, code, severity, ref, prefix in (
                 ("ghl_stages", ghl.load_stages, "GHL_PIPELINE", "error", "pipeline",

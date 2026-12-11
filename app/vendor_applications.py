@@ -584,41 +584,74 @@ def application_stage(user) -> str | None:
 # Real applicants can't use these addresses: example.com takes no mail, and the server only replaces them when the
 # form says it was filled with test data on a site where the buttons are on.
 
-DEMO_EMAIL = "jordan.ellis.demo@example.com"
-_DEMO_EMAIL = re.compile(r"^jordan\.ellis\.demo\d{0,4}@example\.com$")
+# The test site's "Fill with test data" applicants, one per path (app/static/vendor-apply.js fills them in).
+TEST_APPLICANTS = {
+    "vendor": "jordan.ellis.demo@example.com",            # Jordan Ellis, Richmond, VA
+    "vendor_associate": "renee.carter.demo@example.com",  # Renee Carter, Norfolk, VA
+    "associate": "marcus.webb.demo@example.com",          # Marcus Webb, Charlotte, NC
+}
+DEMO_EMAIL = TEST_APPLICANTS["vendor"]
+# A test applicant's address, or an older numbered one (jordan.ellis.demo1600@...) left from earlier test runs.
+_DEMO_EMAIL = re.compile(r"^(jordan\.ellis|renee\.carter|marcus\.webb)\.demo(\d{0,4})@example\.com$")
 
 
 def is_demo_email(email: str | None) -> bool:
     return bool(email) and bool(_DEMO_EMAIL.match(email.strip().lower()))
 
 
+def _delete_test_applications(conn, emails_like: str) -> list[str]:
+    """Delete test applications whose email matches this regular expression (their documents and history go with
+    them). Returns the references deleted."""
+    gone = [r[0] for r in conn.execute(text("""
+        DELETE FROM associate_applications WHERE lower(email) ~ :p RETURNING reference
+    """), {"p": emails_like})]
+    gone += [r[0] for r in conn.execute(text("""
+        DELETE FROM vendor_applications WHERE lower(email) ~ :p RETURNING reference
+    """), {"p": emails_like})]
+    return gone
+
+
 def replace_demo(email: str, password: str | None) -> list[str]:
-    """Delete the earlier test applications for this test email (vendor and Associate Partner; their documents and
-    history go with them) and set
-    the test account's password to the one just chosen. Returns the references deleted."""
+    """Delete the earlier test applications of this test applicant (vendor and Associate Partner, under this email
+    or an older numbered one of theirs) and set the test account's password to the one just chosen. Returns the
+    references deleted."""
     email = email.strip().lower()
-    if not is_demo_email(email):
+    m = _DEMO_EMAIL.match(email)
+    if not m:
         raise ValueError("not a test address")
     from werkzeug.security import generate_password_hash
     with db.transaction() as conn:
-        gone = [r[0] for r in conn.execute(text("""
-            DELETE FROM associate_applications WHERE lower(email) = :e RETURNING reference
-        """), {"e": email})]
-        gone += [r[0] for r in conn.execute(text("""
-            DELETE FROM vendor_applications WHERE lower(email) = :e RETURNING reference
-        """), {"e": email})]
+        gone = _delete_test_applications(conn, rf"^{re.escape(m.group(1))}\.demo\d{{0,4}}@example\.com$")
         if password:
             conn.execute(text("""
                 UPDATE user_identities SET password_hash = :h, failed_attempts = 0, locked_until = NULL
                  WHERE provider = 'password' AND subject = :e
             """), {"h": generate_password_hash(password), "e": email})
         if gone:
-            conn.execute(text("""
-                INSERT INTO audit_log (actor_type, action, entity_type, after, reason)
-                VALUES ('system', 'vendor_application.test_data_replaced', 'vendor_application',
-                        CAST(:after AS jsonb), 'Sent again with the "Fill with test data" buttons (test site)')
-            """), {"after": json.dumps({"email": email, "references": gone})})
+            _audit_test_cleanup(conn, {"email": email, "references": gone},
+                                'Sent again with the "Fill with test data" buttons (test site)')
     return gone
+
+
+def remove_test_leftovers() -> list[str]:
+    """Test site start: delete test applications left under older numbered test addresses
+    (jordan.ellis.demo1600@...), so each test applicant has one application on the lists. Never on the live site."""
+    from flask import current_app
+    if current_app.config.get("APP_ENV") == "production":
+        return []
+    with db.transaction() as conn:
+        gone = _delete_test_applications(conn, r"^(jordan\.ellis|renee\.carter|marcus\.webb)\.demo\d{1,4}@example\.com$")
+        if gone:
+            _audit_test_cleanup(conn, {"references": gone}, "Leftover test applications under old test addresses "
+                                                            "(test site start)")
+    return gone
+
+
+def _audit_test_cleanup(conn, after: dict, reason: str) -> None:
+    conn.execute(text("""
+        INSERT INTO audit_log (actor_type, action, entity_type, after, reason)
+        VALUES ('system', 'vendor_application.test_data_replaced', 'vendor_application', CAST(:after AS jsonb), :r)
+    """), {"after": json.dumps(after), "r": reason})
 
 
 def existing_application(email: str, user_id: int | None = None) -> dict | None:

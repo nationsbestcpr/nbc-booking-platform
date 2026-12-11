@@ -587,48 +587,98 @@
   }
 
   /* ---------- Demo: "Fill with test data" (test site only; the server leaves the buttons out on the live site) ----
-     Every step fills in the same fictional applicant, Jordan Ellis of Richmond, VA, and attaches the matching test
-     documents (/become-a-vendor/demo-files/), so names and dates agree across steps and with the documents. */
+     One fictional applicant per path, so test applications are easy to tell apart. Each step fills in the
+     applicant of the path chosen in step 2 and attaches their matching test documents
+     (/become-a-vendor/demo-files/), so names and dates agree across steps and with the documents:
+       Vendor instructor             Jordan Ellis, Richmond, VA (Red Cross FA/CPR/AED and BLS instructor)
+       Vendor + Associate Partner    Renee Carter, Norfolk, VA (Red Cross Instructor Trainer, runs a CPR business)
+       Associate Partner only        Marcus Webb, Charlotte, NC (AHA instructor, no uploads on this path)
+     Sending a test applicant again replaces their earlier test application. */
   var demoBase = form.getAttribute("data-demo-files");
   if (demoBase) {
-    var DEMO_EMAIL = "jordan.ellis.demo@example.com";   // the same every time: sending it again replaces it
-    var DEMO = {
-      1: { video: true },
-      2: { path: "@keep:vendor_associate" },
-      3: { first_name: "Jordan", last_name: "Ellis", email: DEMO_EMAIL, phone: "(804) 555-0173",
-           heard_from: "Search engine", password: "TestDemo2026!", password_confirm: "TestDemo2026!" },
-      4: { address_line1: "1418 Carrington Lane", address_line2: "", city: "Richmond", state_code: "VA",
-           postal_code: "23225", will_drive_two_hours: "yes" },
-      5: { instructor_stage: "part_time_years", certifying_orgs: ["ARC"], courses: ["FA/CPR/AED", "BLS"],
-           red_cross_login_email: "@email", arc_2025_update: "yes",
-           cert_arc_fa_cpr_aed_expires: "2027-03-31", cert_arc_bls_expires: "2027-03-31",
-           files: { cert_arc_fa_cpr_aed: ["01_Step5_ARC_FA-CPR-AED_Instructor_Certificate.pdf"],
-                    cert_arc_bls: ["02_Step5_ARC_BLS_Instructor_Certificate.pdf"],
-                    update_arc: ["03_Step5_ARC_2025_Update_Completion.pdf"] } },
-      6: { adult_manikins: "4", infant_manikins: "4", aed_trainers: "4", limb_trainers: "4", adult_bvms: "2",
-           infant_bvms: "2", has_laptop_hdmi: "yes", has_printer: "yes",
-           files: { doc_equipment_photo: ["04_Step6_Equipment_Photo.jpg"] } },
-      7: { handbook_read: "yes",
-           files: { doc_resume: ["05_Step7_Resume.pdf"],
-                    doc_drivers_license: ["06_Step7_Drivers_License_Front.jpg", "07_Step7_Drivers_License_Back.jpg"],
-                    doc_background_check: ["08_Step7_Background_Check_Report.pdf"],
-                    doc_w9: ["09_Step7_W-9.pdf"],
-                    doc_liability_insurance: ["10_Step7_Liability_Insurance_Certificate_optional.pdf"],
-                    doc_responsibilities_agreement: ["11_Step7_Professional_Responsibilities_Agreement_Signed.pdf"] } },
-      8: { business_name: "Ellis CPR Training LLC", business_website: "elliscprtraining.example.com",
-           business_status: "running", yearly_students: "100_499", call_times: ["mornings", "evenings"],
-           associate_questions: "Test data: I'd like to know how certificate processing works for my own classes." },
-      9: { long_term_goal: "Subcontracting: teaching for other CPR businesses",
-           support_wanted: ["Just send me teaching opportunities", "Help issuing certifications and setting up classes"],
-           background: "I became an instructor after volunteering as a firefighter and EMT, where I trained new members " +
-                       "in CPR and AED use. I have taught Red Cross First Aid/CPR/AED and BLS classes part-time since " +
-                       "2020 for community groups, parents and urgent care staff, about 1,100 students so far." },
-      10: { attest: "yes" }
+    var PASSWORD = "TestDemo2026!";
+    var PEOPLE = {
+      vendor: {
+        3: { first_name: "Jordan", last_name: "Ellis", email: "jordan.ellis.demo@example.com", phone: "(804) 555-0173",
+             heard_from: "Search engine", password: PASSWORD, password_confirm: PASSWORD },
+        4: { address_line1: "1418 Carrington Lane", address_line2: "", city: "Richmond", state_code: "VA",
+             postal_code: "23225", will_drive_two_hours: "yes" },
+        5: { instructor_stage: "part_time_years", certifying_orgs: ["ARC"], courses: ["FA/CPR/AED", "BLS"],
+             red_cross_login_email: "@email", arc_2025_update: "yes",
+             cert_arc_fa_cpr_aed_expires: "2027-03-31", cert_arc_bls_expires: "2027-03-31",
+             files: { cert_arc_fa_cpr_aed: ["01_Step5_ARC_FA-CPR-AED_Instructor_Certificate.pdf"],
+                      cert_arc_bls: ["02_Step5_ARC_BLS_Instructor_Certificate.pdf"],
+                      update_arc: ["03_Step5_ARC_2025_Update_Completion.pdf"] } },
+        6: { adult_manikins: "4", infant_manikins: "4", aed_trainers: "4", limb_trainers: "4", adult_bvms: "2",
+             infant_bvms: "2", has_laptop_hdmi: "yes", has_printer: "yes",
+             files: { doc_equipment_photo: ["04_Step6_Equipment_Photo.jpg"] } },
+        7: { handbook_read: "yes",
+             files: { doc_resume: ["05_Step7_Resume.pdf"],
+                      doc_drivers_license: ["06_Step7_Drivers_License_Front.jpg", "07_Step7_Drivers_License_Back.jpg"],
+                      doc_background_check: ["08_Step7_Background_Check_Report.pdf"],
+                      doc_w9: ["09_Step7_W-9.pdf"],
+                      doc_liability_insurance: ["10_Step7_Liability_Insurance_Certificate_optional.pdf"],
+                      doc_responsibilities_agreement: ["11_Step7_Professional_Responsibilities_Agreement_Signed.pdf"] } },
+        9: { long_term_goal: "Subcontracting: teaching for other CPR businesses",
+             support_wanted: ["Just send me teaching opportunities", "Help issuing certifications and setting up classes"],
+             background: "I became an instructor after volunteering as a firefighter and EMT, where I trained new " +
+                         "members in CPR and AED use. I have taught Red Cross First Aid/CPR/AED and BLS classes " +
+                         "part-time since 2020 for community groups, parents and urgent care staff, about 1,100 " +
+                         "students so far." }
+      },
+      vendor_associate: {
+        3: { first_name: "Renee", last_name: "Carter", email: "renee.carter.demo@example.com", phone: "(757) 555-0142",
+             heard_from: "LinkedIn", password: PASSWORD, password_confirm: PASSWORD },
+        4: { address_line1: "2207 Colley Avenue", address_line2: "", city: "Norfolk", state_code: "VA",
+             postal_code: "23517", will_drive_two_hours: "yes" },
+        5: { instructor_stage: "full_time", certifying_orgs: ["ARC"],
+             courses: ["FA/CPR/AED", "FA/CPR/AED Instructor Trainer"],
+             red_cross_login_email: "@email", arc_2025_update: "yes",
+             cert_arc_fa_cpr_aed_expires: "2027-06-30", cert_arc_fa_cpr_aed_it_expires: "2027-06-30",
+             files: { cert_arc_fa_cpr_aed: ["RC_01_Step5_ARC_FA-CPR-AED_Instructor_Certificate.pdf"],
+                      cert_arc_fa_cpr_aed_it: ["RC_02_Step5_ARC_FA-CPR-AED_Instructor_Trainer_Certificate.pdf"],
+                      update_arc: ["RC_03_Step5_ARC_2025_Update_Completion.pdf"] } },
+        6: { adult_manikins: "4", infant_manikins: "4", aed_trainers: "4", limb_trainers: "4", adult_bvms: "0",
+             infant_bvms: "0", has_laptop_hdmi: "yes", has_printer: "yes",
+             files: { doc_equipment_photo: ["04_Step6_Equipment_Photo.jpg"] } },
+        7: { handbook_read: "yes",
+             files: { doc_resume: ["RC_05_Step7_Resume.pdf"],
+                      doc_drivers_license: ["RC_06_Step7_Drivers_License_Front.jpg", "RC_07_Step7_Drivers_License_Back.jpg"],
+                      doc_background_check: ["RC_08_Step7_Background_Check_Report.pdf"],
+                      doc_w9: ["RC_09_Step7_W-9.pdf"],
+                      doc_liability_insurance: ["RC_10_Step7_Liability_Insurance_Certificate_optional.pdf"],
+                      doc_responsibilities_agreement: ["RC_11_Step7_Professional_Responsibilities_Agreement_Signed.pdf"] } },
+        8: { business_name: "Carter Lifesaving Academy LLC", business_website: "carterlifesaving.example.com",
+             business_status: "running", yearly_students: "500_1999", call_times: ["afternoons"],
+             associate_questions: "Test data: how do Associate Partners order Red Cross certificates for their own classes?" },
+        9: { long_term_goal: "A full-time CPR business",
+             support_wanted: ["Group mastermind meetings", "Coaching from an expert in the CPR business"],
+             background: "I have taught CPR full-time since 2017 and became a Red Cross Instructor Trainer in 2022. " +
+                         "My business, Carter Lifesaving Academy, certifies about 900 childcare workers, coaches " +
+                         "and volunteers a year across Hampton Roads, and I'd like to grow it with NBC." }
+      },
+      associate: {
+        3: { first_name: "Marcus", last_name: "Webb", email: "marcus.webb.demo@example.com", phone: "(704) 555-0188",
+             heard_from: "Referral", password: PASSWORD, password_confirm: PASSWORD },
+        4: { address_line1: "915 Hawthorne Lane", address_line2: "", city: "Charlotte", state_code: "NC",
+             postal_code: "28204", will_drive_two_hours: "no" },
+        5: { instructor_stage: "full_time", certifying_orgs: ["AHA"], courses: ["BLS", "ACLS", "PALS"] },
+        8: { business_name: "Queen City CPR LLC", business_website: "queencitycpr.example.com",
+             business_status: "running", yearly_students: "2000_plus", call_times: ["mornings"],
+             associate_questions: "Test data: we teach AHA today. What does moving our classes to the Red Cross look like?" }
+      }
     };
+    var COMMON = { 1: { video: true }, 2: { path: "@keep:vendor_associate" }, 10: { attest: "yes" } };
+    var chosenPath = function () {
+      var p = valuesOf("path")[0];
+      return PEOPLE[p] ? p : "vendor_associate";
+    };
+    var demoFor = function (n) { return COMMON[n] || PEOPLE[chosenPath()][n] || {}; };
+    var DEMO_EMAIL = function () { return PEOPLE[chosenPath()][3].email; };
     var setValue = function (name, value) {
       var els = form.elements[name];
       if (!els) return;
-      if (value === "@email") value = (form.elements.email && form.elements.email.value) || DEMO_EMAIL;
+      if (value === "@email") value = (form.elements.email && form.elements.email.value) || DEMO_EMAIL();
       if (typeof value === "string" && value.indexOf("@keep:") === 0) value = valuesOf(name)[0] || value.slice(6);
       var list = (els.length !== undefined && els.tagName !== "SELECT") ? Array.prototype.slice.call(els) : [els];
       var want = Array.isArray(value) ? value : [value];
@@ -658,7 +708,7 @@
       });
     };
     var fillStep = function (n, button) {
-      var data = DEMO[n] || {};
+      var data = demoFor(n);
       if (data.video && typeof finish === "function") finish();
       if (n === 3 && !form.elements.demo) {           // tells the server this is the test applicant
         var mark = document.createElement("input"); mark.type = "hidden"; mark.name = "demo"; mark.value = "1";
