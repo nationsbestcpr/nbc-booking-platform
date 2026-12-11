@@ -59,6 +59,13 @@ def _close_connection(_exc: BaseException | None) -> None:
         conn.close()
 
 
+def end_read() -> None:
+    """End the read connection's transaction now instead of at teardown. For loops that keep one app context
+    open for hours (the background worker): an open read transaction holds its locks on every table it read,
+    so a migration that changes one of them waits for it forever (the 0018 publish on 12/11 stalled on this)."""
+    _close_connection(None)
+
+
 @contextmanager
 def transaction() -> Iterator[Connection]:
     """A separate connection for writes; commits on success, rolls back on error."""

@@ -77,6 +77,15 @@ def tick() -> dict:
     return done
 
 
+def pass_once() -> dict:
+    """One pass, then end the read transaction: between passes the worker holds no locks, so a publish's
+    migration never waits on it."""
+    try:
+        return tick()
+    finally:
+        db.end_read()
+
+
 def on_start() -> dict:
     """First things after a publish: GHL stage and custom field ids, then a full Airtable sync."""
     from . import airtable, airtable_sync, ghl, runs
@@ -123,7 +132,10 @@ def run_forever(poll_seconds: int = 15) -> None:
                     time.sleep(60)
                     continue
                 _log("working")
-                started = on_start()
+                try:
+                    started = on_start()
+                finally:
+                    db.end_read()
                 if started:
                     _log("on start: " + ", ".join(f"{k}: {v}" for k, v in started.items()))
             else:
@@ -139,7 +151,7 @@ def run_forever(poll_seconds: int = 15) -> None:
             lock_conn = None
             time.sleep(poll_seconds)
             continue
-        done = tick()
+        done = pass_once()
         if done:
             _log(", ".join(f"{k}: {v}" for k, v in done.items()))
         time.sleep(poll_seconds)
