@@ -31,6 +31,7 @@ Staff (permission vendor_application.manage):
   POST /vendor-applications/<id>/documents/<doc>/decide        pass a document, or ask for a new one
   POST /vendor-applications/<id>/documents/<doc>/check-again   send it to Claude again
   POST /vendor-applications/<id>/follow-link       a fresh follow link to send the applicant
+  POST /vendor-applications/<id>/account           tie it to an account that already exists (by its email)
 Staff (permission vendor_application.view):
   GET  /vendor-applications/tracker                every application on a board by stage, what needs attention
   GET  /vendor-applications/ai-checks              the AI check report: totals, by document, reasons, queue, log
@@ -880,6 +881,31 @@ def new_follow_link(app_id: int):
     link = url_for("vendors.follow", token=raw, _external=True)
     flash(f"Send this link to {a['first_name']} (it works once, for {va.FOLLOW_DAYS} days; earlier links stop "
           f"working): {link}", "ok")
+    return _back(app_id)
+
+
+@bp.post("/vendor-applications/<int:app_id>/account")
+@auth.permission_required("vendor_application.manage")
+def link_to_account(app_id: int):
+    """Tie the application to an account that already exists (the applicant signs in with another email than the
+    one they applied with). They then follow it there: status, messages and their document checks."""
+    email = (request.form.get("email") or "").strip()
+    with db.transaction() as conn:
+        a = _app_or_404(conn, app_id)
+        if a["user_account_id"]:
+            flash("This application already has an account following it.", "error")
+            return _back(app_id)
+        account = conn.execute(text("""
+            SELECT id, display_name, email, status FROM user_accounts WHERE lower(email) = lower(:e)
+        """), {"e": email}).mappings().first()
+        if account is None or account["status"] != "active":
+            flash(f"No active account uses {email or 'that email'}. Check the spelling, or send them a follow "
+                  "link instead.", "error")
+            return _back(app_id)
+        va.link_account(conn, app_id, account["id"], f"Tied by staff to the account {account['email']}.")
+        audit.record(conn, "vendor_application.link_account", "vendor_application", app_id,
+                     after={"user_account_id": account["id"], "email": account["email"]})
+    flash(f"{account['display_name']} ({account['email']}) now follows this application when they sign in.", "ok")
     return _back(app_id)
 
 

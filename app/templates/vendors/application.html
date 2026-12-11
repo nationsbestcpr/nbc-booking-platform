@@ -40,6 +40,12 @@
     {% if can_manage %}
     <form method="post" action="{{ url_for('vendors.new_follow_link', app_id=a.id) }}">{{ csrf_input() }}
       <button class="btn-small" type="submit">Make a new follow link to send them</button></form>
+    <form method="post" action="{{ url_for('vendors.link_to_account', app_id=a.id) }}" class="vstack-form">
+      {{ csrf_input() }}
+      <div class="field"><label for="link-email">Or tie it to the account they already have</label>
+        <input id="link-email" name="email" type="email" required placeholder="Their sign-in email" autocomplete="off"></div>
+      <button class="btn-small" type="submit">Tie to this account</button>
+    </form>
     {% endif %}
   {% endif %}
   {% if a.date_of_birth %}<p class="small">Date of birth (from the driver's license): <span class="num">{{ a.date_of_birth.strftime('%b %-d, %Y') }}</span></p>{% endif %}

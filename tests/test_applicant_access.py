@@ -82,3 +82,23 @@ def test_an_admin_viewing_as_an_applicant_can_return_to_their_account(client, ap
     res = stop(client)
     assert res.status_code == 302 and res.headers["Location"] == f"/admin/users/{applicant}"
     assert "Viewing as" not in client.get("/admin").get_data(as_text=True)
+
+
+def test_staff_can_tie_an_application_to_an_account_that_already_exists(client, app, dbq, sign_in):
+    data = answers()
+    send(client, data, files())
+    app_id = dbq.fetch_value("SELECT id FROM vendor_applications WHERE email = :e", e=data["email"])
+    _set(app, "UPDATE vendor_applications SET user_account_id = NULL WHERE id = :a", a=app_id)
+    sign_in("admin@example.test")
+    page = client.get(f"/vendor-applications/{app_id}").get_data(as_text=True)
+    assert "Tie to this account" in page
+    from tests.conftest import csrf_from
+    token = csrf_from(client, f"/vendor-applications/{app_id}")
+    r = client.post(f"/vendor-applications/{app_id}/account", data={"email": "nobody@example.test", "csrf_token": token})
+    assert r.status_code == 302
+    assert dbq.fetch_value("SELECT user_account_id FROM vendor_applications WHERE id = :a", a=app_id) is None
+    r = client.post(f"/vendor-applications/{app_id}/account", data={"email": data["email"].upper(), "csrf_token": token})
+    owner = dbq.fetch_value("SELECT id FROM user_accounts WHERE lower(email) = lower(:e)", e=data["email"])
+    assert dbq.fetch_value("SELECT user_account_id FROM vendor_applications WHERE id = :a", a=app_id) == owner
+    assert dbq.fetch_value("SELECT count(*) FROM audit_log WHERE action = 'vendor_application.link_account' "
+                           "AND entity_id = :a", a=app_id) == 1
