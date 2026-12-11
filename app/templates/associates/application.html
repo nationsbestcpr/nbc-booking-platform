@@ -1,0 +1,81 @@
+{% extends "dash/layout.html" %}
+{% block title %}{{ a.first_name }} {{ a.last_name }} · Associate Partner application{% endblock %}
+{% block head_meta %}<link rel="stylesheet" href="{{ url_for('static', filename='vendor-apply.css') }}">{% endblock %}
+{% block eyebrow %}Associate Partner application{% endblock %}
+{% block heading %}{{ a.first_name }} <span class="accent">{{ a.last_name }}</span>{% endblock %}
+{% block subhead %}<p><span class="num">{{ a.reference }}</span> · sent {{ a.submitted_at|office_time }} · <a href="{{ url_for('associates.applications') }}">All Associate Partner applications</a></p>{% endblock %}
+{% block panel %}
+<section class="panel vstatus" aria-labelledby="st-title">
+  <span class="eyebrow">Status</span>
+  <h2 id="st-title">{{ statuses[a.status][0] }}</h2>
+  <p class="muted">{{ statuses[a.status][3] }} · since {{ a.status_changed_at|office_time }}</p>
+  <p class="small">The applicant reads: “{{ statuses[a.status][2] }}”</p>
+  {% if can_manage %}
+  <form method="post" action="{{ url_for('associates.set_status', app_id=a.id) }}" class="stack status-form">
+    {{ csrf_input() }}
+    <div class="row-2">
+      <div class="field"><label for="st">New status</label>
+        <select id="st" name="status" required>
+          {% for code, s in statuses.items() %}<option value="{{ code }}"{{ ' selected' if code == a.status }}>{{ s[0] }}</option>{% endfor %}
+        </select></div>
+      <div class="field"><label for="st-note">Note (staff only, required)</label>
+        <textarea id="st-note" name="note" rows="2" maxlength="2000" required placeholder="e.g. Called 12/12, requirements sent"></textarea></div>
+    </div>
+    <div class="field"><label for="st-msg">Message for the applicant <span class="opt">optional</span></label>
+      <textarea id="st-msg" name="message" rows="2" maxlength="2000" placeholder="Shown on their Associate Partner tab"></textarea></div>
+    <button class="pill" type="submit">Set status <span class="arrow" aria-hidden="true">→</span></button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="panel" aria-labelledby="who-title">
+  <h2 id="who-title">The applicant</h2>
+  <dl class="answers">
+    <dt>Email</dt><dd><a href="mailto:{{ a.email }}">{{ a.email }}</a></dd>
+    <dt>Phone</dt><dd><a href="tel:{{ a.phone }}">{{ a.phone }}</a></dd>
+    <dt>Best time to call</dt><dd>{% for t in a.call_times %}{{ call_times[t] }}{{ ', ' if not loop.last }}{% else %}—{% endfor %}</dd>
+    <dt>Location</dt><dd>{{ a.city }}, {{ a.state_code }} {{ a.postal_code }}</dd>
+    <dt>Account</dt><dd>{{ a.account_name or 'None linked' }}</dd>
+    <dt>Vendor application</dt><dd>{% if a.vendor_reference %}{% if can_see_vendor %}<a href="{{ url_for('vendors.application', app_id=a.vendor_application_id) }}">{{ a.vendor_reference }}</a>{% else %}{{ a.vendor_reference }}{% endif %} · {{ a.vendor_status }}{% else %}None (Associate Partner only){% endif %}</dd>
+    <dt>How they heard about us</dt><dd>{{ a.heard_from or '—' }}{% if a.referred_by %} · referred by {{ a.referred_by }}{% endif %}</dd>
+    <dt>Intro video</dt><dd>{{ 'Watched' if a.video_watched_at else 'Not recorded' }}</dd>
+  </dl>
+</section>
+
+<section class="panel" aria-labelledby="biz-title">
+  <h2 id="biz-title">Business and certifications</h2>
+  <dl class="answers">
+    <dt>Business</dt><dd>{{ a.business_name }}{% if a.business_website %} · <a href="{{ a.business_website if a.business_website.startswith('http') else 'https://' ~ a.business_website }}" rel="noopener nofollow" target="_blank">{{ a.business_website }}</a>{% endif %}</dd>
+    <dt>Status</dt><dd>{{ business_status[a.business_status] }}</dd>
+    <dt>Students a year</dt><dd>{{ yearly_students[a.yearly_students] }}</dd>
+    <dt>As an instructor</dt><dd>{{ stages[a.instructor_stage] }}</dd>
+    <dt>Certified through</dt><dd>{% for o in a.certifying_orgs %}{{ orgs[o] }}{{ ', ' if not loop.last }}{% else %}—{% endfor %}{% if a.certifying_orgs and 'ARC' not in a.certifying_orgs %} <span class="status wait">Bridge course first</span>{% endif %}</dd>
+    <dt>Courses</dt><dd>{{ a.courses|join(', ') or '—' }}</dd>
+    <dt>Red Cross Learning Center login</dt><dd>{{ a.red_cross_login_email or '—' }}</dd>
+    <dt>Questions for Gaven</dt><dd>{{ a.questions or '—' }}</dd>
+  </dl>
+</section>
+
+<section class="panel" aria-labelledby="hist-title">
+  <h2 id="hist-title">History and notes</h2>
+  {% if can_manage %}
+  <form method="post" action="{{ url_for('associates.add_note', app_id=a.id) }}" class="stack">
+    {{ csrf_input() }}
+    <div class="field"><label for="note">Add a note</label><textarea id="note" name="note" rows="2" maxlength="2000" required></textarea></div>
+    <label class="check"><input type="checkbox" name="for_applicant" value="yes"> <span>Show it to the applicant on their Associate Partner tab</span></label>
+    <button class="pill light-border" type="submit">Add note</button>
+  </form>
+  {% endif %}
+  <ul class="list history">
+  {% for e in events %}
+    <li><span>
+      {% if e.kind == 'status' %}<strong>{{ statuses[e.from_status][0] if e.from_status in statuses else '—' }} → {{ statuses[e.to_status][0] }}</strong>
+      {% elif e.kind == 'submitted' %}<strong>Application sent</strong>
+      {% elif e.kind == 'account' %}<strong>Account</strong>
+      {% else %}<strong>Note{% if e.for_applicant %} to the applicant{% endif %}</strong>{% endif %}
+      {% if e.note %}<br>{{ e.note }}{% endif %}
+      <br><span class="meta num">{{ e.created_at|office_time }} · {{ e.actor or ('Automatic' if e.kind == 'status' else 'Applicant') }}</span></span></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endblock %}

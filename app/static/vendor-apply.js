@@ -1,5 +1,6 @@
-/* The vendor application: one step at a time, checks as you go, answers kept on this device,
-   uploads with a progress bar. Without this script every step shows at once and the form posts as usual. */
+/* The instructor application: one step at a time, checks as you go, answers kept on this device,
+   uploads with a progress bar. The path chosen on step 2 decides which steps follow (a step with data-paths
+   shows only for those paths). Without this script every step shows at once and the form posts as usual. */
 (function () {
   "use strict";
   var form = document.getElementById("vendor-form");
@@ -66,7 +67,30 @@
     if (op === "~") return vals.indexOf(want) >= 0;
     return vals.indexOf(want) < 0;                         // !~
   }
+  /* ---------- The path decides the steps ---------- */
+  function currentPath() { return valuesOf("path")[0] || ""; }
+  function inPath(step) {
+    var paths = step.getAttribute("data-paths"), path = currentPath();
+    return !paths || !path || paths.split(" ").indexOf(path) >= 0;
+  }
+  function activeSteps() {
+    return steps.filter(inPath).map(function (st) { return parseInt(st.getAttribute("data-step"), 10); });
+  }
+  function applyPath() {
+    var active = activeSteps();
+    steps.forEach(function (st, i) {
+      var on = active.indexOf(i + 1) >= 0;
+      st.classList.toggle("skipped", !on);
+      if (stepLinks[i]) stepLinks[i].hidden = !on;
+      var tag = st.querySelector(".step-tag");
+      if (tag && on) tag.textContent = "Step " + (active.indexOf(i + 1) + 1);
+      if (stepLinks[i] && on) stepLinks[i].querySelector(".dot").textContent = active.indexOf(i + 1) + 1;
+    });
+    return active;
+  }
+
   function applyRules() {
+    applyPath();
     rules.forEach(function (el) {
       var show = ruleMatches(el.getAttribute("data-show-if"));
       var needs = el.getAttribute("data-needs");
@@ -76,7 +100,7 @@
     // Answers inside something hidden aren't sent (and aren't required).
     Array.prototype.forEach.call(form.querySelectorAll("input, select, textarea"), function (el) {
       if (el.type === "hidden" || el.name === "website") return;
-      var hiddenBy = el.closest("[data-show-if][hidden]");
+      var hiddenBy = el.closest("[data-show-if][hidden]") || el.closest(".vstep.skipped");
       el.disabled = !!hiddenBy;
     });
     postHeight();
@@ -110,6 +134,10 @@
     if (n === 1 && videoGate && !videoGate.done) fail("video", "");
     Array.prototype.forEach.call(step.querySelectorAll("input[required], select[required], textarea[required]"), function (el) {
       if (!visible(el) || el.type === "checkbox" && el.name === "attest") return;
+      if (el.type === "checkbox") {
+        if (!el.checked) fail(el.name, el.name === "handbook_read" ? "Download and read the Instructor Handbook, then tick this box." : "Tick this box.");
+        return;
+      }
       var v = el.type === "password" ? (el.value || "") : (el.value || "").trim();
       if (!v) return fail(el.name, el.name === "password_confirm" ? "Type the password again." :
                                    el.name === "password" ? "Choose a password for your account." : messageFor(el));
@@ -132,11 +160,11 @@
       if (!visible(input)) return;
       if (input.hasAttribute("data-required-file") && !input.files.length) fail(input.name, "Attach this document.");
     });
-    if (n === 3 && emailState.exists && form.elements.email &&
+    if (n === 3 && emailState.exists && form.elements.email && emailState.path === currentPath() &&
         emailState.email === form.elements.email.value.trim().toLowerCase())
-      fail("email", "We already have an application from this email.");
-    if (n === 5) checkCertificates(fail);
-    if (n === 9) {
+      fail("email", emailState.message || "We already have an application from this email.");
+    if (n === 5 && currentPath() !== "associate") checkCertificates(fail);
+    if (n === total) {
       var attest = form.elements.attest;
       if (!attest.checked) fail("attest", "Confirm that everything here is true and that we may verify it.");
     }
@@ -178,7 +206,9 @@
   }
   function groupMessage(name) {
     return {
-      path: "Choose Vendor or Vendor + Associate Partner.",
+      path: "Choose how you'd like to work with us.",
+      business_status: "Tell us whether you already run a CPR training business.",
+      call_times: "Choose when Gaven can call you.",
       instructor_stage: "Tell us where you are as an instructor.",
       certifying_orgs: "Choose at least one organization.",
       courses: "Choose the courses you're certified to teach.",
@@ -189,14 +219,18 @@
 
   /* ---------- Moving between steps ---------- */
   function show(n, focus) {
-    current = Math.max(1, Math.min(total, n));
+    var active = applyPath();
+    n = Math.max(1, Math.min(total, n));
+    while (active.indexOf(n) < 0 && n < total) n++;           // a step this path skips: the next one it has
+    current = n;
     furthest = Math.max(furthest, current);
+    var at = active.indexOf(current);
     steps.forEach(function (s, i) { s.classList.toggle("active", i === current - 1); });
-    back.hidden = current === 1;
+    back.hidden = at <= 0;
     next.hidden = current === total;
     nav.classList.toggle("last", current === total);
-    if (bar) bar.style.width = ((current - 1) / (total - 1) * 100) + "%";
-    if (counter) counter.textContent = "Step " + current + " of " + total + " · " + names[current - 1];
+    if (bar) bar.style.width = (at / Math.max(1, active.length - 1) * 100) + "%";
+    if (counter) counter.textContent = "Step " + (at + 1) + " of " + active.length + " · " + names[current - 1];
     if (current === total) buildReview();
     if (current === 1) next.disabled = !!(videoGate && !videoGate.done);
     else next.disabled = false;
@@ -222,8 +256,12 @@
       if (n === current) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
     });
   }
-  next.addEventListener("click", function () { if (checkStep(current)) { show(current + 1); saveDraft(); } });
-  back.addEventListener("click", function () { show(current - 1); });
+  function neighbour(dir) {
+    var active = activeSteps(), at = active.indexOf(current);
+    return active[Math.max(0, Math.min(active.length - 1, at + dir))] || current + dir;
+  }
+  next.addEventListener("click", function () { if (checkStep(current)) { show(neighbour(1)); saveDraft(); } });
+  back.addEventListener("click", function () { show(neighbour(-1)); });
   stepLinks.forEach(function (li, i) {
     li.addEventListener("click", function () { if (i + 1 <= furthest) show(i + 1); });
   });
@@ -330,7 +368,7 @@
   function buildReview() {
     var out = document.getElementById("review");
     out.innerHTML = "";
-    steps.slice(1, total - 1).forEach(function (step) {
+    steps.slice(1, total - 1).filter(inPath).forEach(function (step) {
       var n = parseInt(step.getAttribute("data-step"), 10);
       var block = document.createElement("section"); block.className = "review-block";
       var head = document.createElement("header");
@@ -341,7 +379,8 @@
       head.appendChild(h); head.appendChild(edit); block.appendChild(head);
       var dl = document.createElement("dl"), rows = {};
       Array.prototype.forEach.call(step.querySelectorAll("input, select, textarea"), function (el) {
-        if (el.disabled || el.type === "hidden" || el.type === "password" || el.name === "website" || !el.name) return;
+        if (el.disabled || el.type === "hidden" || el.type === "password" || el.name === "website" || !el.name ||
+            el.name === "handbook_read") return;
         var row = el.closest(".cert-row");
         if (row) {                                   // certificate slots: only the ones filled in
           var file = row.querySelector("input[type=file]"), date = row.querySelector("input[type=date]");
@@ -376,7 +415,7 @@
   }
 
   /* ---------- Already applied? Asked as soon as the email is typed (step 3) ---------- */
-  var emailState = { email: "", exists: false };
+  var emailState = { email: "", path: "", exists: false, message: "" };
   var existsBox = document.getElementById("email-exists"), testBox = document.getElementById("email-test-data");
   function showEmailState(exists, testData) {
     if (existsBox) existsBox.hidden = !exists;
@@ -386,22 +425,27 @@
   var checkUrl = form.getAttribute("data-email-check"), emailField = form.elements.email, emailTimer = null;
   function checkEmail() {
     if (!checkUrl || !emailField || !window.fetch) return;
-    var email = emailField.value.trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { emailState = { email: email, exists: false }; showEmailState(false, false); return; }
-    fetch(checkUrl + "?email=" + encodeURIComponent(email), { credentials: "same-origin" })
+    var email = emailField.value.trim().toLowerCase(), path = currentPath();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { emailState = { email: email, path: path, exists: false }; showEmailState(false, false); return; }
+    fetch(checkUrl + "?email=" + encodeURIComponent(email) + "&path=" + encodeURIComponent(path), { credentials: "same-origin" })
       .then(function (r) { return r.json(); })
       .then(function (res) {
-        if (emailField.value.trim().toLowerCase() !== email) return;   // typed on since
-        emailState = { email: email, exists: !!res.exists };
+        if (emailField.value.trim().toLowerCase() !== email || currentPath() !== path) return;   // changed since
+        emailState = { email: email, path: path, exists: !!res.exists, message: res.message || "" };
         showEmailState(!!res.exists, !!res.test_data);
-        if (res.exists) setError("email", "We already have an application from this email.");
-        else if (errorBox("email") && /already have an application/.test(errorBox("email").textContent)) setError("email", "");
+        var detail = document.getElementById("email-exists-detail");
+        if (detail) detail.textContent = res.message || "";
+        if (res.exists) setError("email", res.message || "We already have an application from this email.");
+        else if (errorBox("email") && /already have an? .*application/.test(errorBox("email").textContent)) setError("email", "");
       })
       .catch(function () {});
   }
   if (emailField) {
     emailField.addEventListener("input", function () { clearTimeout(emailTimer); emailTimer = setTimeout(checkEmail, 700); });
     emailField.addEventListener("change", checkEmail);
+    Array.prototype.forEach.call(form.querySelectorAll("input[name=path]"), function (r) {
+      r.addEventListener("change", function () { if (emailField.value) checkEmail(); });
+    });
     if (emailField.value) checkEmail();
   }
 
@@ -436,6 +480,7 @@
   form.addEventListener("input", function () { clearTimeout(saveTimer); saveTimer = setTimeout(saveDraft, 600); });
   form.addEventListener("change", function (e) {
     applyRules();
+    if (e.target.name === "path") show(current, false);          // the step count follows the path
     if (e.target.name && e.target.type !== "file") setError(e.target.getAttribute("data-required-group") || e.target.name, "");
     var group = e.target.closest("[data-required-group]");
     if (group) setError(group.getAttribute("data-required-group"), "");
@@ -477,8 +522,9 @@
   /* ---------- Sending ---------- */
   form.addEventListener("submit", function (e) {
     e.preventDefault();
-    for (var n = 1; n <= total; n++) {
-      if (!checkStep(n)) { show(n); checkStep(n); return; }
+    var todo = activeSteps();
+    for (var k = 0; k < todo.length; k++) {
+      if (!checkStep(todo[k])) { show(todo[k]); checkStep(todo[k]); return; }
     }
     var box = form.querySelector(".upload-progress"), pbar = box.querySelector(".progress-bar"), note = box.querySelector("p");
     box.hidden = false; submit.disabled = true; back.disabled = true;
@@ -503,7 +549,7 @@
         var first = null;
         Object.keys(res.errors).forEach(function (name) {
           setError(name, res.errors[name]);
-          if (name === "email" && /already have an application/.test(res.errors[name])) showEmailState(true, false);
+          if (name === "email" && /already have an? .*application/.test(res.errors[name])) showEmailState(true, false);
           var s = stepOf(name); if (s && (first === null || s < first)) first = s;
         });
         markStepper();
@@ -548,7 +594,7 @@
     var DEMO_EMAIL = "jordan.ellis.demo@example.com";   // the same every time: sending it again replaces it
     var DEMO = {
       1: { video: true },
-      2: { path: "vendor" },
+      2: { path: "@keep:vendor_associate" },
       3: { first_name: "Jordan", last_name: "Ellis", email: DEMO_EMAIL, phone: "(804) 555-0173",
            heard_from: "Search engine", password: "TestDemo2026!", password_confirm: "TestDemo2026!" },
       4: { address_line1: "1418 Carrington Lane", address_line2: "", city: "Richmond", state_code: "VA",
@@ -562,22 +608,28 @@
       6: { adult_manikins: "4", infant_manikins: "4", aed_trainers: "4", limb_trainers: "4", adult_bvms: "2",
            infant_bvms: "2", has_laptop_hdmi: "yes", has_printer: "yes",
            files: { doc_equipment_photo: ["04_Step6_Equipment_Photo.jpg"] } },
-      7: { files: { doc_resume: ["05_Step7_Resume.pdf"],
+      7: { handbook_read: "yes",
+           files: { doc_resume: ["05_Step7_Resume.pdf"],
                     doc_drivers_license: ["06_Step7_Drivers_License_Front.jpg", "07_Step7_Drivers_License_Back.jpg"],
                     doc_background_check: ["08_Step7_Background_Check_Report.pdf"],
                     doc_w9: ["09_Step7_W-9.pdf"],
-                    doc_liability_insurance: ["10_Step7_Liability_Insurance_Certificate_optional.pdf"] } },
-      8: { long_term_goal: "Subcontracting: teaching for other CPR businesses",
+                    doc_liability_insurance: ["10_Step7_Liability_Insurance_Certificate_optional.pdf"],
+                    doc_responsibilities_agreement: ["11_Step7_Professional_Responsibilities_Agreement_Signed.pdf"] } },
+      8: { business_name: "Ellis CPR Training LLC", business_website: "elliscprtraining.example.com",
+           business_status: "running", yearly_students: "100_499", call_times: ["mornings", "evenings"],
+           associate_questions: "Test data: I'd like to know how certificate processing works for my own classes." },
+      9: { long_term_goal: "Subcontracting: teaching for other CPR businesses",
            support_wanted: ["Just send me teaching opportunities", "Help issuing certifications and setting up classes"],
            background: "I became an instructor after volunteering as a firefighter and EMT, where I trained new members " +
                        "in CPR and AED use. I have taught Red Cross First Aid/CPR/AED and BLS classes part-time since " +
                        "2020 for community groups, parents and urgent care staff, about 1,100 students so far." },
-      9: { attest: "yes" }
+      10: { attest: "yes" }
     };
     var setValue = function (name, value) {
       var els = form.elements[name];
       if (!els) return;
       if (value === "@email") value = (form.elements.email && form.elements.email.value) || DEMO_EMAIL;
+      if (typeof value === "string" && value.indexOf("@keep:") === 0) value = valuesOf(name)[0] || value.slice(6);
       var list = (els.length !== undefined && els.tagName !== "SELECT") ? Array.prototype.slice.call(els) : [els];
       var want = Array.isArray(value) ? value : [value];
       list.forEach(function (el) {

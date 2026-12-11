@@ -1,0 +1,8 @@
+{# The two application tabs on the account (vendor, Associate Partner): separate tracks, either or both. #}
+<nav class="app-tabs" aria-label="Your applications">
+  {% for t in tabs %}
+  <a href="{{ url_for(t.endpoint) }}" class="app-tab{% if t.current %} current{% endif %}"{% if t.current %} aria-current="page"{% endif %}>
+    {{ t.label }}{% if not t.on %} <span class="app-tab-note">not applied</span>{% endif %}
+  </a>
+  {% endfor %}
+</nav>

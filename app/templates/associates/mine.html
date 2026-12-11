@@ -1,0 +1,76 @@
+{% extends "dash/layout.html" %}
+{% from "vendors/_fields.html" import err, val, picked, text with context %}
+{% block title %}Your Associate Partner application{% endblock %}
+{% block head_meta %}<link rel="stylesheet" href="{{ url_for('static', filename='vendor-apply.css') }}">{% endblock %}
+{% block eyebrow %}Associate Partner application{% endblock %}
+{% block heading %}Associate <span class="accent">Partner</span>{% endblock %}
+{% block subhead %}{% if a %}<p>Reference <span class="num">{{ a.reference }}</span> · sent {{ a.submitted_at|office_time }}</p>{% endif %}{% endblock %}
+{% block panel %}
+{% include "vendors/_app_tabs.html" %}
+{% if a is none %}
+<section class="panel" aria-labelledby="ap-title">
+  <h2 id="ap-title">{% if closed %}Apply again to the Associate Partner program{% else %}No Associate Partner application on this account{% endif %}</h2>
+  <p>As a Red Cross Associate Partner, you run your own CPR training business with lower certification costs and support from our team. It's separate from teaching our classes as a vendor: you can do one, the other, or both.</p>
+  <ol class="small">
+    <li>Apply.</li>
+    <li>Gaven calls you to go over the program, its benefits and the requirements.</li>
+    <li>We forward your information to the American Red Cross, who contact you to complete your Associate agreement.</li>
+    <li>We finalize your setup.</li>
+  </ol>
+  {% if vendor %}
+  <form method="post" action="{{ url_for('associates.apply_from_account') }}" class="vapply-form ap-account-form" novalidate>
+    {{ csrf_input() }}
+    <p class="muted">We use the details from your vendor application ({{ vendor.reference }}): {{ vendor.first_name }} {{ vendor.last_name }}, {{ vendor.email }}, {{ vendor.phone }}, {{ vendor.city }}, {{ vendor.state_code }}. Just a few questions about your business:</p>
+    {% include "associates/_questions.html" %}
+    <label class="check attest"><input type="checkbox" name="attest" value="yes"{{ picked('attest', 'yes') }} required aria-describedby="err-attest">
+      <span>Everything here is true, and Nation's Best CPR may verify it and share it with the American Red Cross for the Associate agreement.</span></label>
+    {{ err('attest') }}
+    <p><button class="pill red" type="submit">Send my Associate Partner application <span class="arrow" aria-hidden="true">→</span></button></p>
+  </form>
+  {% else %}
+  <p><a class="pill" href="{{ url_for('vendors.apply', path='associate') }}">Apply to the Associate Partner program <span class="arrow" aria-hidden="true">→</span></a></p>
+  {% endif %}
+  <p class="muted small">Questions? {{ contact.phone }} (call or text) · <a href="mailto:{{ contact.email }}">{{ contact.email }}</a> · {{ contact.hours }}.</p>
+</section>
+{% else %}
+<section class="panel vstatus vstatus-{{ 'closed' if closed else ('active' if a.status == 'active' else 'approved') }}" aria-labelledby="status-title">
+  <span class="eyebrow">Where your application stands</span>
+  <h2 id="status-title">{{ status[0] }}</h2>
+  <p>{{ status[2] }}</p>
+  <p class="muted small">Since {{ a.status_changed_at|office_time }} · Business: {{ a.business_name }}{% if call_label %} · Best time to call: {{ call_label }}{% endif %}</p>
+  {% if todo %}
+  <div class="vnext">
+    <h3>What to do next</h3>
+    <ol>{% for t in todo %}<li>{{ t }}</li>{% endfor %}</ol>
+  </div>
+  {% endif %}
+  {% if closed %}<p><a class="pill light-border" href="{{ url_for('associates.my_application', again=1) }}">Apply again</a></p>{% endif %}
+</section>
+
+{% if step is not none %}
+<section class="panel" aria-labelledby="journey-title">
+  <h2 id="journey-title">Your steps to becoming an Associate Partner</h2>
+  <ol class="journey">
+  {% for title, blurb in journey %}
+    {% set state = 'done' if loop.index0 < step or step == journey|length else ('now' if loop.index0 == step else 'later') %}
+    <li class="j-{{ state }}"{% if state == 'now' %} aria-current="step"{% endif %}>
+      <span class="j-dot" aria-hidden="true">{% if state == 'done' %}✓{% else %}{{ loop.index }}{% endif %}</span>
+      <span class="j-text"><strong>{{ title }}</strong>
+        <span class="small muted">{% if state == 'now' %}You're here. {% elif state == 'done' %}Done. {% endif %}{{ blurb }}</span></span>
+    </li>
+  {% endfor %}
+  </ol>
+</section>
+{% endif %}
+
+{% if messages %}
+<section class="panel" aria-labelledby="msg-title">
+  <h2 id="msg-title">Messages from the Associate Partner program</h2>
+  <ul class="list">{% for m in messages %}
+    <li><span>{{ m.note }}<br><span class="meta num">{{ m.created_at|office_time }}</span></span></li>
+  {% endfor %}</ul>
+</section>
+{% endif %}
+<p class="muted small">Questions? {{ contact.phone }} (call or text) · <a href="mailto:{{ contact.email }}">{{ contact.email }}</a> · {{ contact.hours }}.</p>
+{% endif %}
+{% endblock %}

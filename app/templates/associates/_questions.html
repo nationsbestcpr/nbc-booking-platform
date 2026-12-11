@@ -1,0 +1,29 @@
+{# The Associate Partner questions: on the form (/become-a-vendor) and on the account tab. Needs err/val/picked/text. #}
+{{ text('business_name', 'Business name', autocomplete='organization', maxlength=160, hint="Starting one? Enter the name you plan to use.") }}
+{{ text('business_website', 'Business website', type='text', autocomplete='url', inputmode='url', required=False, maxlength=200, placeholder='example.com') }}
+<fieldset class="field" data-required-group="business_status">
+  <legend>Your CPR training business</legend>
+  <div class="choice-tiles compact">
+    {% for value, label in business_status %}<label class="tile"><input type="radio" name="business_status" value="{{ value }}"{{ picked('business_status', value) }}><strong>{{ label }}</strong></label>{% endfor %}
+  </div>
+  {{ err('business_status') }}
+</fieldset>
+<div class="field">
+  <label for="f-yearly_students">About how many students do you certify in a year (or expect to)?</label>
+  <select id="f-yearly_students" name="yearly_students" required aria-describedby="err-yearly_students">
+    <option value="">Choose one</option>
+    {% for value, label in yearly_students %}<option value="{{ value }}"{{ ' selected' if val('yearly_students') == value }}>{{ label }}</option>{% endfor %}
+  </select>
+  {{ err('yearly_students') }}
+</div>
+<fieldset class="field" data-required-group="call_times">
+  <legend>When can Gaven call you?</legend>
+  <span class="hint">Choose all that work. Times are your local time.</span>
+  <div class="chips">{% for value, label in call_times %}<label class="chip"><input type="checkbox" name="call_times" value="{{ value }}"{{ picked('call_times', value) }}><span>{{ label }}</span></label>{% endfor %}</div>
+  {{ err('call_times') }}
+</fieldset>
+<div class="field">
+  <label for="f-associate_questions">Anything you'd like Gaven to know, or questions for your call? <span class="opt">optional</span></label>
+  <textarea id="f-associate_questions" name="associate_questions" rows="4" maxlength="2000" aria-describedby="err-associate_questions">{{ val('associate_questions') }}</textarea>
+  {{ err('associate_questions') }}
+</div>

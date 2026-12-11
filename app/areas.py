@@ -29,17 +29,20 @@ from flask import Flask, abort, current_app, request
 from . import auth
 
 Item = tuple[str, str, tuple[str, ...]]          # (endpoint, label, any of these permissions)
-# Not a permission: shown to an account that has a vendor application (app/vendor_applications.py).
+# Not a permission: shown to an account that has a vendor or Associate Partner application (both tabs show, so
+# either track can be started from the other).
 VENDOR_APPLICANT = "@vendor_applicant"
 
 # area -> (title, home endpoint, [(section label, [items])])
 _MY_ACCOUNT: tuple[str, list[Item]] = ("My account", [
     ("vendors.my_application", "Vendor application", (VENDOR_APPLICANT,)),
+    ("associates.my_application", "Associate Partner application", (VENDOR_APPLICANT,)),
     ("me.profile", "Profile", ()),
     ("me.settings", "Password", ()),
 ])
 _RECRUITING: tuple[str, list[Item]] = ("Recruiting", [
     ("vendors.applications", "Vendor applications", ("vendor_application.view",)),
+    ("associates.applications", "Associate Partner applications", ("associate_application.view",)),
     ("vendors.tracker", "Applicant tracker", ("vendor_application.view",)),
     ("vendors.ai_report", "AI check report", ("vendor_application.view",)),
     ("vendors.status_list", "Application statuses", ("vendor_application.statuses",)),
@@ -141,8 +144,8 @@ def nav_for(user: auth.CurrentUser) -> list[dict]:
 
 def _holds(user: auth.CurrentUser, perm: str) -> bool:
     if perm == VENDOR_APPLICANT:
-        from . import vendor_applications
-        return vendor_applications.application_stage(user) is not None
+        from . import associate_applications, vendor_applications
+        return vendor_applications.application_stage(user) is not None or associate_applications.has_application(user)
     return perm in user.permissions
 
 

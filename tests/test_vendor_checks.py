@@ -354,7 +354,7 @@ def test_a_link_staff_send_ties_an_application_with_no_account(client, app, dbq,
 def test_no_application_no_page_for_others(client, post_form):
     _make_account(client, post_form, f"student-{uuid.uuid4().hex[:6]}@example.test", "/my/vendor-application")
     page = client.get("/my/vendor-application").get_data(as_text=True)
-    assert "No application linked" in page
+    assert "No vendor application on this account" in page
 
 
 # --- Staff -------------------------------------------------------------------------------------------------------
@@ -467,12 +467,14 @@ def test_heic_or_big_photos_go_to_review_without_a_converter(client, app, dbq, c
 
 def test_a_real_applicant_cant_send_twice_and_is_told_early(client, dbq):
     data = answers()
-    assert client.get(f"/become-a-vendor/email-check?email={data['email']}").get_json() == {"exists": False}
+    check = lambda e, path: client.get(f"/become-a-vendor/email-check?email={e}&path={path}").get_json()
+    assert check(data["email"], "vendor_associate")["exists"] is False
     assert send(client, data, files()).status_code == 200
     _sign_out(client)
-    assert client.get(f"/become-a-vendor/email-check?email={data['email'].upper()}").get_json() == {"exists": True}
+    assert check(data["email"].upper(), "vendor_associate")["exists"] is True
+    assert check(data["email"], "vendor")["exists"] is True and check(data["email"], "associate")["exists"] is True
     again = send(client, answers(email=data["email"], red_cross_login_email=data["email"]), files())
-    assert again.status_code == 400 and "already have an application" in again.get_json()["errors"]["email"]
+    assert again.status_code == 400 and "already have" in again.get_json()["errors"]["email"]
     assert dbq.fetch_value("SELECT count(*) FROM vendor_applications WHERE email = :e", e=data["email"]) == 1
 
 

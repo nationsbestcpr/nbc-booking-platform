@@ -1,28 +1,40 @@
-# Vendor instructor applications
+# Vendor instructor and Associate Partner applications
 
-The 1099 vendor instructor application lives in the booking app at
-**`/become-a-vendor`** and is embedded on nationsbestcpr.com. It replaces the
-old vendor form (built from the *Automated Vendor Onboarding – Build Spec*,
-steps 2 and 3: intro video page and application portal, and the document
-checks).
+The instructor application lives in the booking app at **`/become-a-vendor`**
+and is embedded on nationsbestcpr.com. It replaces the old vendor form (built
+from the *Automated Vendor Onboarding – Build Spec*, steps 2 and 3: intro video
+page and application portal, and the document checks).
+
+Since 0018 (Recruiting meeting, 12/11) applicants start in one place and choose
+one of three paths: **Vendor instructor**, **Vendor + Associate Partner**, or
+**Associate Partner only**. The vendor application and the Associate Partner
+application are separate tracks, run by different people (Vendor Relations;
+Gaven for the Associate Partner program), at their own pace: either, both or
+neither. Each has its own tab on the applicant's account. The Associate Partner
+track is described under [Associate Partner applications](#associate-partner-applications).
 
 ## The form
 
-One page, nine steps, one step on screen at a time (every step stacked when
-script is off). Each step is checked before the next opens; answers (not
-files) are kept on the applicant's device, so a reload doesn't lose them.
+One page, up to ten steps, one step on screen at a time (every step stacked
+when script is off). The path chosen on step 2 decides the steps: Vendor has 9,
+Associate Partner only 7, both all 10; the step numbers and the stepper follow
+the path. Each step is checked before the next opens; answers (not files) are
+kept on the applicant's device, so a reload doesn't lose them.
 
 | Step | Asks |
 |---|---|
-| 1 Welcome | The intro video, watched to the end: the NBC video that ships with the app (`app/static/video/nbc-vendor-intro.mp4`, 2:13, with a poster and English captions), or a YouTube, Vimeo or .mp4 link set on **Recruiting → Recruiting settings** (`vendor_intro_video_url`). What to have ready. |
-| 2 Your path | Vendor, or Vendor + Associate Partner |
-| 3 About you | Name, email, mobile, how they heard about us (and who referred them) |
-| 4 Location | Address (for the 2-hour drive check); will they drive up to 2 hours with no extra pay |
-| 5 Certifications | Stage (not yet certified → carries on); ARC / AHA / HSI; courses; per organization, at least one instructor certificate with its expiry (no expired ones); Red Cross Learning Center login email; 2025 updates |
-| 6 Equipment | Counts (4 of each needed: adult and infant manikins, AED trainers, limb trainers or pool noodles; BVMs optional), laptop with HDMI, printer, ONE photo of everything |
-| 7 Documents | Resume, driver's license, background check with sex offender registry search, W-9 (required); liability insurance (optional). Help links for SentryLink and the IRS W-9 |
-| 8 Goals | Long-term goal, support wanted, background |
-| 9 Review | Every answer with Edit links; the attestation; upload progress |
+| Step | Paths | Asks |
+|---|---|---|
+| 1 Welcome | all | The intro video, watched to the end, then **Ways to work with us**: the three paths explained side by side *before* anyone chooses. The video is the NBC video that ships with the app (`app/static/video/nbc-vendor-intro.mp4`, 2:13, with a poster and English captions; currently the Associate Program explainer, used until the all-paths video is edited), or a YouTube, Vimeo or .mp4 link set on **Recruiting → Recruiting settings** (`vendor_intro_video_url`). What to have ready, per path. |
+| 2 Your path | all | Vendor instructor, Vendor + Associate Partner, or Associate Partner only |
+| 3 About you | all | Name, email, mobile, password, how they heard about us (and who referred them) |
+| 4 Location | all | Vendor: street address (for the 2-hour drive check) and will they drive up to 2 hours with no extra pay. Associate Partner only: city, state and ZIP |
+| 5 Certifications | all | Stage (not yet certified → carries on); ARC / AHA / HSI; courses; Red Cross Learning Center login email. Vendor paths also upload at least one instructor certificate per organization with its expiry (no expired ones) and the 2025 updates; Associate Partner only uploads nothing (Gaven goes over certifications on the call) |
+| 6 Equipment | vendor | Counts (4 of each needed: adult and infant manikins, AED trainers, limb trainers or pool noodles; BVMs optional), laptop with HDMI, printer, ONE photo of everything |
+| 7 Documents | vendor | **Download, then fill in and sign:** the W-9, the Instructor Handbook and the Professional Responsibilities Agreement ([downloads](#documents-applicants-download)). Resume, driver's license, background check with sex offender registry search (any provider), W-9 (required); the signed Professional Responsibilities Agreement and "I've read the Instructor Handbook" (required once those are uploaded on Recruiting settings); liability insurance (optional) |
+| 8 Associate Partner | Associate paths | Business name, website (optional), runs a CPR training business or starting one, students a year, when Gaven can call (mornings / afternoons / evenings), questions for the call (optional). *Our first draft of the questions, from the meeting and the explainer video: confirm with Gaven.* |
+| 9 Goals | vendor | Long-term goal, support wanted, background |
+| 10 Review | all | Every answer with Edit links; the attestation (Associate paths: we may share their details with the American Red Cross for the Associate agreement); upload progress |
 
 Uploads: typed slots, PDF or photo (JPG, PNG, HEIC/HEIF, WebP) checked by
 their bytes, 10 MB a file; the equipment slot takes one photo only.
@@ -153,6 +165,63 @@ or ask for a new one with what the applicant reads; this is the manual review
 queue), check a document again, and make a new follow link to send. Every
 action is in the application's History and in the action log.
 
+## Documents applicants download
+
+**Recruiting → Recruiting settings → Documents applicants download** (permission
+`settings.manage`; table `vendor_form_downloads`, served at
+`/become-a-vendor/downloads/<code>`):
+
+| Document | Default | What the applicant does |
+|---|---|---|
+| W-9 form | The IRS's own link (always the current revision) | Fills in, signs and uploads it (Documents step) |
+| Instructor Handbook | Not added yet: "Coming soon" | Reads it and ticks "I've read the Instructor Handbook" (`handbook_read_at`) |
+| Professional Responsibilities Agreement | Not added yet: "Coming soon" | Signs it and uploads the signed copy (document type `responsibilities_agreement`, checked by Claude: our agreement, signed, the applicant's name) |
+
+Each is a PDF uploaded there (20 MB max) or a link; changes are in the action
+log. Until the Handbook and the agreement are uploaded, applicants see "Coming
+soon" and aren't asked for them; once they're up, new applicants must do both,
+and applicants still before their onboarding call get them on their Vendor
+application tab, under **Before your onboarding call**, with a "What to do next"
+line until done. A failed signed agreement blocks Verified like any other
+required document (needs fix); one not sent yet doesn't.
+
+These are done *before* the onboarding call (most questions, like pay, are
+answered in them), so the applicant's steps are now: application sent, document
+checks, verified, onboarding call, active. The built-in status **Signed** now
+reads "Your onboarding call is done. Next: the Enrollware tutorial."
+
+## Associate Partner applications
+
+Table `associate_applications` (with `associate_application_events`), module
+`app/associate_applications.py`, pages `app/blueprints/associates.py`.
+
+* **Where they come from:** the form with Vendor + Associate Partner (linked to
+  the vendor application sent with it) or Associate Partner only; or the
+  applicant's **Associate Partner application** tab, where a vendor applicant
+  answers just the business questions (their details come from the vendor
+  application). Vendor + Associate applications sent before 0018 got one each,
+  marked "ask on the call".
+* **One open application per email** (the database refuses a second). A
+  vendor application blocks another vendor one; an Associate Partner one blocks
+  another Associate one; the other track stays open. The email check on step 3
+  answers per path.
+* **Statuses** (a fixed list; the database refuses others): Application sent →
+  Call booked → Completing requirements → Forwarded to the Red Cross → Red Cross
+  agreement signed → Active; closed: Not moving forward, Withdrawn. Staff with
+  `associate_application.manage` (operations, managers) change it on the
+  application's page with a required note, and can add a message the applicant
+  reads; every change is in the history and the action log.
+* **The applicant's tab** shows the status and its message, what to do next,
+  their four steps (application sent, call with Gaven, Red Cross agreement,
+  finalized) and messages. Signing in lands there when it's the only open
+  application.
+* **Staff:** **Recruiting → Associate Partner applications** (permission
+  `associate_application.view`): the list by status, and each application with
+  the business answers, certifications, best time to call and the linked vendor
+  application. The vendor application's page shows the Associate Partner one.
+* Applying grants nothing, as for vendors; nothing is written to Airtable or
+  GHL yet.
+
 ## The applicant's account and page
 
 Step 3 asks for a password (twice). Sending the application sets up the applicant's NBC
@@ -168,9 +237,11 @@ goes on their account.
   hours) that signs them in here and opens the same page in the whole window.
 
 From then on, signing in lands on **/my/vendor-application** while the application is in
-progress, and the sidebar shows **Vendor application**: the status and its message,
-what to do next for their status, their steps to teaching with us (sent, document
-checks, verified, onboarding call, agreement signed, active) with where they are,
+progress, and the sidebar (and a tab strip on both pages) shows **Vendor application** and
+**Associate Partner application**, one tab per track. The vendor tab has the status and its
+message, what to do next for their status, their steps to teaching with us (sent, document
+checks, verified, onboarding call, active) with where they are, the documents to do before
+the call,
 messages from Vendor Relations, and each document as Being checked / Accepted / Please
 upload a new one (with why, and an upload box) / Being reviewed. Review reasons are never
 shown to the applicant. Applications sent before accounts came with them can still be tied
@@ -224,5 +295,7 @@ review lists changes, press Cancel.
 - The 2-hour drive check against Locations (sets `nearest_site_id`,
   `drive_minutes`).
 - The status emails and reminders (fix-and-resubmit, verified, declined), the
-  onboarding call booking, e-signature and activation.
+  onboarding call booking, e-signature and activation (notifications: GHL).
+- The Associate Partner program's own emails, and writing Associate Partners to
+  Airtable when they're finalized.
 - Sending applications to the recruiting base in Airtable (write-back is off).

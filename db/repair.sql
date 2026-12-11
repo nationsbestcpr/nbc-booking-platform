@@ -402,3 +402,16 @@ BEGIN
       FOR EACH ROW EXECUTE FUNCTION trg_vendor_application_status();
   END IF;
 END $$;
+
+-- 0018: the Handbook acknowledgment and the signed Professional Responsibilities Agreement (on the 0015 tables).
+ALTER TABLE vendor_applications ADD COLUMN IF NOT EXISTS handbook_read_at timestamptz;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'vendor_application_documents_doc_type_check'
+                    AND pg_get_constraintdef(oid) LIKE '%responsibilities_agreement%') THEN
+    ALTER TABLE vendor_application_documents DROP CONSTRAINT IF EXISTS vendor_application_documents_doc_type_check;
+    ALTER TABLE vendor_application_documents ADD CONSTRAINT vendor_application_documents_doc_type_check CHECK (doc_type IN (
+      'resume', 'drivers_license', 'instructor_cert', 'cert_update', 'equipment_photo',
+      'background_check', 'w9', 'liability_insurance', 'responsibilities_agreement'));
+  END IF;
+END $$;

@@ -250,8 +250,8 @@ INSERT INTO vendor_application_statuses (code, label, stage, applicant_message, 
    'Your onboarding call with Vendor Relations is booked.',
    'Onboarding call scheduled.', true, 60),
   ('signed', 'Signed', 'approved',
-   'Thank you for signing the Vendor Agreement and Handbook acknowledgment. Next: the Enrollware tutorial.',
-   'Vendor Agreement and Handbook acknowledgment signed.', true, 70),
+   'Your onboarding call is done. Next: the Enrollware tutorial.',
+   'Onboarding call done; the Professional Responsibilities Agreement and Handbook are in. Next: the Enrollware tutorial.', true, 70),
   ('active', 'Active', 'active',
    'You''re an active NBC vendor instructor and can request classes.',
    'Enrollware tutorial done; class bidding on.', true, 80),
@@ -282,3 +282,16 @@ INSERT INTO app_settings (key, value, description) VALUES
 INSERT INTO app_settings (key, value, description) VALUES
   ('vendor_form_embed_sites', '"*"',
    'Websites that may show /become-a-vendor in a frame, separated by spaces (https://example.com, https://*.example.com). * means any website.');
+
+-- Three ways to apply and the Associate Partner application (0018).
+INSERT INTO vendor_form_downloads (code, label, sort_order, link_url) VALUES
+  ('w9', 'W-9 form', 10, 'https://www.irs.gov/pub/irs-pdf/fw9.pdf'),
+  ('instructor_handbook', 'Instructor Handbook', 20, NULL),
+  ('responsibilities_agreement', 'Professional Responsibilities Agreement', 30, NULL);
+INSERT INTO permissions (code, area, description, own_records_only) VALUES
+  ('associate_application.view', 'Recruiting', 'See Associate Partner applications', false),
+  ('associate_application.manage', 'Recruiting',
+   'Change an Associate Partner application''s status (with a note) and write notes', false);
+INSERT INTO role_permissions (role_code, permission_code)
+SELECT r, p FROM (VALUES ('operations'), ('manager')) AS v (r),
+                 (VALUES ('associate_application.view'), ('associate_application.manage')) AS q (p);

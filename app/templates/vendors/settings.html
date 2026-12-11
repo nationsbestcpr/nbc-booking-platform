@@ -10,7 +10,7 @@
   {{ csrf_input() }}
   <section class="panel" aria-labelledby="video-title">
     <h2 id="video-title">Intro video</h2>
-    <p class="small muted">Applicants watch it to the end before the form opens. Leave the link empty to use the NBC video that comes with the app.</p>
+    <p class="small muted">Applicants watch it to the end before they choose their path (vendor, vendor + Associate Partner, or Associate Partner only), so it should explain all three. Leave the link empty to use the NBC video that comes with the app.</p>
     <div class="field"><label for="video_url">Video link (YouTube, Vimeo, or an https link to an .mp4 file)</label>
       <input type="url" id="video_url" name="video_url" value="{{ form.get('video_url', s.vendor_intro_video_url or '') }}" placeholder="Empty: the NBC video">
       {% if err.video_url %}<span class="error-text">{{ err.video_url }}</span>{% endif %}</div>
@@ -57,4 +57,42 @@
   </section>
   <button class="pill" type="submit">Save settings <span class="arrow" aria-hidden="true">→</span></button>
 </form>
+
+<section class="panel" id="downloads" aria-labelledby="dl-title">
+  <h2 id="dl-title">Documents applicants download</h2>
+  <p class="small muted">Vendor applicants download these in the Documents step and on their Vendor application tab, and do them before their onboarding call. While the Handbook or the agreement isn't here, applicants see “Coming soon”; once you add it, new applicants must confirm they read the Handbook and upload the signed agreement, and earlier ones are asked on their tab.</p>
+  <ul class="vdownloads settings-downloads">
+  {% for d in downloads %}
+    <li class="vdownload">
+      <div class="vdl-head">
+        <span><strong>{{ d.label }}</strong><br><span class="small muted">
+          {% if d.file_name %}PDF: {{ d.file_name }} ({{ (d.size_bytes / 1024)|round|int }} KB), updated {{ d.updated_at|office_time }}
+          {% elif d.link_url %}Link: {{ d.link_url }}
+          {% else %}Not added yet: applicants see “Coming soon”.{% endif %}</span></span>
+        {% if d.ready %}<a class="pill light-border small-pill" href="{{ url_for('vendors.download', code=d.code) }}" target="_blank" rel="noopener">Open</a>{% endif %}
+      </div>
+      <div class="dl-forms">
+        <form method="post" enctype="multipart/form-data" action="{{ url_for('vendors.download_edit', code=d.code) }}" class="inline-form">
+          {{ csrf_input() }}<input type="hidden" name="action" value="upload">
+          <label class="sr-only" for="dl-file-{{ d.code }}">{{ d.label }} PDF</label>
+          <input type="file" id="dl-file-{{ d.code }}" name="file" accept="application/pdf" required>
+          <button class="pill small-pill" type="submit">Upload PDF</button>
+        </form>
+        <form method="post" action="{{ url_for('vendors.download_edit', code=d.code) }}" class="inline-form">
+          {{ csrf_input() }}<input type="hidden" name="action" value="link">
+          <label class="sr-only" for="dl-link-{{ d.code }}">{{ d.label }} link</label>
+          <input type="url" id="dl-link-{{ d.code }}" name="link_url" placeholder="Or a https:// link" value="{{ d.link_url or '' }}" required>
+          <button class="pill light-border small-pill" type="submit">Use link</button>
+        </form>
+        {% if d.ready %}
+        <form method="post" action="{{ url_for('vendors.download_edit', code=d.code) }}" class="inline-form">
+          {{ csrf_input() }}<input type="hidden" name="action" value="clear">
+          <button class="pill light-border plain small-pill" type="submit">Take down</button>
+        </form>
+        {% endif %}
+      </div>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
 {% endblock %}

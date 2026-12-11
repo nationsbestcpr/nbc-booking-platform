@@ -62,6 +62,9 @@ def answers(**overrides):
         "background": "I have taught Red Cross classes at my fire station for six years.",
         "attest": "yes", "video_watched": "1", "source_page": "https://nationsbestcpr.com/become-a-vendor",
         "password": "a-long-test-password", "password_confirm": "a-long-test-password",
+        # The Associate Partner questions (the path is Vendor + Associate Partner)
+        "business_name": "Hale CPR LLC", "business_status": "running", "yearly_students": "100_499",
+        "call_times": ["mornings"],
     }
     data.update(overrides)
     return data
@@ -91,8 +94,9 @@ def test_the_form_shows_every_step_and_may_be_framed_by_nbc(client):
     r = client.get("/become-a-vendor")
     html = r.get_data(as_text=True)
     assert r.status_code == 200
-    for step in ("Your path", "About you", "teach from", "Your certifications", "Your equipment",
-                 "Your documents", "Your goals", "Review and send"):
+    for step in ("Your path", "About you", "Your location", "Your certifications", "Your equipment",
+                 "Your documents", "Associate Partner", "Your goals", "Review and send", "Ways to work with us",
+                 "Associate Partner only"):
         assert step in html
     assert r.headers["Content-Security-Policy"] == "frame-ancestors *"          # any website, by default
     embedded = client.get("/become-a-vendor?embed=1").get_data(as_text=True)
@@ -111,7 +115,10 @@ def test_a_complete_application_is_saved_with_each_upload_in_its_slot(client, db
     assert a["user_account_id"] == account["id"] and account["signup_intent"] == "instructor"
     page = client.get(body["redirect"], follow_redirects=True).get_data(as_text=True)
     assert "Your account is set up" in page and a["reference"] in page and "Applied" in page
-    assert a["status"] == "applied" and a["path"] == "vendor_associate" and a["associate_status"] == "not_selected"
+    assert a["status"] == "applied" and a["path"] == "vendor_associate"
+    partner = dbq.fetch_one("SELECT * FROM associate_applications WHERE email = :e", e=data["email"])
+    assert partner["vendor_application_id"] == a["id"] and partner["user_account_id"] == account["id"]
+    assert partner["status"] == "applied" and partner["business_name"] == "Hale CPR LLC"
     assert a["certifying_orgs"] == ["ARC", "AHA"] and a["will_drive_two_hours"] is True
     assert a["adult_bvms"] is None and a["infant_bvms"] == 2 and a["video_watched_at"] is not None
     docs = dbq.fetch_all("""SELECT doc_type, cert_key, stated_expires_on, content_type, check_status
@@ -260,7 +267,7 @@ def test_admins_set_the_video_and_the_check_settings(client, dbq, sign_in):
 
 def test_test_site_has_fill_buttons_and_test_files(client):
     html = client.get("/become-a-vendor").get_data(as_text=True)
-    assert html.count("data-demo-fill=") == 9 and 'data-demo-files="/become-a-vendor/demo-files/"' in html
+    assert html.count("data-demo-fill=") == 10 and 'data-demo-files="/become-a-vendor/demo-files/"' in html
     r = client.get("/become-a-vendor/demo-files/09_Step7_W-9.pdf")
     assert r.status_code == 200 and r.data.startswith(b"%PDF")
     assert client.get("/become-a-vendor/demo-files/..%2Fvendor_applications.py").status_code == 404

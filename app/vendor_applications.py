@@ -1,4 +1,5 @@
-"""The 1099 vendor instructor application: its questions, its checks on what's sent, and saving it.
+"""The instructor application (vendor, vendor + Associate Partner, or Associate Partner only): its questions, its
+checks on what's sent, and saving it. The Associate Partner track itself is app/associate_applications.py.
 
 The form (/become-a-vendor, app/blueprints/vendors.py) is a step-by-step page that can be embedded on
 nationsbestcpr.com. Everything it asks is defined here, so the page, the server's checks and the staff
@@ -23,6 +24,7 @@ from datetime import date
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from . import associate_applications as aa
 from . import db
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -35,11 +37,25 @@ CONTACT = {"phone": "434-200-8442", "email": "vendorrelations@nationsbestcpr.com
 
 PATHS = [
     ("vendor", "Vendor instructor",
-     "Teach Nation's Best CPR classes near you as an independent (1099) vendor."),
+     "Teach Nation's Best CPR classes near you as an independent (1099) contractor. We book the students; you "
+     "teach and are paid per class."),
     ("vendor_associate", "Vendor + Associate Partner",
-     "Teach for us as a vendor, and also apply separately to become a Red Cross Associate Partner. "
-     "We'll email you the Associate application; your vendor onboarding carries on either way."),
+     "Both: teach our classes as a vendor, and run your own CPR business as a Red Cross Associate Partner. Two "
+     "applications in one form; each has its own onboarding and its own tab on your account."),
+    ("associate", "Associate Partner only",
+     "Run your own CPR training business as a Red Cross Associate Partner, with lower certification costs and "
+     "support from our team. No equipment, background check or documents needed here."),
 ]
+PATH_CODES = {p for p, _, _ in PATHS}
+
+
+def has_vendor(path: str | None) -> bool:
+    """The vendor track: the vendor paths, and an unknown path (so every vendor question is still checked)."""
+    return path != "associate"
+
+
+def has_associate(path: str | None) -> bool:
+    return path in ("vendor_associate", "associate")
 
 HEARD_FROM = ["Indeed job post", "Indeed resume search", "Facebook", "LinkedIn", "Referral",
               "NBC instructor class – new registration", "NBC instructor class – completed",
@@ -100,6 +116,9 @@ DOC_SLOTS = {
     "doc_w9": ("w9", "W-9", True, False, MAX_FILES_PER_SLOT),
     "doc_liability_insurance": ("liability_insurance", "Liability insurance", False, False, MAX_FILES_PER_SLOT),
     "doc_equipment_photo": ("equipment_photo", "Equipment photo", True, True, 1),
+    # Required once the agreement is on Recruiting settings for applicants to download (see check()).
+    "doc_responsibilities_agreement": ("responsibilities_agreement", "Professional Responsibilities Agreement, signed",
+                                       False, False, 3),
 }
 
 US_STATES = ["AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS",
@@ -114,7 +133,8 @@ STATUS_LABELS = {
 }
 DOC_LABELS = {"resume": "Resume", "drivers_license": "Driver's license", "instructor_cert": "Instructor certificate",
               "cert_update": "2025 update", "equipment_photo": "Equipment photo",
-              "background_check": "Background check", "w9": "W-9", "liability_insurance": "Liability insurance"}
+              "background_check": "Background check", "w9": "W-9", "liability_insurance": "Liability insurance",
+              "responsibilities_agreement": "Professional Responsibilities Agreement"}
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _ZIP = re.compile(r"^\d{5}(-\d{4})?$")
@@ -200,19 +220,26 @@ def _read_files(files, name: str, label: str, images_only: bool, limit: int, err
     return out
 
 
-def check(form, files, today: date, *, password_needed: bool = True, min_password: int = 10) -> Checked:
+def check(form, files, today: date, *, password_needed: bool = True, min_password: int = 10,
+          downloads_ready: set[str] | frozenset = frozenset()) -> Checked:
     """Check a submitted application. Returns the values to save, the uploads and any errors (by field).
 
+    The path decides the questions: the vendor ones (address, the 2-hour drive, certificates, equipment, documents,
+    goals) for Vendor and Vendor + Associate Partner; the Associate Partner ones for Vendor + Associate Partner and
+    Associate Partner only.
     password_needed: the applicant isn't signed in, so the application makes (or signs in to) their account with
-    the password they chose; it's checked here and kept in `account_password`, never saved with the application."""
+    the password they chose; it's checked here and kept in `account_password`, never saved with the application.
+    downloads_ready: the documents applicants can download now (available_downloads()); the Handbook needs reading
+    and the Professional Responsibilities Agreement a signed copy only once they're there."""
     c = Checked()
     e = c.errors
     v = c.values
 
     # Your path
     v["path"] = form.get("path")
-    if v["path"] not in {p for p, _, _ in PATHS}:
-        e["path"] = "Choose Vendor or Vendor + Associate Partner."
+    if v["path"] not in PATH_CODES:
+        e["path"] = "Choose how you'd like to work with us."
+    vendor, associate = has_vendor(v["path"]), has_associate(v["path"])
 
     # About you
     for name, label in (("first_name", "your first name"), ("last_name", "your last name")):
@@ -241,11 +268,11 @@ def check(form, files, today: date, *, password_needed: bool = True, min_passwor
     if v["heard_from"] == "Referral" and not v["referred_by"]:
         e["referred_by"] = "Who referred you? We'd like to thank them."
 
-    # Where you'll teach from
-    v["address_line1"] = _clean(form, "address_line1")
-    if not v["address_line1"]:
+    # Where you'll teach from (vendor) / where your business is (Associate Partner only)
+    v["address_line1"] = _clean(form, "address_line1") if vendor else None
+    if vendor and not v["address_line1"]:
         e["address_line1"] = "Enter your street address."
-    v["address_line2"] = _clean(form, "address_line2") or None
+    v["address_line2"] = (_clean(form, "address_line2") or None) if vendor else None
     v["city"] = _clean(form, "city", 100)
     if not v["city"]:
         e["city"] = "Enter your city."
@@ -255,8 +282,8 @@ def check(form, files, today: date, *, password_needed: bool = True, min_passwor
     v["postal_code"] = _clean(form, "postal_code", 10)
     if not _ZIP.match(v["postal_code"]):
         e["postal_code"] = "Enter a 5-digit ZIP code."
-    v["will_drive_two_hours"] = _yes_no(form, "will_drive_two_hours")
-    if v["will_drive_two_hours"] is None:
+    v["will_drive_two_hours"] = _yes_no(form, "will_drive_two_hours") if vendor else None
+    if vendor and v["will_drive_two_hours"] is None:
         e["will_drive_two_hours"] = "Tell us whether you'll drive up to 2 hours to a class."
 
     # Certifications
@@ -274,6 +301,14 @@ def check(form, files, today: date, *, password_needed: bool = True, min_passwor
     v["red_cross_login_email"] = _clean(form, "red_cross_login_email", 200).lower() or None if arc else None
     if arc and not (v["red_cross_login_email"] and _EMAIL.match(v["red_cross_login_email"])):
         e["red_cross_login_email"] = "Enter the email you sign in to the Red Cross Learning Center with."
+    if associate:
+        aa.check_answers(form, v, e)
+    if not vendor:          # Associate Partner only: Gaven goes over the certificates on the call
+        v["video_watched"] = form.get("video_watched") == "1"
+        v["source_page"] = _clean(form, "source_page", 500) or None
+        if form.get("attest") != "yes":
+            e["attest"] = "Confirm that everything here is true and that we may verify it."
+        return c
     v["arc_2025_update"] = _yes_no(form, "arc_2025_update") if arc else None
     v["aha_2025_update"] = _yes_no(form, "aha_2025_update") if "AHA" in v["certifying_orgs"] else None
 
@@ -324,11 +359,18 @@ def check(form, files, today: date, *, password_needed: bool = True, min_passwor
     # Documents
     for name, (doc_type, label, required, images_only, limit) in DOC_SLOTS.items():
         got = _read_files(files, name, label, images_only, limit, e)
+        if doc_type == "responsibilities_agreement":
+            required = doc_type in downloads_ready
         if required and not got and name not in e:
-            e[name] = f"Attach your {label.lower()}." if doc_type != "equipment_photo" else \
-                "Attach one photo with all your equipment laid out together."
+            e[name] = {"equipment_photo": "Attach one photo with all your equipment laid out together.",
+                       "responsibilities_agreement": "Download the Professional Responsibilities Agreement, sign "
+                                                     "it and attach the signed copy."}.get(doc_type,
+                                                                                         f"Attach your {label.lower()}.")
         for fname, kind, data in got:
             c.uploads.append(Upload(name, doc_type, fname, kind, data))
+    v["handbook_read"] = form.get("handbook_read") == "yes"
+    if "instructor_handbook" in downloads_ready and not v["handbook_read"]:
+        e["handbook_read"] = "Download and read the Instructor Handbook, then tick this box."
 
     # Goals
     v["long_term_goal"] = _clean(form, "long_term_goal")
@@ -354,10 +396,48 @@ def _reference() -> str:
 
 
 def save(checked: Checked, client_ip: str | None, *, user_id: int | None = None, sign_in_link: bool = False) -> dict:
-    """Save a checked application and its uploads in one transaction, tied to the applicant's account (user_id).
-    Returns {id, public_id, reference, follow_token}. follow_token: a one-time link that signs the applicant in on
-    the booking site (for an application sent from a frame on another website, where the browser keeps no sign-in);
-    without an account, the link ties the application to whoever opens it and signs in."""
+    """Save a checked application in one transaction, tied to the applicant's account (user_id): the vendor
+    application and its uploads (vendor paths), and the Associate Partner application (Associate paths; with the
+    vendor one when both).
+
+    Returns {reference, follow_token, vendor: {id, public_id, reference} | None, associate: {...} | None};
+    reference is the vendor application's when there is one. follow_token: a one-time link that signs the
+    applicant in on the booking site (for an application sent from a frame on another website, where the browser
+    keeps no sign-in); without an account, the link ties the vendor application to whoever opens it and signs in."""
+    v = checked.values
+    vendor, associate = has_vendor(v["path"]), has_associate(v["path"])
+    for attempt in range(5):
+        try:
+            with db.transaction() as conn:
+                saved, follow = None, None
+                if vendor:
+                    saved = _insert_vendor(conn, checked, client_ip)
+                    if user_id:
+                        link_account(conn, saved["id"], user_id,
+                                     "The applicant's account, made or signed in to when they sent it.")
+                    if sign_in_link or not user_id:
+                        follow = new_follow_link(conn, saved["id"], hours=SIGN_IN_LINK_HOURS if user_id else None)
+                partner = None
+                if associate:
+                    partner = aa.insert(conn, v, user_id=user_id, vendor_application_id=saved["id"] if saved else None,
+                                        client_ip=client_ip, video_watched=v.get("video_watched", False),
+                                        sign_in_hours=SIGN_IN_LINK_HOURS if sign_in_link and user_id and not saved
+                                        else None)
+                    follow = follow or partner.pop("follow_token")
+                    partner.pop("follow_token", None)
+                    if user_id:
+                        _mark_intent(conn, user_id)
+            first = saved or partner
+            return {"id": first["id"], "public_id": first["public_id"], "reference": first["reference"],
+                    "follow_token": follow, "vendor": dict(saved) if saved else None, "associate": partner}
+        except IntegrityError as exc:
+            if "vendor_applications_reference_key" in str(exc.orig) and attempt < 4:
+                continue                          # two applications drew the same reference: draw again
+            raise
+    raise RuntimeError("unreachable")
+
+
+def _insert_vendor(conn, checked: Checked, client_ip: str | None) -> dict:
     v = checked.values
     row = {k: v[k] for k in (
         "path", "first_name", "last_name", "email", "phone", "heard_from", "referred_by", "address_line1",
@@ -365,43 +445,32 @@ def save(checked: Checked, client_ip: str | None, *, user_id: int | None = None,
         "certifying_orgs", "courses", "red_cross_login_email", "arc_2025_update", "aha_2025_update",
         "adult_manikins", "infant_manikins", "aed_trainers", "limb_trainers", "adult_bvms", "infant_bvms",
         "has_laptop_hdmi", "has_printer", "long_term_goal", "support_wanted", "background", "source_page")}
-    for attempt in range(5):
-        try:
-            with db.transaction() as conn:
-                saved = conn.execute(text("""
-                    INSERT INTO vendor_applications (
-                        reference, path, first_name, last_name, email, phone, heard_from, referred_by, address_line1,
-                        address_line2, city, state_code, postal_code, will_drive_two_hours, instructor_stage,
-                        certifying_orgs, courses, red_cross_login_email, arc_2025_update, aha_2025_update,
-                        adult_manikins, infant_manikins, aed_trainers, limb_trainers, adult_bvms, infant_bvms,
-                        has_laptop_hdmi, has_printer, long_term_goal, support_wanted, background, source_page,
-                        video_watched_at, attested_at, client_ip)
-                    VALUES (
-                        :reference, :path, :first_name, :last_name, :email, :phone, :heard_from, :referred_by,
-                        :address_line1, :address_line2, :city, :state_code, :postal_code, :will_drive_two_hours,
-                        :instructor_stage, :certifying_orgs, :courses, :red_cross_login_email, :arc_2025_update,
-                        :aha_2025_update, :adult_manikins, :infant_manikins, :aed_trainers, :limb_trainers,
-                        :adult_bvms, :infant_bvms, :has_laptop_hdmi, :has_printer, :long_term_goal, :support_wanted,
-                        :background, :source_page, CASE WHEN :video THEN now() END, now(), CAST(:ip AS inet))
-                    RETURNING id, public_id, reference
-                """), {**row, "reference": _reference(), "video": v["video_watched"], "ip": client_ip}).mappings().one()
-                for u in checked.uploads:
-                    add_document(conn, saved["id"], u)
-                conn.execute(text("""
-                    INSERT INTO vendor_application_events (vendor_application_id, kind, to_status)
-                    VALUES (:a, 'submitted', 'applied')
-                """), {"a": saved["id"]})
-                follow = None
-                if user_id:
-                    link_account(conn, saved["id"], user_id, "The applicant's account, made or signed in to when they sent it.")
-                if sign_in_link or not user_id:
-                    follow = new_follow_link(conn, saved["id"], hours=SIGN_IN_LINK_HOURS if user_id else None)
-            return {**dict(saved), "follow_token": follow}
-        except IntegrityError as exc:
-            if "vendor_applications_reference_key" in str(exc.orig) and attempt < 4:
-                continue                          # two applications drew the same reference: draw again
-            raise
-    raise RuntimeError("unreachable")
+    saved = conn.execute(text("""
+        INSERT INTO vendor_applications (
+            reference, path, first_name, last_name, email, phone, heard_from, referred_by, address_line1,
+            address_line2, city, state_code, postal_code, will_drive_two_hours, instructor_stage,
+            certifying_orgs, courses, red_cross_login_email, arc_2025_update, aha_2025_update,
+            adult_manikins, infant_manikins, aed_trainers, limb_trainers, adult_bvms, infant_bvms,
+            has_laptop_hdmi, has_printer, long_term_goal, support_wanted, background, source_page,
+            video_watched_at, attested_at, client_ip, handbook_read_at)
+        VALUES (
+            :reference, :path, :first_name, :last_name, :email, :phone, :heard_from, :referred_by,
+            :address_line1, :address_line2, :city, :state_code, :postal_code, :will_drive_two_hours,
+            :instructor_stage, :certifying_orgs, :courses, :red_cross_login_email, :arc_2025_update,
+            :aha_2025_update, :adult_manikins, :infant_manikins, :aed_trainers, :limb_trainers,
+            :adult_bvms, :infant_bvms, :has_laptop_hdmi, :has_printer, :long_term_goal, :support_wanted,
+            :background, :source_page, CASE WHEN :video THEN now() END, now(), CAST(:ip AS inet),
+            CASE WHEN :handbook THEN now() END)
+        RETURNING id, public_id, reference
+    """), {**row, "reference": _reference(), "video": v["video_watched"], "ip": client_ip,
+           "handbook": v.get("handbook_read", False)}).mappings().one()
+    for u in checked.uploads:
+        add_document(conn, saved["id"], u)
+    conn.execute(text("""
+        INSERT INTO vendor_application_events (vendor_application_id, kind, to_status)
+        VALUES (:a, 'submitted', 'applied')
+    """), {"a": saved["id"]})
+    return dict(saved)
 
 
 def add_document(conn, app_id: int, u: Upload, *, replaces: int | None = None) -> int:
@@ -464,15 +533,19 @@ def link_account(conn, app_id: int, user_id: int, how: str) -> None:
         UPDATE vendor_applications SET user_account_id = :u, follow_token_hash = NULL, follow_token_expires_at = NULL
          WHERE id = :a
     """), {"u": user_id, "a": app_id})
-    # Applying to teach is the account's sign-up intent (it grants nothing: roles come from an admin).
+    _mark_intent(conn, user_id)
+    conn.execute(text("""
+        INSERT INTO vendor_application_events (vendor_application_id, kind, note) VALUES (:a, 'account', :n)
+    """), {"a": app_id, "n": how})
+
+
+def _mark_intent(conn, user_id: int) -> None:
+    """Applying to teach is the account's sign-up intent (it grants nothing: roles come from an admin)."""
     conn.execute(text("""
         UPDATE user_accounts SET signup_intent = 'instructor' WHERE id = :u AND signup_intent IS DISTINCT FROM 'instructor'
           AND NOT EXISTS (SELECT 1 FROM user_roles WHERE user_account_id = :u AND revoked_at IS NULL
                           AND role_code NOT IN ('user', 'student'))
     """), {"u": user_id})
-    conn.execute(text("""
-        INSERT INTO vendor_application_events (vendor_application_id, kind, note) VALUES (:a, 'account', :n)
-    """), {"a": app_id, "n": how})
 
 
 def for_account(user) -> dict | None:
@@ -520,7 +593,8 @@ def is_demo_email(email: str | None) -> bool:
 
 
 def replace_demo(email: str, password: str | None) -> list[str]:
-    """Delete the earlier test applications for this test email (their documents and history go with them) and set
+    """Delete the earlier test applications for this test email (vendor and Associate Partner; their documents and
+    history go with them) and set
     the test account's password to the one just chosen. Returns the references deleted."""
     email = email.strip().lower()
     if not is_demo_email(email):
@@ -528,6 +602,9 @@ def replace_demo(email: str, password: str | None) -> list[str]:
     from werkzeug.security import generate_password_hash
     with db.transaction() as conn:
         gone = [r[0] for r in conn.execute(text("""
+            DELETE FROM associate_applications WHERE lower(email) = :e RETURNING reference
+        """), {"e": email})]
+        gone += [r[0] for r in conn.execute(text("""
             DELETE FROM vendor_applications WHERE lower(email) = :e RETURNING reference
         """), {"e": email})]
         if password:
@@ -556,3 +633,18 @@ def existing_application(email: str, user_id: int | None = None) -> dict | None:
 
 ALREADY_APPLIED = ("We already have an application from this email. Sign in with it to see where your application "
                    "stands, or contact Vendor Relations if something needs changing.")
+
+
+# --- The documents applicants download (W-9, Instructor Handbook, Professional Responsibilities Agreement) ---------
+# Each is a link (the W-9: the IRS's own, always the current revision) or a PDF uploaded on Recruiting settings.
+
+def downloads() -> list[dict]:
+    """[{code, label, link_url, file_name, size_bytes, updated_at, ready}] in order."""
+    rows = db.fetch_all("""
+        SELECT code, label, link_url, file_name, size_bytes, updated_at FROM vendor_form_downloads ORDER BY sort_order
+    """)
+    return [{**dict(r), "ready": bool(r["link_url"] or r["file_name"])} for r in rows]
+
+
+def available_downloads() -> set[str]:
+    return {d["code"] for d in downloads() if d["ready"]}

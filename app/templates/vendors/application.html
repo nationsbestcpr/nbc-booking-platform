@@ -178,6 +178,15 @@
   </dl>
 </section>
 
+<section class="panel" aria-labelledby="pre-title">
+  <h2 id="pre-title">Before the onboarding call</h2>
+  <dl class="answers">
+    <dt>Instructor Handbook</dt><dd>{% if a.handbook_read_at %}Read {{ a.handbook_read_at|office_time }}{% else %}<span class="status wait">Not confirmed yet</span>{% endif %}</dd>
+    <dt>Professional Responsibilities Agreement</dt><dd>{% set pra = docs|selectattr('doc_type', 'equalto', 'responsibilities_agreement')|rejectattr('replaced_at')|list %}{% if pra %}Signed copy: {{ check_labels[pra[0].check_status] }}{% else %}<span class="status wait">Not sent yet</span>{% endif %}</dd>
+    <dt>Associate Partner</dt><dd>{% if partner %}{% if can_see_partner %}<a href="{{ url_for('associates.application', app_id=partner.id) }}">{{ partner.reference }}</a>{% else %}{{ partner.reference }}{% endif %} · {{ partner_labels[partner.status] }}{% else %}Not applied{% endif %}</dd>
+  </dl>
+</section>
+
 <section class="panel" aria-labelledby="goal-title">
   <h2 id="goal-title">Goals and background</h2>
   <dl class="answers">

@@ -7,11 +7,15 @@ Public (no account needed):
   GET  /become-a-vendor/follow/<token> tie the application to the signed-in account (or make one first)
   GET  /become-a-vendor/demo-files/<name>  the test documents the "Fill with test data" buttons attach
                                       (test site and local only: app/demo_files/vendor)
+  GET  /become-a-vendor/downloads/<code>   the W-9, Instructor Handbook or Professional Responsibilities Agreement
 
 The applicant, signed in (their account follows the application):
   GET  /my/vendor-application                         status, what to do next, each document's result
   POST /my/vendor-application/documents/<doc>         upload a new file for a document that needs fixing
   POST /my/vendor-application/certificate             add a Red Cross instructor certificate (Bridge course)
+  POST /my/vendor-application/agreement               upload the signed Professional Responsibilities Agreement
+  POST /my/vendor-application/handbook                "I've read the Instructor Handbook"
+The Associate Partner application (its tab, and the staff pages) is app/blueprints/associates.py.
 
 These pages may be framed by the sites in VENDOR_FORM_FRAME_ANCESTORS (nationsbestcpr.com by default),
 and the form carries a signed token instead of the session's (app/security.py), so it works inside a
@@ -35,10 +39,12 @@ Admins (permission vendor_application.statuses):
   GET/POST /vendor-applications/statuses           the status list: built-in ones' messages, custom ones
 Admins (permission settings.manage):
   GET/POST /vendor-applications/settings           the intro video and the document checks' settings
+  POST /vendor-applications/settings/downloads/<code>  the documents applicants download (a PDF or a link)
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -51,6 +57,7 @@ from flask import (Blueprint, Response, abort, current_app, flash, jsonify, redi
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from .. import associate_applications as aa
 from .. import audit, auth, db
 from .. import vendor_applications as va
 from .. import vendor_checks as vc
@@ -106,7 +113,7 @@ def _embedded() -> bool:
 def allow_framing(resp: Response) -> Response:
     """The public pages may sit in a frame on the websites Recruiting settings lists (any website by default)."""
     if request.endpoint in ("vendors.apply", "vendors.apply_submit", "vendors.received", "vendors.demo_file",
-                            "vendors.email_check"):
+                            "vendors.email_check", "vendors.download"):
         sites = embed_sites()
         resp.headers["Content-Security-Policy"] = "frame-ancestors " + ("*" if sites == ["*"] else
                                                                         " ".join(["'self'", *sites]))
@@ -148,13 +155,19 @@ def demo_file(name: str):
 
 
 def _page(errors: dict | None = None, form: dict | None = None, status: int = 200):
+    user = auth.current_user()
+    form = form or {}
+    if not form and request.args.get("path") in va.PATH_CODES:
+        form = {"path": request.args["path"]}            # "Apply" from an account tab
     return render_template(
-        "vendors/apply.html", errors=errors or {}, form=form or {}, embed=_embedded(), video=_video(),
-        paths=va.PATHS, heard_from=va.HEARD_FROM, stages=va.STAGES, orgs=va.ORGS, courses=va.COURSES,
+        "vendors/apply.html", errors=errors or {}, form=form, embed=_embedded(), video=_video(),
+        paths=va.PATHS, heard_from=va.HEARD_FROM, downloads={d["code"]: d for d in va.downloads()},
+        business_status=aa.BUSINESS_STATUS, yearly_students=aa.YEARLY_STUDENTS, call_times=aa.CALL_TIMES, stages=va.STAGES, orgs=va.ORGS, courses=va.COURSES,
         cert_slots=va.CERT_SLOTS, goals=va.GOALS, support=va.SUPPORT, equipment=va.EQUIPMENT,
         doc_slots=va.DOC_SLOTS, states=va.US_STATES, contact=va.CONTACT, need_each=va.REQUIRED_EACH,
-        today=date.today().isoformat(), demo=demo_fill_on(), signed_in=auth.current_user(),
-        already=(va.existing_application("", auth.current_user().id) if auth.current_user() else None),
+        today=date.today().isoformat(), demo=demo_fill_on(), signed_in=user,
+        already=(va.existing_application("", user.id) if user else None),
+        already_associate=(aa.existing("", user.id) if user else None),
         email_check_url=url_for("vendors.email_check"), sign_in_url=url_for("account.sign_in", next="/my/vendor-application"),
         min_password=current_app.config["PASSWORD_MIN_LENGTH"],
         demo_files=url_for("vendors.demo_file", name="x")[:-1]), status
@@ -179,7 +192,8 @@ def apply_submit():
             redirect(url_for("vendors.received"))
     user = auth.current_user()
     checked = va.check(request.form, request.files, date.today(), password_needed=user is None,
-                       min_password=current_app.config["PASSWORD_MIN_LENGTH"])
+                       min_password=current_app.config["PASSWORD_MIN_LENGTH"],
+                       downloads_ready=va.available_downloads())
 
     def refuse(errors: dict):
         if wants_json:
@@ -195,8 +209,10 @@ def apply_submit():
         gone = va.replace_demo(v["email"], checked.account_password)
         if gone:
             current_app.logger.info("Test application(s) %s replaced", ", ".join(gone))
-    elif va.existing_application(v["email"], user.id if user else None):
-        return refuse({"email": va.ALREADY_APPLIED})
+    else:
+        clash = _already(v["email"], v["path"], user.id if user else None)
+        if clash:
+            return refuse({"email": clash})
     if user is not None:
         user_id = user.id
     else:
@@ -215,12 +231,18 @@ def apply_submit():
                                "or use a different email.")
                 return refuse({"password": message})
     embedded = _embedded()
-    saved = va.save(checked, request.remote_addr, user_id=user_id, sign_in_link=embedded)
-    current_app.logger.info("Vendor application %s received", saved["reference"])
+    try:
+        saved = va.save(checked, request.remote_addr, user_id=user_id, sign_in_link=embedded)
+    except aa.AlreadyApplied:
+        return refuse({"email": aa.ALREADY_APPLIED})
+    refs = [x["reference"] for x in (saved["vendor"], saved["associate"]) if x]
+    current_app.logger.info("Application(s) %s received", ", ".join(refs))
     if embedded:
-        done = url_for("vendors.received", ref=saved["reference"], t=saved["follow_token"], embed="1")
-    else:
+        done = url_for("vendors.received", ref=refs, t=saved["follow_token"], embed="1")
+    elif saved["vendor"]:
         done = url_for("vendors.my_application", sent=saved["reference"])
+    else:
+        done = url_for("associates.my_application", sent=saved["reference"])
     return jsonify({"ok": True, "redirect": done}) if wants_json else redirect(done)
 
 
@@ -233,14 +255,36 @@ def email_check():
         return jsonify({"exists": False})
     if demo_fill_on() and va.is_demo_email(email):
         return jsonify({"exists": False, "test_data": True})
-    return jsonify({"exists": va.existing_application(email) is not None})
+    vendor, associate = va.existing_application(email) is not None, aa.existing(email) is not None
+    path = request.args.get("path", "")
+    clash = (vendor and va.has_vendor(path)) or (associate and va.has_associate(path))
+    return jsonify({"exists": bool(clash), "vendor": vendor, "associate": associate,
+                    "message": _already(email, path) if clash else None})
+
+
+def _already(email: str, path: str, user_id: int | None = None) -> str | None:
+    """Why this email can't send this path again, or None. A vendor application (any status) blocks another vendor
+    one; an open Associate Partner application blocks another Associate one. The other track stays open."""
+    vendor = va.has_vendor(path) and va.existing_application(email, user_id)
+    associate = va.has_associate(path) and aa.existing(email, user_id)
+    if vendor and associate:
+        return ("We already have a vendor application and an Associate Partner application from this email. Sign in "
+                "with it to see where they stand.")
+    if vendor:
+        return va.ALREADY_APPLIED + (" To add the Associate Partner program, choose Associate Partner only."
+                                     if va.has_associate(path) else "")
+    if associate:
+        return aa.ALREADY_APPLIED + (" To add the vendor application, choose Vendor instructor."
+                                     if path == "vendor_associate" else "")
+    return None
 
 
 @bp.get("/become-a-vendor/received")
 def received():
-    ref = request.args.get("ref", "")
+    refs = [r for r in request.args.getlist("ref") if re.fullmatch(r"(VA|AP)-[A-Z0-9]{6}", r)][:2]
     token = request.args.get("t", "")
-    return render_template("vendors/received.html", ref=ref if re.fullmatch(r"VA-[A-Z0-9]{6}", ref) else None,
+    return render_template("vendors/received.html", refs=refs, vendor=[r for r in refs if r.startswith("VA-")],
+                           partner=[r for r in refs if r.startswith("AP-")],
                            follow=token if re.fullmatch(r"[\w-]{20,80}", token) else None,
                            embed=_embedded(), contact=va.CONTACT)
 
@@ -254,7 +298,18 @@ def follow(token: str):
     found = va.by_follow_token(token)
     user = auth.current_user()
     if found is None:
-        return render_template("vendors/follow.html", found=None, contact=va.CONTACT), 404
+        partner = aa.by_follow_token(token)           # an Associate Partner only application, sent from a frame
+        if partner is None or not partner["user_account_id"]:
+            return render_template("vendors/follow.html", found=None, contact=va.CONTACT), 404
+        with db.transaction() as conn:
+            aa.use_follow_token(conn, partner["id"])
+        if user is None or user.id != partner["user_account_id"]:
+            if user is not None:
+                auth.sign_out()
+            auth._start_session(partner["user_account_id"])
+        flash("You're signed in. This is where your application stands; sign in with your email and password "
+              "any time to check it.", "ok")
+        return redirect(url_for("associates.my_application"))
     if found["user_account_id"]:
         with db.transaction() as conn:
             va.use_follow_token(conn, found["id"])
@@ -280,13 +335,14 @@ def follow(token: str):
 
 APPLICANT_CAN_UPLOAD = ("checking", "waiting_on_applicant", "with_staff")
 
-# The applicant's journey (build spec: steps 2 to 6), shown on their page.
+# The applicant's journey (build spec: steps 2 to 6), shown on their page. The Professional Responsibilities
+# Agreement and the Handbook are done with the documents, before the onboarding call (Recruiting, Dec 2026).
 JOURNEY = [
     ("Application sent", "Your answers and documents are in."),
     ("Document checks", "We check each document automatically; Vendor Relations looks at anything unclear."),
-    ("Verified", "Every required document passed."),
-    ("Onboarding call", "A call with Vendor Relations to welcome you and answer questions."),
-    ("Agreement signed", "You sign the Vendor Agreement and the Handbook acknowledgment."),
+    ("Verified", "Every required document passed, including your W-9 and signed Professional Responsibilities "
+                 "Agreement."),
+    ("Onboarding call", "A call with Vendor Relations to welcome you and answer your questions."),
     ("Active", "After the Enrollware tutorial, you request open classes near you."),
 ]
 # status -> (journey step it's on, 0-based; what the applicant does next)
@@ -303,13 +359,14 @@ NEXT_STEPS = {
     "verified": (3, ["Vendor Relations will contact you to book your onboarding call.",
                      "Keep an eye on your email and phone (calls and texts come from 434-200-8442)."]),
     "call_booked": (3, ["Join your onboarding call at the time you booked.",
-                        "On the call you go over how classes work and sign the Vendor Agreement and Handbook "
-                        "acknowledgment."]),
-    "signed": (5, ["Complete the Enrollware tutorial we email you.",
+                        "On the call you go over how classes work and how you're paid. Bring your questions."]),
+    "signed": (4, ["Complete the Enrollware tutorial we email you.",
                    "Then your account opens for class requests."]),
-    "active": (6, ["You're all set: request open classes near you from your instructor portal."]),
+    "active": (5, ["You're all set: request open classes near you from your instructor portal."]),
 }
-STAGE_STEP = {"checking": 1, "waiting_on_applicant": 1, "with_staff": 1, "approved": 3, "active": 6, "closed": None}
+STAGE_STEP = {"checking": 1, "waiting_on_applicant": 1, "with_staff": 1, "approved": 3, "active": 5, "closed": None}
+# Before the onboarding call: what's left of the Handbook and the agreement (with the downloads ready).
+BEFORE_CALL_STAGES = ("checking", "waiting_on_applicant", "with_staff", "approved")
 APPLICANT_CHECK = {"received": "Being checked", "passed": "Accepted", "failed": "Please upload a new one",
                    "in_review": "Being reviewed by Vendor Relations"}
 
@@ -323,8 +380,10 @@ def my_application():
               "any time to see where it stands.", "ok")
         return redirect(url_for("vendors.my_application"))
     a = va.for_account(user)
+    tabs = _tabs(user)
+    downloads = va.downloads()
     if a is None:
-        return render_template("vendors/mine.html", a=None, contact=va.CONTACT)
+        return render_template("vendors/mine.html", a=None, contact=va.CONTACT, tabs=tabs, downloads=downloads)
     docs = db.fetch_all("""
         SELECT id, doc_type, cert_key, file_name, check_status, check_reason, created_at
           FROM vendor_application_documents
@@ -339,7 +398,22 @@ def my_application():
     if a["stage"] == "closed":
         step, todo = None, []
     counts = {k: sum(1 for d in docs if d["check_status"] == k) for k in ("passed", "failed", "in_review", "received")}
+    ready = {d["code"] for d in downloads if d["ready"]}
+    agreement = next((d for d in docs if d["doc_type"] == "responsibilities_agreement"), None)
+    before_call = a["stage"] in BEFORE_CALL_STAGES
+    owed = []                                     # what's left before the onboarding call
+    if before_call and "responsibilities_agreement" in ready and agreement is None:
+        owed.append("responsibilities_agreement")
+    if before_call and "instructor_handbook" in ready and not a["handbook_read_at"]:
+        owed.append("instructor_handbook")
+    if owed and step is not None:
+        todo = [*({"responsibilities_agreement": "Download the Professional Responsibilities Agreement below, sign "
+                                              "it and upload the signed copy.",
+                   "instructor_handbook": "Read the Instructor Handbook below and confirm you've read it."}[o]
+                  for o in owed),
+                *todo]
     return render_template("vendors/mine.html", a=a, docs=docs, messages=messages, contact=va.CONTACT,
+                           tabs=tabs, downloads=downloads, owed=owed, before_call=before_call,
                            journey=JOURNEY, step=step, todo=todo, counts=counts,
                            doc_labels=va.DOC_LABELS, cert_labels={k: l for k, _, l in va.CERT_SLOTS},
                            check_labels=APPLICANT_CHECK, can_upload=a["stage"] in APPLICANT_CAN_UPLOAD,
@@ -435,6 +509,87 @@ def my_certificate():
         """), {"a": a["id"], "d": new_id})
     flash("Thank you. Your Red Cross certificate is being checked.", "ok")
     return redirect(url_for("vendors.my_application"))
+
+
+def _before_call_application() -> dict:
+    a = va.for_account(auth.current_user())
+    if a is None:
+        abort(404)
+    if a["stage"] not in BEFORE_CALL_STAGES:
+        flash("This application is past its onboarding call. Contact Vendor Relations if something needs changing.",
+              "error")
+        abort(redirect(url_for("vendors.my_application")))
+    return a
+
+
+@bp.post("/my/vendor-application/agreement")
+@auth.login_required
+def my_agreement():
+    """The signed Professional Responsibilities Agreement (sent after applying, or the agreement wasn't up yet)."""
+    a = _before_call_application()
+    name, kind, data = _one_upload("file", "Professional Responsibilities Agreement")
+    with db.transaction() as conn:
+        conn.execute(text("SELECT 1 FROM vendor_applications WHERE id = :a FOR NO KEY UPDATE"), {"a": a["id"]})
+        old = conn.execute(text("""
+            SELECT id FROM vendor_application_documents
+             WHERE vendor_application_id = :a AND doc_type = 'responsibilities_agreement' AND replaced_at IS NULL
+        """), {"a": a["id"]}).scalar()
+        if old:
+            conn.execute(text("UPDATE vendor_application_documents SET replaced_at = now() WHERE id = :d"), {"d": old})
+        new_id = va.add_document(conn, a["id"], va.Upload("resubmission" if old else "agreement",
+                                                          "responsibilities_agreement", name, kind, data),
+                                 replaces=old)
+        conn.execute(text("""
+            INSERT INTO vendor_application_events (vendor_application_id, kind, document_id, note)
+            VALUES (:a, 'upload', :d, 'The applicant uploaded the signed Professional Responsibilities Agreement.')
+        """), {"a": a["id"], "d": new_id})
+    flash("Thank you. Your signed agreement is being checked.", "ok")
+    return redirect(url_for("vendors.my_application"))
+
+
+@bp.post("/my/vendor-application/handbook")
+@auth.login_required
+def my_handbook():
+    a = _before_call_application()
+    if request.form.get("handbook_read") != "yes":
+        flash("Tick the box to confirm you've read the Instructor Handbook.", "error")
+        return redirect(url_for("vendors.my_application"))
+    with db.transaction() as conn:
+        done = conn.execute(text("""
+            UPDATE vendor_applications SET handbook_read_at = now() WHERE id = :a AND handbook_read_at IS NULL
+        """), {"a": a["id"]}).rowcount
+        if done:
+            conn.execute(text("""
+                INSERT INTO vendor_application_events (vendor_application_id, kind, note)
+                VALUES (:a, 'upload', 'The applicant confirmed they read the Instructor Handbook.')
+            """), {"a": a["id"]})
+    flash("Thank you for reading the Instructor Handbook.", "ok")
+    return redirect(url_for("vendors.my_application"))
+
+
+def _tabs(user) -> list[dict]:
+    """The two application tabs on the account: each track is separate; either, both or neither."""
+    return [{"endpoint": "vendors.my_application", "label": "Vendor application",
+             "on": va.application_stage(user) is not None, "current": request.endpoint.startswith("vendors.")},
+            {"endpoint": "associates.my_application", "label": "Associate Partner application",
+             "on": aa.has_application(user), "current": request.endpoint.startswith("associates.")}]
+
+
+@bp.get("/become-a-vendor/downloads/<code>")
+def download(code: str):
+    """The W-9, the Instructor Handbook or the Professional Responsibilities Agreement: the link (the IRS's W-9) or
+    the PDF uploaded on Recruiting settings."""
+    row = db.fetch_one("SELECT label, link_url, file_name, data FROM vendor_form_downloads WHERE code = :c", c=code)
+    if row is None or not (row["link_url"] or row["data"]):
+        abort(404)
+    if row["link_url"]:
+        return redirect(row["link_url"])
+    safe = re.sub(r"[^\w.-]+", "_", row["file_name"])[:120] or "document.pdf"
+    resp = Response(bytes(row["data"]), mimetype="application/pdf")
+    resp.headers["Content-Disposition"] = f'attachment; filename="{safe}"'
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 # --- Staff -------------------------------------------------------------------------------------------------------
@@ -547,7 +702,14 @@ def application(app_id: int):
           "decision": next((e for e in events if e["kind"] == "status" and not e["actor"]), None),
           "jobs": jobs}
     user = auth.current_user()
+    partner = db.fetch_one("""
+        SELECT id, reference, status FROM associate_applications
+         WHERE vendor_application_id = :id OR lower(email) = lower(:e)
+         ORDER BY vendor_application_id = :id DESC NULLS LAST, submitted_at DESC LIMIT 1
+    """, id=app_id, e=a["email"])
     return render_template("vendors/application.html", a=a, docs=docs, events=events, ai=ai,
+                           partner=partner, partner_labels=aa.STATUS_LABELS,
+                           can_see_partner="associate_application.view" in user.permissions,
                            detail_keys=vc.DETAIL_KEYS,
                            statuses=statuses(active_only=True), stage_labels=STAGE_LABELS,
                            can_manage="vendor_application.manage" in user.permissions,
@@ -892,10 +1054,64 @@ def recruiting_settings():
                 flash("No change to save.", "ok")
             return redirect(url_for("vendors.recruiting_settings"))
         now = new
-    return render_template("vendors/settings.html", s=now, errors=errors, video=_video(),
+    return render_template("vendors/settings.html", s=now, errors=errors, video=_video(), downloads=va.downloads(),
                            embed_url=url_for("vendors.apply", embed="1", _external=True),
                            built_in=url_for("static", filename=BUILT_IN_VIDEO), form=request.form), \
         (400 if errors else 200)
+
+
+MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
+
+
+@bp.post("/vendor-applications/settings/downloads/<code>")
+@auth.permission_required("settings.manage")
+def download_edit(code: str):
+    """A document applicants download: upload a PDF, give a link instead, or take it down."""
+    row = db.fetch_one("SELECT code, label, link_url, file_name, sha256 FROM vendor_form_downloads WHERE code = :c",
+                       c=code)
+    if row is None:
+        abort(404)
+    action = request.form.get("action")
+    back = redirect(url_for("vendors.recruiting_settings") + "#downloads")
+    if action == "upload":
+        f = request.files.get("file")
+        data = f.read(MAX_DOWNLOAD_BYTES + 1) if f and f.filename else b""
+        if not data:
+            flash(f"Choose the {row['label']} PDF to upload.", "error")
+            return back
+        if len(data) > MAX_DOWNLOAD_BYTES or va.sniff(data) != "application/pdf":
+            flash(f"Upload the {row['label']} as a PDF of 20 MB or less.", "error")
+            return back
+        new = {"link_url": None, "file_name": (f.filename or "document.pdf")[-200:], "content_type": "application/pdf",
+               "size_bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(), "data": data}
+    elif action == "link":
+        link = request.form.get("link_url", "").strip()
+        if not re.fullmatch(r"https://[^\s]{4,500}", link):
+            flash("Use a full https:// link.", "error")
+            return back
+        new = {"link_url": link, "file_name": None, "content_type": None, "size_bytes": None, "sha256": None,
+               "data": None}
+    elif action == "clear":
+        new = {"link_url": None, "file_name": None, "content_type": None, "size_bytes": None, "sha256": None,
+               "data": None}
+    else:
+        abort(400)
+    user = auth.current_user()
+    with db.transaction() as conn:
+        conn.execute(text("""
+            UPDATE vendor_form_downloads SET link_url = :link_url, file_name = :file_name, content_type = :content_type,
+                   size_bytes = :size_bytes, sha256 = :sha256, data = :data, updated_by_user_id = :u
+             WHERE code = :c
+        """), {**new, "u": user.id, "c": code})
+        audit.record(conn, "vendor_form_download.update", "vendor_form_download", None,
+                     before={"code": code, "link_url": row["link_url"], "file_name": row["file_name"],
+                             "sha256": row["sha256"]},
+                     after={"code": code, "link_url": new["link_url"], "file_name": new["file_name"],
+                            "sha256": new["sha256"]})
+    flash({"upload": f"{row['label']} uploaded. Applicants can download it now.",
+           "link": f"{row['label']} now opens the link you gave.",
+           "clear": f"{row['label']} taken down. Applicants see “Coming soon” until you add it again."}[action], "ok")
+    return back
 
 
 # --- The status list (admins) ----------------------------------------------------------------------------------

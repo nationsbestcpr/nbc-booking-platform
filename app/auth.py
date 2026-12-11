@@ -337,10 +337,12 @@ def landing() -> str:
     user = current_user()
     if user and user.area not in ("console", "admin"):
         # A vendor applicant sees where their application stands first (until it's active or closed).
-        from . import vendor_applications
+        from . import associate_applications, vendor_applications
         if vendor_applications.application_stage(user) in ("checking", "waiting_on_applicant", "with_staff",
                                                            "approved"):
             return url_for("vendors.my_application")
+        if associate_applications.open_status(user):
+            return url_for("associates.my_application")
     if user and user.area in ("console", "admin", "instructor"):
         return url_for("me.dashboard")
     return url_for("public.home")

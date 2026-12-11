@@ -36,7 +36,7 @@ from .integrations import anthropic, outbox
 AUTO_STATUSES = ("applied", "needs_fix", "bridge_course", "manual_review")
 # Documents that decide the application (liability insurance is logged only, never blocks: build spec).
 BLOCKING_TYPES = ("resume", "drivers_license", "instructor_cert", "cert_update", "equipment_photo",
-                  "background_check", "w9")
+                  "background_check", "w9", "responsibilities_agreement")
 MAX_IMAGE_EDGE = 2576                    # Claude's long-edge limit; bigger photos are scaled down first
 
 ORG_NAMES = {"ARC": "American Red Cross", "AHA": "American Heart Association", "HSI": "Health & Safety Institute"}
@@ -142,6 +142,18 @@ SPECS: dict[str, dict] = {
             "name_filled": {"type": "boolean", "description": "Line 1 (name) is filled in."},
             "tin_filled": {"type": "boolean", "description": "An SSN or EIN is filled in (do not copy it)."},
             "signed": {"type": "boolean", "description": "Part II is signed."},
+            "signature_date": _DATE,
+        },
+    },
+    "responsibilities_agreement": {
+        "ask": "This should be Nation's Best CPR's Professional Responsibilities Agreement for instructors, signed by "
+               "the applicant. person_name is the instructor's printed or signed name.",
+        "fields": {
+            "is_nbc_agreement": {"type": "boolean",
+                                 "description": "Is it Nation's Best CPR's Professional Responsibilities Agreement "
+                                                "(or Professional Responsibility Agreement)?"},
+            "signed": {"type": "boolean", "description": "Is it signed by the instructor (handwritten, drawn or "
+                                                         "typed e-signature)?"},
             "signature_date": _DATE,
         },
     },
@@ -376,6 +388,14 @@ def judge(doc: dict, app: dict, f: dict, today: date, conf: dict) -> Result:
             return Result("failed", "Your W-9 is missing " + " and ".join(missing) + ". Upload a completed, "
                                     "signed W-9.")
         return name_rule(required=False) or Result("passed")
+
+    if t == "responsibilities_agreement":
+        if not f.get("is_nbc_agreement"):
+            return Result("failed", "This isn't our Professional Responsibilities Agreement. Download it from your "
+                                    "application page, sign it and upload the signed copy.")
+        if not f.get("signed"):
+            return Result("failed", "The agreement isn't signed yet. Sign it and upload the signed copy.")
+        return name_rule() or Result("passed")
 
     if t == "liability_insurance":
         if f.get("coverage") == "auto":

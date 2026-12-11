@@ -868,13 +868,10 @@ WITH a AS (
           4, 4, 4, 4, true, true, 'Subcontracting', 'Ten years of teaching.', now())
   RETURNING id)
 SELECT id FROM a;
-SELECT pg_temp.check((SELECT status = 'applied' AND associate_status = 'not_selected'
-                        FROM vendor_applications WHERE reference = 'VA-TEST01'),
-  'a new vendor application starts as applied, with no Associate application');
+SELECT pg_temp.check((SELECT status = 'applied' FROM vendor_applications WHERE reference = 'VA-TEST01'),
+  'a new vendor application starts as applied');
 SELECT pg_temp.expect_error($q$UPDATE vendor_applications SET red_cross_login_email = NULL WHERE reference = 'VA-TEST01'$q$,
   '23514', 'a Red Cross applicant gives their Red Cross login email');
-SELECT pg_temp.expect_error($q$UPDATE vendor_applications SET associate_status = 'application_sent' WHERE reference = 'VA-TEST01'$q$,
-  '23514', 'only a Vendor + Associate applicant has an Associate status');
 SELECT pg_temp.expect_error($q$UPDATE vendor_applications SET certifying_orgs = ARRAY['NSC'] WHERE reference = 'VA-TEST01'$q$,
   '23514', 'certifying organizations are ARC, AHA or HSI');
 SELECT pg_temp.expect_error($q$UPDATE vendor_applications SET adult_manikins = -1 WHERE reference = 'VA-TEST01'$q$,
@@ -947,6 +944,54 @@ SELECT pg_temp.check(user_has_permission((SELECT id FROM user_accounts WHERE ema
 -- 0017: the vendor form may be embedded on any website until admins narrow it.
 SELECT pg_temp.check((SELECT value #>> '{}' = '*' FROM app_settings WHERE key = 'vendor_form_embed_sites'),
   'the vendor form can be embedded on other websites by default');
+
+-- 0018: the Associate Partner application, the documents to download, the signed agreement.
+INSERT INTO associate_applications (reference, first_name, last_name, email, phone, city, state_code, postal_code,
+                                    instructor_stage, certifying_orgs, red_cross_login_email, business_name,
+                                    business_status, yearly_students, call_times, attested_at)
+VALUES ('AP-TEST01', 'Pat', 'Lee', 'pat@example.test', '(804) 555-0100', 'Richmond', 'VA', '23220', 'full_time',
+        ARRAY['ARC'], 'pat@example.test', 'Lee CPR LLC', 'running', '100_499', ARRAY['mornings'], now());
+SELECT pg_temp.check((SELECT status = 'applied' FROM associate_applications WHERE reference = 'AP-TEST01'),
+  'a new Associate Partner application starts as applied');
+SELECT pg_temp.expect_error($q$INSERT INTO associate_applications (reference, first_name, last_name, email, phone, city,
+                                 state_code, postal_code, instructor_stage, business_name, business_status,
+                                 yearly_students, attested_at)
+                               VALUES ('AP-TEST02', 'Pat', 'Lee', 'PAT@example.test', '(804) 555-0100', 'Richmond', 'VA',
+                                       '23220', 'full_time', 'Lee CPR LLC', 'running', '100_499', now())$q$,
+  '23505', 'one open Associate Partner application per email');
+SELECT pg_temp.expect_error($q$UPDATE associate_applications SET status = 'approved' WHERE reference = 'AP-TEST01'$q$,
+  '23514', 'Associate Partner statuses are a fixed list');
+SELECT pg_temp.expect_error($q$UPDATE associate_applications SET red_cross_login_email = NULL WHERE reference = 'AP-TEST01'$q$,
+  '23514', 'a Red Cross Associate applicant gives their Red Cross login email');
+SELECT pg_temp.expect_error($q$UPDATE associate_applications SET call_times = ARRAY['weekends'] WHERE reference = 'AP-TEST01'$q$,
+  '23514', 'call times are mornings, afternoons or evenings');
+UPDATE associate_applications SET status_changed_at = now() - interval '1 day' WHERE reference = 'AP-TEST01';
+UPDATE associate_applications SET status = 'call_booked' WHERE reference = 'AP-TEST01';
+SELECT pg_temp.check((SELECT status_changed_at > now() - interval '1 minute' FROM associate_applications
+                       WHERE reference = 'AP-TEST01'), 'an Associate status change records when it happened');
+SELECT pg_temp.expect_error($q$INSERT INTO associate_application_events (associate_application_id, kind, to_status, actor_user_id)
+                               SELECT id, 'status', 'requirements', (SELECT id FROM user_accounts WHERE email = 'ops@example.test')
+                                 FROM associate_applications WHERE reference = 'AP-TEST01'$q$,
+  '23514', 'an Associate status change made by staff carries a note');
+UPDATE associate_applications SET status = 'withdrawn' WHERE reference = 'AP-TEST01';
+INSERT INTO associate_applications (reference, first_name, last_name, email, phone, city, state_code, postal_code,
+                                    instructor_stage, business_name, business_status, yearly_students, attested_at)
+VALUES ('AP-TEST02', 'Pat', 'Lee', 'pat@example.test', '(804) 555-0100', 'Richmond', 'VA', '23220', 'full_time',
+        'Lee CPR LLC', 'running', '100_499', now());
+SELECT pg_temp.check(true, 'a closed Associate application doesn''t stop a new one');
+INSERT INTO vendor_application_documents (vendor_application_id, doc_type, file_name, content_type, size_bytes, sha256, data)
+SELECT id, 'responsibilities_agreement', 'pra.pdf', 'application/pdf', 3, repeat('b', 64), 'abc'::bytea FROM va15;
+SELECT pg_temp.check(true, 'the signed Professional Responsibilities Agreement is a document type');
+SELECT pg_temp.check((SELECT count(*) = 3 AND bool_and(data IS NULL) FROM vendor_form_downloads)
+                     AND (SELECT link_url LIKE 'https://www.irs.gov/%' FROM vendor_form_downloads WHERE code = 'w9'),
+  'the W-9, Handbook and agreement downloads exist; the W-9 is the IRS''s');
+SELECT pg_temp.expect_error($q$UPDATE vendor_form_downloads SET data = 'x'::bytea WHERE code = 'instructor_handbook'$q$,
+  '23514', 'an uploaded download has its file name, type, size and hash');
+SELECT pg_temp.expect_error($q$UPDATE vendor_form_downloads SET file_name = 'w9.pdf', content_type = 'application/pdf',
+                                 size_bytes = 1, sha256 = repeat('c', 64), data = 'x'::bytea WHERE code = 'w9'$q$,
+  '23514', 'a download is a link or a file, not both');
+SELECT pg_temp.check(user_has_permission((SELECT id FROM user_accounts WHERE email = 'ops@example.test'), 'associate_application.manage'),
+  'operations manages Associate Partner applications');
 
 \echo 'All schema checks passed.'
 ROLLBACK;

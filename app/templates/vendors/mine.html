@@ -5,11 +5,13 @@
 {% block heading %}Your <span class="accent">application</span>{% endblock %}
 {% block subhead %}{% if a %}<p>Reference <span class="num">{{ a.reference }}</span> · sent {{ a.submitted_at|office_time }}</p>{% endif %}{% endblock %}
 {% block panel %}
+{% include "vendors/_app_tabs.html" %}
 {% if a is none %}
 <section class="panel">
-  <h2>No application linked to this account</h2>
-  <p>If you applied, open the "Follow my application" link from the page you saw after sending it, then sign in with this account. If you sign in with Google or Microsoft using the email you applied with, your application shows here by itself.</p>
-  <p><a class="pill" href="{{ url_for('vendors.apply') }}">Apply to be a vendor instructor <span class="arrow" aria-hidden="true">→</span></a></p>
+  <h2>No vendor application on this account</h2>
+  <p>Vendor instructors teach Nation's Best CPR classes near them as independent (1099) contractors. This is separate from the Associate Partner program: you can do one, the other, or both.</p>
+  <p><a class="pill" href="{{ url_for('vendors.apply', path='vendor') }}">Apply to be a vendor instructor <span class="arrow" aria-hidden="true">→</span></a></p>
+  <p class="small muted">Already applied? Open the "Track my application" link from the page you saw after sending it, then sign in with this account. If you sign in with Google or Microsoft using the email you applied with, your application shows here by itself.</p>
   <p class="muted small">Questions? Vendor Relations: {{ contact.phone }} (call or text) · <a href="mailto:{{ contact.email }}">{{ contact.email }}</a> · {{ contact.hours }}.</p>
 </section>
 {% else %}
@@ -50,6 +52,42 @@
   <ul class="list">{% for m in messages %}
     <li><span>{{ m.note }}<br><span class="meta num">{{ m.created_at|office_time }}</span></span></li>
   {% endfor %}</ul>
+</section>
+{% endif %}
+
+{% if before_call %}
+<section class="panel" id="before-call" aria-labelledby="before-title">
+  <h2 id="before-title">Before your onboarding call</h2>
+  <p class="muted">Read and sign these before your call. Most questions (like how you're paid) are answered in them.</p>
+  <ul class="vdownloads">
+  {% set signed = docs|selectattr('doc_type', 'equalto', 'responsibilities_agreement')|list %}
+  {% for d in downloads %}
+    <li class="vdownload{% if d.code in owed %} owed{% endif %}">
+      <div class="vdl-head">
+        <span><strong>{{ d.label }}</strong><br><span class="small muted">
+          {% if d.code == 'w9' %}Fill in, sign and upload with your documents.
+          {% elif d.code == 'instructor_handbook' %}{% if a.handbook_read_at %}Read on {{ a.handbook_read_at|office_time }}.{% else %}Read it, then confirm below.{% endif %}
+          {% else %}{% if signed %}Signed copy sent: {{ check_labels[signed[0].check_status]|lower }}.{% else %}Sign it and upload the signed copy below.{% endif %}{% endif %}</span></span>
+        {% if d.ready %}<a class="pill light-border small-pill" href="{{ url_for('vendors.download', code=d.code) }}" target="_blank" rel="noopener">Download PDF<span class="sr-only">: {{ d.label }} (opens in a new tab)</span></a>
+        {% else %}<span class="status wait">Coming soon</span>{% endif %}
+      </div>
+      {% if d.code == 'instructor_handbook' and d.ready and not a.handbook_read_at %}
+      <form method="post" action="{{ url_for('vendors.my_handbook') }}" class="vfix-form inline">
+        {{ csrf_input() }}
+        <label class="check"><input type="checkbox" name="handbook_read" value="yes" required> <span>I've read the Instructor Handbook and will follow it.</span></label>
+        <button class="pill" type="submit">Confirm <span class="arrow" aria-hidden="true">→</span></button>
+      </form>
+      {% elif d.code == 'responsibilities_agreement' and d.code in owed %}
+      <form method="post" enctype="multipart/form-data" action="{{ url_for('vendors.my_agreement') }}" class="vfix-form">
+        {{ csrf_input() }}
+        <div class="field"><label for="pra-file">Signed agreement (PDF or photo, up to 10 MB)</label>
+          <input type="file" id="pra-file" name="file" accept="application/pdf,image/*" required></div>
+        <button class="pill" type="submit">Upload the signed agreement <span class="arrow" aria-hidden="true">→</span></button>
+      </form>
+      {% endif %}
+    </li>
+  {% endfor %}
+  </ul>
 </section>
 {% endif %}
 

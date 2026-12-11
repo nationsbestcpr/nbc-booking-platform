@@ -1784,8 +1784,6 @@ CREATE TABLE vendor_applications (
   reference               text NOT NULL UNIQUE,                 -- shown to the applicant, e.g. VA-7K3M9Q
   status                  text NOT NULL DEFAULT 'applied',
   path                    text NOT NULL CHECK (path IN ('vendor', 'vendor_associate')),
-  associate_status        text NOT NULL DEFAULT 'not_selected' CHECK (associate_status IN (
-                            'not_selected', 'application_sent', 'application_submitted', 'active')),
   -- About you
   first_name              text NOT NULL CHECK (length(trim(first_name)) > 0),
   last_name               text NOT NULL CHECK (length(trim(last_name)) > 0),
@@ -1839,10 +1837,9 @@ CREATE TABLE vendor_applications (
   follow_token_expires_at timestamptz,
   date_of_birth           date,                        -- read from the driver's license (build spec)
   checks_done_at          timestamptz,                 -- when every current document had been checked
+  handbook_read_at        timestamptz,                 -- "I've read the Instructor Handbook" (0018)
   CONSTRAINT vendor_applications_red_cross_login CHECK (
     NOT ('ARC' = ANY (certifying_orgs)) OR red_cross_login_email IS NOT NULL),
-  CONSTRAINT vendor_applications_associate_path CHECK (
-    path = 'vendor_associate' OR associate_status = 'not_selected'),
   CONSTRAINT vendor_applications_status_fkey FOREIGN KEY (status) REFERENCES vendor_application_statuses (code),
   CONSTRAINT vendor_applications_follow_token CHECK ((follow_token_hash IS NULL) = (follow_token_expires_at IS NULL))
 );
@@ -1877,7 +1874,8 @@ CREATE TABLE vendor_application_documents (
   vendor_application_id   bigint NOT NULL REFERENCES vendor_applications (id) ON DELETE CASCADE,
   doc_type                text NOT NULL CHECK (doc_type IN (
                             'resume', 'drivers_license', 'instructor_cert', 'cert_update', 'equipment_photo',
-                            'background_check', 'w9', 'liability_insurance')),
+                            'background_check', 'w9', 'liability_insurance',
+                            'responsibilities_agreement')),   -- the signed Professional Responsibilities Agreement
   cert_key                text CHECK (cert_key ~ '^(arc|aha|hsi)_[a-z0-9_]+$'),   -- which certificate, e.g. arc_fa_cpr_aed
   stated_expires_on       date,                                  -- the expiry date the applicant typed
   file_name               text NOT NULL,
@@ -1933,6 +1931,122 @@ CREATE TABLE vendor_application_events (
 );
 CREATE INDEX vendor_application_events_app_idx ON vendor_application_events (vendor_application_id, created_at);
 COMMENT ON TABLE vendor_application_events IS '[LEDGER] What happened to each vendor application: status changes (with the staff note), check results, document decisions, uploads and notes.';
+
+-- The Associate Partner application (0018): its own track, run by the Associate Partner program. Sent from the same
+-- form as the vendor application (vendor_application_id: the one sent with it), alone, or later from the account
+-- page: application -> call with Gaven -> requirements -> forwarded to the American Red Cross -> Red Cross agreement
+-- -> finalized.
+CREATE TABLE associate_applications (
+  id                      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  public_id               uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+  reference               text NOT NULL UNIQUE CHECK (reference ~ '^AP-[A-Z0-9]{6}$'),   -- shown to the applicant
+  status                  text NOT NULL DEFAULT 'applied' CHECK (status IN (
+                            'applied',              -- sent; Gaven calls next
+                            'call_booked',          -- the call with Gaven is booked
+                            'requirements',         -- after the call: the applicant completes the requirements
+                            'forwarded',            -- sent to the American Red Cross, who contact the applicant
+                            'red_cross_signed',     -- the Red Cross Associate agreement is signed; we finalize
+                            'active',               -- an Associate Partner
+                            'not_approved',         -- closed: not moving forward
+                            'withdrawn')),          -- closed: the applicant withdrew
+  vendor_application_id   bigint REFERENCES vendor_applications (id) ON DELETE SET NULL,
+  user_account_id         bigint REFERENCES user_accounts (id),
+  -- About them (a copy of what they typed: an Associate-only applicant has no vendor application)
+  first_name              text NOT NULL CHECK (length(trim(first_name)) > 0),
+  last_name               text NOT NULL CHECK (length(trim(last_name)) > 0),
+  email                   text NOT NULL CHECK (email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
+  phone                   text NOT NULL CHECK (length(regexp_replace(phone, '\D', '', 'g')) >= 10),
+  heard_from              text,
+  referred_by             text,
+  city                    text NOT NULL,
+  state_code              text NOT NULL CHECK (state_code ~ '^[A-Z]{2}$'),
+  postal_code             text NOT NULL,
+  -- Their instructor certifications (Red Cross: pathway 1; AHA or HSI: the Bridge course first)
+  instructor_stage        text NOT NULL CHECK (instructor_stage IN (
+                            'not_certified', 'part_time_years', 'newer_part_time', 'full_time')),
+  certifying_orgs         text[] NOT NULL DEFAULT '{}' CHECK (certifying_orgs <@ ARRAY['ARC', 'AHA', 'HSI']),
+  courses                 text[] NOT NULL DEFAULT '{}',
+  red_cross_login_email   text,
+  -- Their business
+  business_name           text NOT NULL CHECK (length(trim(business_name)) > 0),
+  business_website        text,
+  business_status         text NOT NULL CHECK (business_status IN ('running', 'starting')),
+  yearly_students         text NOT NULL CHECK (yearly_students IN ('under_100', '100_499', '500_1999', '2000_plus')),
+  call_times              text[] NOT NULL DEFAULT '{}' CHECK (call_times <@ ARRAY['mornings', 'afternoons', 'evenings']),
+  questions               text,                                -- anything they want Gaven to know
+  -- How they got here
+  video_watched_at        timestamptz,
+  attested_at             timestamptz NOT NULL,
+  source_page             text,
+  client_ip               inet,
+  follow_token_hash       bytea,                               -- the one-time sign-in link after sending from a frame
+  follow_token_expires_at timestamptz,
+  submitted_at            timestamptz NOT NULL DEFAULT now(),
+  status_changed_at       timestamptz NOT NULL DEFAULT now(),
+  created_at              timestamptz NOT NULL DEFAULT now(),
+  updated_at              timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT associate_applications_red_cross_login CHECK (
+    NOT ('ARC' = ANY (certifying_orgs)) OR red_cross_login_email IS NOT NULL),
+  CONSTRAINT associate_applications_follow_token CHECK ((follow_token_hash IS NULL) = (follow_token_expires_at IS NULL))
+);
+-- One open Associate Partner application per email.
+CREATE UNIQUE INDEX associate_applications_one_open ON associate_applications (lower(email))
+  WHERE status NOT IN ('not_approved', 'withdrawn');
+CREATE UNIQUE INDEX associate_applications_follow_token_key ON associate_applications (follow_token_hash)
+  WHERE follow_token_hash IS NOT NULL;
+CREATE INDEX associate_applications_account_idx ON associate_applications (user_account_id)
+  WHERE user_account_id IS NOT NULL;
+CREATE INDEX associate_applications_vendor_idx ON associate_applications (vendor_application_id)
+  WHERE vendor_application_id IS NOT NULL;
+
+CREATE FUNCTION trg_associate_application_status() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.status IS DISTINCT FROM OLD.status THEN
+    NEW.status_changed_at := now();
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER associate_applications_status BEFORE UPDATE OF status ON associate_applications
+  FOR EACH ROW EXECUTE FUNCTION trg_associate_application_status();
+
+-- Every status change (staff ones with a note) and note.
+CREATE TABLE associate_application_events (
+  id                        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  associate_application_id  bigint NOT NULL REFERENCES associate_applications (id) ON DELETE CASCADE,
+  kind                      text NOT NULL CHECK (kind IN ('submitted', 'status', 'note', 'account')),
+  from_status               text,
+  to_status                 text,
+  note                      text,
+  for_applicant             boolean NOT NULL DEFAULT false,      -- shown on the applicant's page
+  actor_user_id             bigint REFERENCES user_accounts (id), -- NULL: the applicant, or the system
+  created_at                timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT associate_application_events_status CHECK (kind <> 'status' OR to_status IS NOT NULL),
+  CONSTRAINT associate_application_events_staff_note CHECK (
+    kind NOT IN ('status', 'note') OR actor_user_id IS NULL OR length(btrim(coalesce(note, ''))) > 0)
+);
+CREATE INDEX associate_application_events_app_idx ON associate_application_events (associate_application_id, created_at);
+COMMENT ON TABLE associate_application_events IS '[LEDGER] What happened to each Associate Partner application: status changes (with the staff note) and notes.';
+
+-- The documents vendor applicants download before their onboarding call (0018): a link, or a PDF uploaded on
+-- Recruiting settings.
+CREATE TABLE vendor_form_downloads (
+  code                    text PRIMARY KEY CHECK (code IN ('w9', 'instructor_handbook', 'responsibilities_agreement')),
+  label                   text NOT NULL CHECK (length(btrim(label)) > 0),
+  sort_order              integer NOT NULL DEFAULT 100,
+  link_url                text CHECK (link_url ~ '^https://'),
+  file_name               text,
+  content_type            text CHECK (content_type = 'application/pdf'),
+  size_bytes              integer CHECK (size_bytes > 0 AND size_bytes <= 20971520),
+  sha256                  text CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  data                    bytea,
+  updated_by_user_id      bigint REFERENCES user_accounts (id),
+  created_at              timestamptz NOT NULL DEFAULT now(),
+  updated_at              timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT vendor_form_downloads_file CHECK (
+    (data IS NULL) = (file_name IS NULL) AND (data IS NULL) = (content_type IS NULL)
+    AND (data IS NULL) = (size_bytes IS NULL) AND (data IS NULL) = (sha256 IS NULL)),
+  CONSTRAINT vendor_form_downloads_one_source CHECK (data IS NULL OR link_url IS NULL)
+);
 
 -- =============================================================================
 -- 10. CONSENT AND NOTES

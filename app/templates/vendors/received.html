@@ -5,24 +5,37 @@
 <div class="wrap vdone">
   <span class="eyebrow">Application received</span>
   <h1 class="title">Thank you for <span class="accent">applying</span></h1>
-  {% if ref %}<p>Your reference: <span class="ref num">{{ ref }}</span></p>{% endif %}
+  {% if vendor %}<p>Vendor application: <span class="ref num">{{ vendor[0] }}</span></p>{% endif %}
+  {% if partner %}<p>Associate Partner application: <span class="ref num">{{ partner[0] }}</span></p>{% endif %}
   {% if follow %}
   <div class="panel follow-box">
     <h2>Your account is ready</h2>
-    <p>Your application is on your NBC account. Open it to see where it stands; you're signed in when it opens. After that, sign in any time with your email and the password you chose.</p>
-    <p><a class="pill" href="{{ url_for('vendors.follow', token=follow) }}" target="_top">Track my application <span class="arrow" aria-hidden="true">→</span></a></p>
+    <p>Your application{{ 's are' if refs|length > 1 else ' is' }} on your NBC account{% if refs|length > 1 %}, each on its own tab{% endif %}. Open it to see where {{ 'they stand' if refs|length > 1 else 'it stands' }}; you're signed in when it opens. After that, sign in any time with your email and the password you chose.</p>
+    <p><a class="pill" href="{{ url_for('vendors.follow', token=follow) }}" target="_top">Track my application{{ 's' if refs|length > 1 }} <span class="arrow" aria-hidden="true">→</span></a></p>
     <p class="small muted">The button works once, for 2 hours.</p>
   </div>
   {% endif %}
+  {% if vendor or not partner %}
   <div class="panel">
-    <h2>What happens next</h2>
+    <h2>{{ 'Your vendor application: what happens next' if partner else 'What happens next' }}</h2>
     <ol>
       <li>We check your documents automatically, usually within a few minutes. If one needs fixing, your account shows which one and why, and you upload a new one there.</li>
-      <li>Once everything checks out, Vendor Relations contacts you to book your onboarding call.</li>
-      <li>On the call, you sign the vendor agreement and handbook acknowledgment. Then you get your welcome email, the scheduling tutorial and access to open classes.</li>
+      <li>Once everything checks out, Vendor Relations contacts you to book your onboarding call. Your W-9, Professional Responsibilities Agreement and Handbook are already done by then.</li>
+      <li>After the call: your welcome email, the scheduling tutorial and access to open classes.</li>
     </ol>
   </div>
-  <p class="muted">Questions? Vendor Relations: <a href="tel:+1{{ contact.phone|replace('-', '') }}">{{ contact.phone }}</a> (call or text) · <a href="mailto:{{ contact.email }}">{{ contact.email }}</a> · {{ contact.hours }}.</p>
+  {% endif %}
+  {% if partner %}
+  <div class="panel">
+    <h2>{{ 'Your Associate Partner application: what happens next' if vendor else 'What happens next' }}</h2>
+    <ol>
+      <li>Gaven calls you to go over the program, its benefits and the requirements, and helps you complete them.</li>
+      <li>We forward your information to the American Red Cross. They contact you directly to complete your Associate agreement.</li>
+      <li>We finalize your setup, and you're an Associate Partner.</li>
+    </ol>
+  </div>
+  {% endif %}
+  <p class="muted">Questions? <a href="tel:+1{{ contact.phone|replace('-', '') }}">{{ contact.phone }}</a> (call or text) · <a href="mailto:{{ contact.email }}">{{ contact.email }}</a> · {{ contact.hours }}.</p>
 </div>
 <script>
   (function () { if (window.parent !== window) { try {

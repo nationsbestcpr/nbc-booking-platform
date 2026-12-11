@@ -1,0 +1,53 @@
+{% extends "dash/layout.html" %}
+{% block title %}Associate Partner applications{% endblock %}
+{% block head_meta %}<link rel="stylesheet" href="{{ url_for('static', filename='vendor-apply.css') }}">{% endblock %}
+{% block eyebrow %}Recruiting{% endblock %}
+{% block heading %}Associate Partner <span class="accent">Applications</span>{% endblock %}
+{% block subhead %}<p>Applications to the Associate Partner program, latest change first: sent alone, with a vendor application, or later from the applicant's account. Its own track: application, call with Gaven, requirements, forwarded to the Red Cross, Red Cross agreement, finalized.</p>{% endblock %}
+{% block panel %}
+<div class="stats">
+  <div class="stat"><strong class="num">{{ counts.values()|sum }}</strong><span>Applications</span></div>
+  <div class="stat"><strong class="num">{{ counts.get('applied', 0) }}</strong><span>To call</span></div>
+  <div class="stat"><strong class="num">{{ counts.get('call_booked', 0) + counts.get('requirements', 0) }}</strong><span>Call booked or requirements</span></div>
+  <div class="stat"><strong class="num">{{ counts.get('forwarded', 0) + counts.get('red_cross_signed', 0) }}</strong><span>With the Red Cross</span></div>
+  <div class="stat"><strong class="num">{{ counts.get('active', 0) }}</strong><span>Active</span></div>
+</div>
+
+<section class="panel" aria-labelledby="list-title">
+  <div class="panel-head"><h2 id="list-title">Applications</h2>
+    <form method="get" class="inline-search" role="search">
+      {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+      <div class="field"><label class="sr-only" for="q">Search</label>
+        <input type="search" id="q" name="q" value="{{ q }}" placeholder="Name, email, business or AP- reference"></div>
+    </form>
+  </div>
+  <nav class="status-tabs" aria-label="By status">
+    <a href="{{ url_for('associates.applications', q=q or None) }}"{% if not status %} aria-current="page"{% endif %}>All</a>
+    {% for code, s in statuses.items() %}
+    <a href="{{ url_for('associates.applications', status=code, q=q or None) }}"{% if status == code %} aria-current="page"{% endif %}{% if not counts.get(code) %} class="empty-tab"{% endif %}>{{ s[0] }} <span class="num">{{ counts.get(code, 0) }}</span></a>
+    {% endfor %}
+  </nav>
+  {% if rows %}
+  <div class="scroll-x"><table class="table">
+    <thead><tr><th>Applicant</th><th>Reference</th><th>Business</th><th>Location</th><th>Certified through</th><th>Call</th><th>Vendor too?</th><th>Status</th><th>Changed</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td><a href="{{ url_for('associates.application', app_id=r.id) }}">{{ r.first_name }} {{ r.last_name }}</a><br><span class="small muted">{{ r.email }} · {{ r.phone }}</span></td>
+        <td class="num">{{ r.reference }}</td>
+        <td>{{ r.business_name }}</td>
+        <td>{{ r.city }}, {{ r.state_code }}</td>
+        <td>{{ r.certifying_orgs|join(', ') if r.certifying_orgs else 'Not certified yet' }}</td>
+        <td class="small">{% for t in r.call_times %}{{ call_times[t] }}{{ ', ' if not loop.last }}{% endfor %}</td>
+        <td class="num small">{{ r.vendor_reference or '—' }}</td>
+        <td><span class="status {{ 'ok' if r.status == 'active' else 'off' if r.status in ('not_approved', 'withdrawn') else 'wait' }}">{{ statuses[r.status][0] }}</span></td>
+        <td class="num small">{{ r.status_changed_at|office_time }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="empty">No Associate Partner applications{% if status or q %} match{% endif %} yet.</div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -12,7 +12,7 @@
 .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 
 /* Stepper */
-.stepper { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; }
+.stepper { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
 .stepper li { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; font-size: 0.75rem; font-weight: 600; color: var(--muted); cursor: default; }
 .stepper .dot { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--mist); color: var(--muted); border: 2px solid var(--line); font-size: 0.875rem; transition: background .2s, color .2s, border-color .2s; }
 .stepper li.done { color: var(--navy); cursor: pointer; }
@@ -281,3 +281,39 @@ details.reading .answers { margin-top: 6px; }
 .ai-log tr.replaced td { opacity: 0.6; }
 .ai-verdict { margin: 8px 0 0; }
 .ai-facts { margin: 8px 0; }
+
+/* ---- Three ways to work with us (0018) ---- */
+html.js .vstep.skipped { display: none !important; }
+.stepper li[hidden] { display: none; }
+.ways { display: flex; flex-direction: column; gap: 10px; }
+.way-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.way { border: 1px solid var(--line); border-radius: var(--radius-card); padding: 16px 18px; background: var(--mist); display: flex; flex-direction: column; gap: 8px; }
+.way h4 { color: var(--navy); font-size: 1.05rem; margin: 0; }
+.way p, .way ul { margin: 0; }
+.way-both { background: var(--white); border-style: dashed; }
+.way-steps { border-top: 1px solid var(--line); padding-top: 8px; margin-top: auto !important; }
+@media (max-width: 760px) { .way-cards { grid-template-columns: 1fr; } }
+.choice-tiles.big.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 760px) { .choice-tiles.big.three { grid-template-columns: 1fr; } }
+
+/* Documents to download */
+.vdownloads-box { border: 1px solid var(--line); border-radius: var(--radius-card); padding: 16px 18px; background: var(--mist); display: flex; flex-direction: column; gap: 8px; }
+.vdownloads-box h3, .vdownloads-box p { margin: 0; }
+.vdownloads { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.vdownload { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: var(--white); display: flex; flex-direction: column; gap: 10px; }
+.vdownload.owed { border-color: var(--red); box-shadow: 0 0 0 3px rgba(193, 18, 31, 0.08); }
+.vdl-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.small-pill { padding: 7px 16px !important; font-size: 0.875rem !important; min-height: 0 !important; }
+.handbook-check { align-items: flex-start; }
+.vfix-form.inline { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 12px; }
+.dl-forms { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.inline-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.inline-form input[type=url] { min-width: 260px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; }
+
+/* The two application tabs on the account */
+.app-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+.app-tab { padding: 10px 18px; border-radius: 999px; border: 1px solid var(--line); background: var(--white); color: var(--navy); font-weight: 600; text-decoration: none; }
+.app-tab:hover { border-color: var(--navy); }
+.app-tab.current { background: var(--red); border-color: var(--red); color: var(--white); }
+.app-tab-note { font-weight: 400; font-size: 0.8125rem; opacity: 0.8; }
+.ap-account-form { display: flex; flex-direction: column; gap: 16px; margin-top: 8px; }
