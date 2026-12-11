@@ -41,7 +41,7 @@ GOOD = {
                                            issue_date="2025-01-10", expiration_date=FUTURE),
     "2025 update": reading(organization="ARC", shows_2025_update=True, completion_date="2025-06-01"),
     "Background check": reading(provider="SentryLink", report_date=date.today().isoformat(),
-                                includes_sex_offender_registry_search=True, result="clear", registry_listing=False,
+                                includes_sex_offender_registry_search=True, outcome="clear", registry_listing=False,
                                 sexual_or_violent_offense_last_7_years=False, other_findings=False),
     "W-9": reading(is_irs_w9=True, name_filled=True, tin_filled=True, signed=True, signature_date="2026-12-01"),
     "Equipment photo": reading(person_name=None, equipment_out_of_bags=True, adult_manikins=4, infant_manikins=4,

@@ -129,7 +129,7 @@ SPECS: dict[str, dict] = {
             "includes_sex_offender_registry_search": {
                 "type": ["boolean", "null"],
                 "description": "Does the report include a national sex offender registry search? Null if unclear."},
-            "result": {"type": "string", "enum": ["clear", "findings", "unclear"],
+            "outcome": {"type": "string", "enum": ["clear", "findings", "unclear"],
                        "description": "clear: no records reported; findings: anything reported; unclear."},
             "registry_listing": {"type": "boolean", "description": "Is the person listed on a sex offender registry?"},
             "sexual_or_violent_offense_last_7_years": {
@@ -384,7 +384,7 @@ def judge(doc: dict, app: dict, f: dict, today: date, conf: dict) -> Result:
             return Result("in_review", "Claude couldn't find the report date.")
         if f.get("includes_sex_offender_registry_search") is None:
             return Result("in_review", "Claude couldn't tell whether the registry search is included.")
-        if f.get("result") == "clear" and not f.get("other_findings"):
+        if f.get("outcome", f.get("result")) == "clear" and not f.get("other_findings"):
             return Result("passed")
         return Result("in_review", "The report lists findings that need a decision. " + notes)
 
@@ -562,7 +562,7 @@ def summary(doc_type: str, f: dict | None) -> str:
                         g("completion_date") and f"completed {g('completion_date')}"],
         "drivers_license": [g("person_name"), g("side") and f"{g('side')} side", g("issuing_state"), exp],
         "background_check": [g("person_name"), g("provider"), g("report_date") and f"dated {g('report_date')}",
-                             g("result") and f"result: {g('result')}",
+                             g("outcome") and f"outcome: {g('outcome')}",
                              f"registry search: {_yn(f.get('includes_sex_offender_registry_search'))}"],
         "w9": [g("person_name"), f"IRS W-9: {_yn(f.get('is_irs_w9'))}", f"TIN filled: {_yn(f.get('tin_filled'))}",
                f"signed: {_yn(f.get('signed'))}"],
