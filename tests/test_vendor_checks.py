@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import json as _json
 import re
 import uuid
 from datetime import date, timedelta
@@ -49,7 +50,7 @@ GOOD = {
 
 
 class FakeClaude:
-    """Answers the Messages API with a forced record_reading tool call."""
+    """Answers the Messages API with structured output (the reading as JSON in a text block)."""
 
     def __init__(self, overrides: dict | None = None):
         self.readings = {**GOOD, **(overrides or {})}
@@ -57,15 +58,17 @@ class FakeClaude:
 
     def __call__(self, method, url, headers=None, params=None, json=None, data=None, timeout=None):
         assert url == "https://api.anthropic.com/v1/messages" and headers["x-api-key"] == "test-key"
-        assert json["tool_choice"] == {"type": "tool", "name": "record_reading"}
+        assert "tool_choice" not in json and "tools" not in json
+        fmt = json["output_config"]["format"]
+        assert fmt["type"] == "json_schema" and fmt["schema"]["additionalProperties"] is False
+        assert all(k not in v for v in fmt["schema"]["properties"].values() for k in ("minimum", "maximum", "maxLength"))
         ask = next(b["text"] for b in json["messages"][0]["content"] if b["type"] == "text")
         uploaded_as = ask.split("\n", 1)[0].removeprefix("Uploaded as: ")
         self.calls.append({"as": uploaded_as, "blocks": [b["type"] for b in json["messages"][0]["content"]]})
         key = max((k for k in self.readings if uploaded_as.startswith(k)), key=len)
-        return _Response({"model": "claude-sonnet-5-5", "stop_reason": "tool_use",
+        return _Response({"model": "claude-sonnet-5-5", "stop_reason": "end_turn",
                           "usage": {"input_tokens": 1500, "output_tokens": 120},
-                          "content": [{"type": "tool_use", "id": "t1", "name": "record_reading",
-                                       "input": self.readings[key]}]})
+                          "content": [{"type": "text", "text": _json.dumps(self.readings[key])}]})
 
 
 class _Response:
@@ -601,3 +604,24 @@ def test_customer_service_cant_see_the_recruiting_pages(client, sign_in):
     sign_in("cs@example.test")
     assert client.get("/vendor-applications/tracker").status_code == 403
     assert client.get("/vendor-applications/ai-checks").status_code == 403
+
+
+# --- The request Claude gets (structured outputs, 12/11) -----------------------------------------------------------
+
+def test_the_schema_is_sent_the_way_structured_outputs_take_it():
+    from app.integrations.anthropic import strict_schema
+    s = strict_schema(vc.schema_for("equipment_photo"))
+    assert s["additionalProperties"] is False and set(s["required"]) == set(s["properties"])
+    conf = s["properties"]["confidence"]
+    assert "minimum" not in conf and "maximum" not in conf and "minimum 0" in conf["description"]
+    assert "maxLength" not in s["properties"]["notes"]
+
+
+def test_a_refusal_or_a_cut_off_answer_is_an_error_not_a_reading(monkeypatch):
+    from app.integrations import anthropic
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    for stop in ("refusal", "max_tokens"):
+        monkeypatch.setattr(http, "transport", lambda *a, **k: _Response(
+            {"model": "m", "stop_reason": stop, "content": [{"type": "text", "text": "{"}]}))
+        with pytest.raises(http.IntegrationError):
+            anthropic.read(system="s", content=[{"type": "text", "text": "x"}], schema=vc.schema_for("resume"))
