@@ -25,7 +25,7 @@ kept on the applicant's device, so a reload doesn't lose them.
 |---|---|
 | Step | Paths | Asks |
 |---|---|---|
-| 1 Welcome | all | The intro video, watched to the end, then **Ways to work with us**: the three paths explained side by side *before* anyone chooses. The video is the NBC video that ships with the app (`app/static/video/nbc-vendor-intro.mp4`, 2:13, with a poster and English captions; currently the Associate Program explainer, used until the all-paths video is edited), or a YouTube, Vimeo or .mp4 link set on **Recruiting → Recruiting settings** (`vendor_intro_video_url`). What to have ready, per path. |
+| 1 Welcome | all | The intro video, watched to the end, then **Ways to work with us**: the three paths explained side by side *before* anyone chooses. The video is the NBC video that ships with the app (`app/static/video/nbc-vendor-intro.mp4`: *Instructor Paths V4*, 2:53, with a poster and English captions; it explains the vendor path, the Associate Partner path and doing both, and ends on "Choose your path on the next step"), or a YouTube, Vimeo or .mp4 link set on **Recruiting → Recruiting settings** (`vendor_intro_video_url`). What to have ready, per path. |
 | 2 Your path | all | Vendor instructor, Vendor + Associate Partner, or Associate Partner only |
 | 3 About you | all | Name, email, mobile, password, how they heard about us (and who referred them) |
 | 4 Location | all | Vendor: street address (for the 2-hour drive check) and will they drive up to 2 hours with no extra pay. Associate Partner only: city, state and ZIP |
