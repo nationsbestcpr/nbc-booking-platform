@@ -32,7 +32,7 @@
   </nav>
   {% if rows %}
   <div class="scroll-x"><table class="table">
-    <thead><tr><th>Applicant</th><th>Reference</th><th>Path</th><th>Location</th><th>Certified through</th><th>Documents</th><th>Status</th><th>Changed</th></tr></thead>
+    <thead><tr><th>Applicant</th><th>Reference</th><th>Path</th><th>Location</th><th>Certified through</th><th>Document checks</th><th>Status</th><th>Changed</th></tr></thead>
     <tbody>
     {% for r in rows %}
       <tr>
@@ -41,7 +41,16 @@
         <td>{{ paths[r.path] }}</td>
         <td>{{ r.city }}, {{ r.state_code }}</td>
         <td>{{ r.certifying_orgs|join(', ') if r.certifying_orgs else stages[r.instructor_stage] }}</td>
-        <td class="num">{{ r.docs }}{% if r.flagged %} <span class="status wait" title="For review">{{ r.flagged }} to review</span>{% endif %}{% if r.unchecked %} <span class="small muted">{{ r.unchecked }} unchecked</span>{% endif %}</td>
+        <td class="ai-cell">
+          <span class="t-docs">
+            {% if r.passed %}<span class="d ok" title="Passed">{{ r.passed }} ✓</span>{% endif %}
+            {% if r.failed %}<span class="d bad" title="Needs a new upload">{{ r.failed }} ✗</span>{% endif %}
+            {% if r.flagged %}<span class="d wait" title="For review">{{ r.flagged }} ?</span>{% endif %}
+            {% if r.unchecked %}<span class="d off" title="Waiting for the check">{{ r.unchecked }} …</span>{% endif %}
+          </span>
+          {% if r.problems %}<br><span class="small">{{ r.problems|join(', ') }}</span>{% endif %}
+          {% if r.last_checked %}<br><span class="small muted">checked {{ r.last_checked|office_time }}</span>{% elif r.docs %}<br><span class="small muted">not checked yet</span>{% endif %}
+        </td>
         <td><span class="status {{ {'approved': 'ok', 'active': 'ok', 'closed': 'off', 'waiting_on_applicant': 'bad'}.get(r.stage, 'wait') }}">{{ r.status_label }}</span></td>
         <td class="num small">{{ r.status_changed_at|office_time }}</td>
       </tr>

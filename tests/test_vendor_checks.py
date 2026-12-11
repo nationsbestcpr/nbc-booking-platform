@@ -625,3 +625,31 @@ def test_a_refusal_or_a_cut_off_answer_is_an_error_not_a_reading(monkeypatch):
             {"model": "m", "stop_reason": stop, "content": [{"type": "text", "text": "{"}]}))
         with pytest.raises(http.IntegrationError):
             anthropic.read(system="s", content=[{"type": "text", "text": "x"}], schema=vc.schema_for("resume"))
+
+
+# --- What staff see of the checks (12/11) ----------------------------------------------------------------------------
+
+def test_a_sample_copy_fails_for_a_real_applicant_but_not_for_the_test_applicant():
+    f = reading(side="front", expiration_date=FUTURE, marked_sample=True)
+    real = vc.judge({"doc_type": "drivers_license", "cert_key": None}, {**APP, "email": "morgan@example.test"}, f, date.today(), CONF)
+    assert real.status == "failed" and "sample or test copy" in real.reason
+    demo = vc.judge({"doc_type": "drivers_license", "cert_key": None},
+                    {"first_name": "Morgan", "last_name": "Hale", "email": "jordan.ellis.demo@example.com"}, f, date.today(), CONF)
+    assert demo.status == "passed"
+
+
+def test_each_reading_has_a_one_line_summary():
+    line = vc.summary("instructor_cert", GOOD["Instructor certificate (Red Cross"])
+    assert "Morgan Hale" in line and "Red Cross" in line and "instructor" in line and f"expires {FUTURE}" in line
+    assert "4 adult" in vc.summary("equipment_photo", GOOD["Equipment photo"])
+    assert vc.summary("w9", None) == ""
+
+
+def test_staff_see_each_documents_result_and_reading_without_opening_it(client, app, dbq, claude, sign_in):
+    a, docs, _, _ = apply_and_check(client, app, dbq, claude, {"W-9": reading(is_irs_w9=True, name_filled=True, tin_filled=False, signed=True)})
+    sign_in("ops@example.test")
+    page = client.get(f"/vendor-applications/{a['id']}").get_data(as_text=True)
+    assert 'class="table check-table"' in page and "Read:</strong> Morgan Hale" in page
+    assert "missing your SSN or EIN" in page
+    listing = client.get("/vendor-applications").get_data(as_text=True)
+    assert "Document checks" in listing and "✗" in listing and "W-9" in listing

@@ -71,7 +71,22 @@
     {% if ai.last %}<li><span>Last check {{ ai.last|office_time }} · {{ ai.models|join(', ') }} · {{ '{:,}'.format(ai.tokens) }} tokens · {{ '%.1f'|format(ai.seconds) }} s in all{% if ai.cost is not none %} · about ${{ '%.2f'|format(ai.cost) }}{% endif %}</span></li>{% endif %}
     {% for j in ai.jobs %}<li><span><span class="status {{ 'bad' if j.status == 'dead' else 'wait' }}">{{ {'pending': 'Waiting', 'running': 'Running', 'failed': 'Will try again', 'dead': 'Stopped'}[j.status] }}</span> {{ doc_labels.get(j.doc_type, j.doc_type) }}{% if j.last_error %}: {{ j.last_error }}{% endif %}{% if j.status in ('pending', 'failed') %} · next try {{ j.run_after|office_time }}{% endif %}</span></li>{% endfor %}
   </ul>
-  <p class="small muted">Each document below shows what Claude read and why the rules decided as they did. <a href="{{ url_for('vendors.ai_report') }}">All checks</a></p>
+  {% set current = docs|rejectattr('replaced_at')|list %}
+  <div class="scroll-x"><table class="table check-table">
+    <thead><tr><th>Document</th><th>Result</th><th>Sure</th><th>What Claude read</th></tr></thead>
+    <tbody>
+    {% for d in current %}{% set f = d.check_details or {} %}
+      <tr>
+        <td><a href="#doc-{{ d.id }}">{{ doc_labels[d.doc_type] }}</a>{% if cert_labels.get(d.cert_key) %}<br><span class="small muted">{{ cert_labels[d.cert_key] }}</span>{% endif %}</td>
+        <td><span class="status {{ 'ok' if d.check_status == 'passed' else 'bad' if d.check_status == 'failed' else 'wait' }}">{{ check_labels[d.check_status] }}</span>
+          <br><span class="small muted">{% if d.decided_by %}by {{ d.decided_by }}{% elif d.checked_at %}by Claude{% else %}waiting{% endif %}</span></td>
+        <td class="num">{% if f.confidence is defined and f.confidence is not none %}{{ (f.confidence * 100)|round|int }}%{% else %}—{% endif %}</td>
+        <td class="small">{{ d.summary or '—' }}{% if d.check_reason %}<br><span class="{{ 'bad-text' if d.check_status == 'failed' else 'muted' }}">{{ d.check_reason }}</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <p class="small muted">Each document below has the full reading. <a href="{{ url_for('vendors.ai_report') }}">All checks</a></p>
   {% else %}
   <p class="muted">No document has been read yet.{% if not checks_on %} Automatic checks are off until ANTHROPIC_API_KEY is set.{% endif %}</p>
   {% endif %}
@@ -84,7 +99,7 @@
   {% for d in docs %}
     {% set href = url_for('vendors.document', app_id=a.id, doc_id=d.id) %}
     {% set f = d.check_details or {} %}
-    <li class="vdoc vdoc-{{ d.check_status }}{% if d.replaced_at %} replaced{% endif %}">
+    <li class="vdoc vdoc-{{ d.check_status }}{% if d.replaced_at %} replaced{% endif %}" id="doc-{{ d.id }}">
       <div class="vdoc-row">
         {% if d.content_type in ('image/jpeg', 'image/png', 'image/webp') %}<a href="{{ href }}" target="_blank" rel="noopener"><img class="doc-thumb" src="{{ href }}" alt="" loading="lazy"></a>{% else %}<span class="doc-thumb doc-pdf" aria-hidden="true">PDF</span>{% endif %}
         <div class="vdoc-main">
@@ -100,8 +115,9 @@
         </div>
       </div>
       {% if d.check_reason %}<p class="vdoc-reason{% if d.check_status != 'failed' %} review{% endif %}">{{ d.check_reason }}</p>{% endif %}
+      {% if d.summary %}<p class="small reading-line"><strong>Read:</strong> {{ d.summary }}</p>{% endif %}
       {% if f %}
-      <details class="reading"><summary class="small">What Claude read{% if f.confidence is not none %} ({{ (f.confidence * 100)|round|int }}% sure){% endif %}</summary>
+      <details class="reading"{% if d.check_status != 'passed' and not d.replaced_at %} open{% endif %}><summary class="small">Everything Claude read{% if f.confidence is not none %} ({{ (f.confidence * 100)|round|int }}% sure){% endif %}</summary>
         <p class="small ai-verdict">
           {% if d.claude_result %}Claude's result: <strong>{{ check_labels[d.claude_result] }}</strong>{% if d.decided_by and d.claude_result != d.check_status %} · changed by {{ d.decided_by }} to {{ check_labels[d.check_status] }}{% endif %}.{% endif %}
           {% if f.confidence is not none %} Confidence {{ (f.confidence * 100)|round|int }}%{% if f.threshold %} (needs {{ (f.threshold * 100)|round|int }}%{% if f.confidence < f.threshold %}: too low, so it went to review{% endif %}){% endif %}.{% endif %}

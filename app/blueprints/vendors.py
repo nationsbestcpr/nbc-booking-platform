@@ -623,8 +623,13 @@ def applications():
                a.email, a.city, a.state_code, a.instructor_stage, a.certifying_orgs, a.submitted_at,
                a.status_changed_at,
                count(d.id) FILTER (WHERE d.replaced_at IS NULL) AS docs,
+               count(d.id) FILTER (WHERE d.replaced_at IS NULL AND d.check_status = 'passed') AS passed,
+               count(d.id) FILTER (WHERE d.replaced_at IS NULL AND d.check_status = 'failed') AS failed,
                count(d.id) FILTER (WHERE d.replaced_at IS NULL AND d.check_status = 'in_review') AS flagged,
-               count(d.id) FILTER (WHERE d.replaced_at IS NULL AND d.check_status = 'received') AS unchecked
+               count(d.id) FILTER (WHERE d.replaced_at IS NULL AND d.check_status = 'received') AS unchecked,
+               max(d.checked_at) AS last_checked,
+               string_agg(CASE WHEN d.replaced_at IS NULL AND d.check_status IN ('failed', 'in_review')
+                               THEN d.doc_type END, ',') AS problem_types
           FROM vendor_applications a
           JOIN vendor_application_statuses s ON s.code = a.status
           LEFT JOIN vendor_application_documents d ON d.vendor_application_id = a.id
@@ -638,6 +643,8 @@ def applications():
     counts = {r["status"]: r["n"] for r in db.fetch_all(
         "SELECT status, count(*) AS n FROM vendor_applications GROUP BY status")}
     tabs = [s for s in statuses() if s["active"] or counts.get(s["code"])]
+    for r in rows:
+        r["problems"] = sorted({va.DOC_LABELS.get(t, t) for t in (r["problem_types"] or "").split(",") if t})
     return render_template("vendors/applications.html", rows=rows, counts=counts, status=status, q=q, tabs=tabs,
                            stages=dict(va.STAGES), paths={p: l for p, l, _ in va.PATHS},
                            checks_on=anthropic.configured(),
@@ -681,6 +688,7 @@ def application(app_id: int):
         f = d["check_details"] or {}
         d["claude_result"] = f.get("result") or (d["check_status"] if f.get("model") and not d["decided_by"] else None)
         d["cost"] = vc.cost(f)
+        d["summary"] = vc.summary(d["doc_type"], d["check_details"])
     costs = [d["cost"] for d in read if d["cost"] is not None]
     jobs = db.fetch_all("""
         SELECT j.status, j.attempts, j.last_error, j.run_after, d.doc_type

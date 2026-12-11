@@ -317,3 +317,9 @@ html.js .vstep.skipped { display: none !important; }
 .app-tab.current { background: var(--red); border-color: var(--red); color: var(--white); }
 .app-tab-note { font-weight: 400; font-size: 0.8125rem; opacity: 0.8; }
 .ap-account-form { display: flex; flex-direction: column; gap: 16px; margin-top: 8px; }
+
+/* Document check results on staff pages */
+.check-table td { vertical-align: top; }
+.check-table .bad-text, .bad-text { color: var(--red); }
+.reading-line { margin: 6px 0 0; color: var(--ink); }
+.ai-cell .t-docs { display: inline-flex; gap: 6px; flex-wrap: wrap; }

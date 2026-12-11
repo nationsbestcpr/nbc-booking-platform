@@ -62,7 +62,11 @@ def settings() -> dict:
 _COMMON = {
     "readable": {"type": "boolean", "description": "Can the document be read clearly enough to answer?"},
     "is_expected_document": {"type": "boolean",
-                             "description": "Is this the kind of document asked for (see the instructions)?"},
+                             "description": "Is this the kind of document asked for (see the instructions)? Judge the "
+                                            "kind only: a sample, specimen or test copy of that kind still counts "
+                                            "(report the marking in marked_sample)."},
+    "marked_sample": {"type": "boolean",
+                      "description": "Is the document marked as a sample, specimen, test, void or 'not valid' copy?"},
     "document_kind": {"type": "string", "description": "What the document actually is, in a few words."},
     "person_name": {"type": ["string", "null"],
                     "description": "The full name of the person the document is about, as printed. Null if none."},
@@ -283,6 +287,11 @@ def judge(doc: dict, app: dict, f: dict, today: date, conf: dict) -> Result:
     if not f.get("readable"):
         return Result("failed", "We couldn't read this file. Upload a clearer photo or scan.") if sure else \
             Result("in_review", "Claude couldn't read it clearly. " + notes)
+    if f.get("marked_sample") and not va.is_demo_email(app.get("email")):
+        # a specimen is never an applicant's own document; the test applicant's documents are all marked as tests
+        return Result("failed", f"This looks like a sample or test copy, not your own {label.lower()}. Upload your "
+                                f"{label.lower()}.") if sure else \
+            Result("in_review", "Claude thinks this is marked as a sample or test copy. " + notes)
     if not f.get("is_expected_document"):
         kind = (f.get("document_kind") or "something else").strip()
         if sure:
@@ -493,7 +502,7 @@ def run_check(job: dict) -> None:
     doc_id = job["entity_id"]
     doc = db.fetch_one("""
         SELECT d.id, d.vendor_application_id, d.doc_type, d.cert_key, d.content_type, d.data, d.replaced_at,
-               d.decided_by_user_id, a.first_name, a.last_name
+               d.decided_by_user_id, a.first_name, a.last_name, a.email
           FROM vendor_application_documents d JOIN vendor_applications a ON a.id = d.vendor_application_id
          WHERE d.id = :d
     """, d=doc_id)
@@ -534,6 +543,40 @@ def run_check(job: dict) -> None:
         """), {"a": doc["vendor_application_id"], "d": doc_id,
                "n": f"{label}: {CHECK_LABELS[result.status].lower()}" + (f". {result.reason}" if result.reason else "")})
         settle(conn, doc["vendor_application_id"])
+
+
+def _yn(v) -> str:
+    return "yes" if v is True else "no" if v is False else "?"
+
+
+def summary(doc_type: str, f: dict | None) -> str:
+    """One line of what Claude read, for staff lists (never ID, license, tax or case numbers: they aren't read)."""
+    if not f:
+        return ""
+    g = lambda k: f.get(k) if f.get(k) not in (None, "", "unknown") else None
+    org = {"ARC": "Red Cross", "AHA": "AHA", "HSI": "HSI"}.get(g("organization") or "", g("organization"))
+    exp = f"expires {g('expiration_date')}" if g("expiration_date") else None
+    parts = {
+        "instructor_cert": [g("person_name"), org, (g("level") or "").replace("_", " ") or None, g("course"), exp],
+        "cert_update": [g("person_name"), org, "2025 update " + ("shown" if f.get("shows_2025_update") else "not shown"),
+                        g("completion_date") and f"completed {g('completion_date')}"],
+        "drivers_license": [g("person_name"), g("side") and f"{g('side')} side", g("issuing_state"), exp],
+        "background_check": [g("person_name"), g("provider"), g("report_date") and f"dated {g('report_date')}",
+                             g("result") and f"result: {g('result')}",
+                             f"registry search: {_yn(f.get('includes_sex_offender_registry_search'))}"],
+        "w9": [g("person_name"), f"IRS W-9: {_yn(f.get('is_irs_w9'))}", f"TIN filled: {_yn(f.get('tin_filled'))}",
+               f"signed: {_yn(f.get('signed'))}"],
+        "liability_insurance": [g("person_name"), (g("coverage") or "").replace("_", " ") or None, exp],
+        "equipment_photo": [f"{f.get('adult_manikins', '?')} adult, {f.get('infant_manikins', '?')} infant manikins",
+                            f"{f.get('aed_trainers', '?')} AED trainers", f"{f.get('limb_trainers', '?')} limb trainers",
+                            "out of bags" if f.get("equipment_out_of_bags") else "in bags"],
+        "responsibilities_agreement": [g("person_name"), f"our agreement: {_yn(f.get('is_nbc_agreement'))}",
+                                       f"signed: {_yn(f.get('signed'))}", g("signature_date")],
+        "resume": [g("person_name"), g("document_kind")],
+    }.get(doc_type, [g("person_name"), g("document_kind")])
+    if f.get("marked_sample"):
+        parts.append("marked as a sample/test copy")
+    return " · ".join(str(p) for p in parts if p)
 
 
 # Estimated price per million tokens (input, output) in US dollars, by model family (platform.claude.com, Dec 2026).
