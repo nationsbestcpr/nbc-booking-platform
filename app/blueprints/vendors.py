@@ -98,10 +98,13 @@ def _video() -> dict | None:
     chosen = _video_from(db.fetch_value("SELECT value #>> '{}' FROM app_settings WHERE key = 'vendor_intro_video_url'"))
     if chosen:
         return chosen
-    if (Path(current_app.static_folder) / BUILT_IN_VIDEO).is_file():
-        return {"kind": "file", "src": url_for("static", filename=BUILT_IN_VIDEO),
-                "poster": url_for("static", filename="video/nbc-vendor-intro.jpg"),
-                "captions": url_for("static", filename="video/nbc-vendor-intro.vtt")}
+    path = Path(current_app.static_folder) / BUILT_IN_VIDEO
+    if path.is_file():
+        # ?v= changes with the file, so a browser never keeps showing a video that was replaced
+        v = str(int(path.stat().st_size))
+        return {"kind": "file", "src": url_for("static", filename=BUILT_IN_VIDEO, v=v),
+                "poster": url_for("static", filename="video/nbc-vendor-intro.jpg", v=v),
+                "captions": url_for("static", filename="video/nbc-vendor-intro.vtt", v=v)}
     return None
 
 

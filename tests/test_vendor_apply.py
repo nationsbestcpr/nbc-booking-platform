@@ -236,7 +236,8 @@ def test_the_intro_video_setting_becomes_an_embedded_player(app, client):
 def test_without_a_link_the_nbc_video_plays_with_captions(client):
     html = client.get("/become-a-vendor").get_data(as_text=True)
     assert 'data-video="file"' in html and "/static/video/nbc-vendor-intro.mp4" in html
-    assert 'poster="/static/video/nbc-vendor-intro.jpg"' in html and 'kind="captions"' in html
+    assert 'poster="/static/video/nbc-vendor-intro.jpg?v=' in html and 'kind="captions"' in html
+    assert re.search(r'src="/static/video/nbc-vendor-intro\.mp4\?v=\d+"', html)      # changes with the file
     assert client.get("/static/video/nbc-vendor-intro.vtt").get_data(as_text=True).startswith("WEBVTT")
 
 
