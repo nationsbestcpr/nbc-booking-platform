@@ -81,6 +81,16 @@ AREAS: dict[str, tuple[str, str, list[tuple[str, list[Item]]]]] = {
         ]),
         _MY_ACCOUNT,
     ]),
+    # A new instructor applicant's temporary account (app/applicant_access.py): its applications and password only.
+    "applicant": ("Your application", "vendors.my_application", [
+        ("Your applications", [
+            ("vendors.my_application", "Vendor application", ()),
+            ("associates.my_application", "Associate Partner application", ()),
+        ]),
+        ("Account", [
+            ("me.settings", "Password", ()),
+        ]),
+    ]),
     "student": ("My account", "me.home", [
         ("My classes", [
             ("me.home", "Dashboard", ()),
@@ -120,7 +130,16 @@ def fallback_open(user: auth.CurrentUser) -> bool:
 TEST_SITE_ONLY = {"admin.test_data"}          # never in the live site's sidebar
 
 
+def area_of(user: auth.CurrentUser) -> str:
+    """The account's area; an applicant's temporary account has its own small one until it's validated."""
+    from . import applicant_access
+    return "applicant" if applicant_access.limited(user) else user.area
+
+
 def home_endpoint(user: auth.CurrentUser) -> str:
+    if area_of(user) == "applicant":
+        from . import applicant_access
+        return applicant_access.state(user)["endpoint"]
     return AREAS[user.area][1]
 
 
@@ -133,7 +152,7 @@ def nav_for(user: auth.CurrentUser) -> list[dict]:
     current = request.endpoint or ""
     live = current_app.config["APP_ENV"] == "production"
     sections = []
-    for label, items in AREAS[user.area][2]:
+    for label, items in AREAS[area_of(user)][2]:
         visible = [{"endpoint": e, "label": l, "current": _is_current(e, current)}
                    for e, l, perms in items if (not perms or any(_holds(user, p) for p in perms))
                    and not (live and e in TEST_SITE_ONLY)]
@@ -174,4 +193,4 @@ def init_app(app: Flask) -> None:
         user = auth.current_user()
         if not user:
             return {}
-        return {"area_title": AREAS[user.area][0], "area_home": home_endpoint(user), "nav": nav_for(user)}
+        return {"area_title": AREAS[area_of(user)][0], "area_home": home_endpoint(user), "nav": nav_for(user)}

@@ -388,7 +388,7 @@ def my_application():
     if a is None:
         return render_template("vendors/mine.html", a=None, contact=va.CONTACT, tabs=tabs, downloads=downloads)
     docs = db.fetch_all("""
-        SELECT id, doc_type, cert_key, file_name, check_status, check_reason, created_at
+        SELECT id, doc_type, cert_key, file_name, check_status, check_reason, created_at, checked_at, check_details
           FROM vendor_application_documents
          WHERE vendor_application_id = :a AND replaced_at IS NULL
          ORDER BY CASE doc_type WHEN 'instructor_cert' THEN 1 WHEN 'cert_update' THEN 2 ELSE 3 END, id
@@ -401,6 +401,10 @@ def my_application():
     if a["stage"] == "closed":
         step, todo = None, []
     counts = {k: sum(1 for d in docs if d["check_status"] == k) for k in ("passed", "failed", "in_review", "received")}
+    for d in docs:
+        d["checklist"] = vc.applicant_checklist(d["doc_type"], d["check_details"], d["check_status"],
+                                                a["first_name"], a["last_name"])
+        d["check_details"] = None                    # nothing else of the reading goes to the page
     ready = {d["code"] for d in downloads if d["ready"]}
     agreement = next((d for d in docs if d["doc_type"] == "responsibilities_agreement"), None)
     before_call = a["stage"] in BEFORE_CALL_STAGES

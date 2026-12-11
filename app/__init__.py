@@ -5,7 +5,7 @@ from __future__ import annotations
 from flask import Flask, request, render_template
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import areas, auth, cli, db, filters, security
+from . import applicant_access, areas, auth, cli, db, filters, security
 from .config import Config
 
 
@@ -23,6 +23,7 @@ def create_app(overrides: dict | None = None) -> Flask:
     security.init_app(app)
     auth.init_app(app)
     areas.init_app(app)
+    applicant_access.init_app(app)          # instructor applicants: their applications only, for a while
     filters.init_app(app)
     cli.init_app(app)
 

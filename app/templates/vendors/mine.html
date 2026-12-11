@@ -110,8 +110,21 @@
 </section>
 {% endif %}
 
-<section class="panel" aria-labelledby="docs-title">
-  <h2 id="docs-title">Your documents</h2>
+<section class="panel" aria-labelledby="docs-title" id="documents">
+  <h2 id="docs-title">Your document checks</h2>
+  {% set checked = counts.passed + counts.failed + counts.in_review %}
+  <div class="doc-progress">
+    <div class="doc-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="{{ docs|length }}" aria-valuenow="{{ checked }}"
+         aria-label="Documents checked"><span style="width: {{ (checked / (docs|length or 1) * 100)|round(1) }}%"></span></div>
+    <p class="small">
+      <strong>{{ checked }} of {{ docs|length }} checked</strong>
+      {% if counts.passed %} · <span class="ok-text">{{ counts.passed }} accepted</span>{% endif %}
+      {% if counts.failed %} · <span class="bad-text">{{ counts.failed }} to upload again</span>{% endif %}
+      {% if counts.in_review %} · {{ counts.in_review }} being reviewed by Vendor Relations{% endif %}
+      {% if counts.received %} · {{ counts.received }} being checked now{% endif %}
+    </p>
+    {% if counts.received %}<p class="small muted" data-auto-refresh="20">We check each document automatically; this page updates by itself every 20 seconds until they're all done.</p>{% endif %}
+  </div>
   <ul class="vdocs">
   {% for d in docs %}
     <li class="vdoc vdoc-{{ d.check_status }}">
@@ -120,6 +133,16 @@
           <span class="small muted">{{ d.file_name }}</span></span>
         <span class="status {{ 'ok' if d.check_status == 'passed' else 'bad' if d.check_status == 'failed' else 'wait' }}">{{ check_labels[d.check_status] }}</span>
       </div>
+      {% if d.checklist %}
+      <ul class="checklist">
+        {% for what, st in d.checklist %}<li class="cl-{{ st or 'na' }}"><span class="cl-mark" aria-hidden="true">{{ '✓' if st == 'ok' else '✗' if st == 'bad' else '•' }}</span><span>{{ what }}{% if st == 'bad' %}<span class="sr-only"> (not met)</span>{% endif %}</span></li>{% endfor %}
+      </ul>
+      {% elif d.check_status == 'received' %}
+      <p class="small muted cl-wait">Being checked now: name, dates and what the document is.</p>
+      {% elif d.check_status == 'in_review' %}
+      <p class="small muted cl-wait">A person at Vendor Relations is looking at this one. Nothing for you to do unless we contact you.</p>
+      {% endif %}
+      {% if d.checked_at %}<p class="small muted">Checked {{ d.checked_at|office_time }}</p>{% endif %}
       {% if d.check_status == 'failed' %}
         {% if d.check_reason %}<p class="vdoc-reason">{{ d.check_reason }}</p>{% endif %}
         {% if can_upload %}
@@ -139,4 +162,12 @@
 
 <p class="muted small">Questions? Vendor Relations: {{ contact.phone }} (call or text) · <a href="mailto:{{ contact.email }}">{{ contact.email }}</a> · {{ contact.hours }}.</p>
 {% endif %}
+<script>
+  (function () {                     /* while documents are being checked, look again every 20 s */
+    var el = document.querySelector("[data-auto-refresh]");
+    if (!el) return;
+    setTimeout(function () { if (!document.querySelector("form :focus")) window.location.reload(); },
+               parseInt(el.getAttribute("data-auto-refresh"), 10) * 1000);
+  })();
+</script>
 {% endblock %}

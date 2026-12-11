@@ -579,6 +579,57 @@ def summary(doc_type: str, f: dict | None) -> str:
     return " · ".join(str(p) for p in parts if p)
 
 
+def _when(value) -> str:
+    d = _parse_date(value)
+    return f"{d:%b %-d, %Y}" if d else ""
+
+
+def applicant_checklist(doc_type: str, f: dict | None, status: str, first: str, last: str,
+                        today: date | None = None) -> list[tuple[str, str]]:
+    """What we checked on one document, for the applicant's own page: [(what, "ok" | "bad" | "")].
+
+    Only for documents the checks decided (passed or needs a new upload); one being checked or reviewed by a person
+    shows no list. Never shows what a background check found, or any ID, license or tax number (none is read)."""
+    if not f or status not in ("passed", "failed"):
+        return []
+    today = today or date.today()
+    passed = status == "passed"
+    mark = lambda good: "ok" if good else ("bad" if good is False else "")
+    names = name_match(f.get("person_name"), first, last)
+    name_row = ("Your name matches your application",
+                "ok" if passed or names == "yes" else "bad" if names == "no" else "")
+    kind_row = lambda what: (f"It's {what}", "ok" if passed or f.get("is_expected_document") else "bad")
+    exp = _parse_date(f.get("expiration_date"))
+    exp_row = ((f"Not expired: expires {_when(f.get('expiration_date'))}", mark(exp >= today)) if exp else
+               ("Expiration date", "ok" if passed else ""))
+    rows = {
+        "instructor_cert": [kind_row("an instructor certificate"), name_row, exp_row],
+        "cert_update": [kind_row("a 2025 update record"),
+                        ("Shows the 2025 update" + (f": {_when(f.get('completion_date'))}" if f.get("completion_date") else ""),
+                         mark(passed or f.get("shows_2025_update")))],
+        "drivers_license": [kind_row("a driver's license or state ID"), name_row, exp_row,
+                            ("The front (with your photo) is included",
+                             mark(passed or f.get("side") in ("front", "both")) if f.get("side") != "back" else "")],
+        "background_check": [kind_row("a background check report"), name_row,
+                             ("Includes the sex offender registry search",
+                              mark(passed or f.get("includes_sex_offender_registry_search")))],
+        "w9": [kind_row("an IRS Form W-9"), ("Name filled in", mark(passed or f.get("name_filled"))),
+               ("SSN or EIN filled in (we don't keep the number)", mark(passed or f.get("tin_filled"))),
+               ("Signed", mark(passed or f.get("signed")))],
+        "liability_insurance": [kind_row("a liability insurance certificate"),
+                                ("General liability (not auto)", mark(f.get("coverage") != "auto")), exp_row],
+        "equipment_photo": [("Equipment out of its bags, in one photo", mark(passed or f.get("equipment_out_of_bags"))),
+                            *((f"{lbl}: {int(f.get(key) or 0)} seen (4 needed)", mark(passed or int(f.get(key) or 0) >= 4))
+                              for key, lbl, need in va.EQUIPMENT if need)],
+        "responsibilities_agreement": [kind_row("our Professional Responsibilities Agreement"), name_row,
+                                       ("Signed", mark(passed or f.get("signed")))],
+        "resume": [kind_row("a resume")],
+    }.get(doc_type, [kind_row("the document asked for")])
+    if not passed and f.get("readable") is False:
+        rows = [("Clear enough to read", "bad")]
+    return rows
+
+
 # Estimated price per million tokens (input, output) in US dollars, by model family (platform.claude.com, Dec 2026).
 # For the report's cost estimate only; the Anthropic console has the real bill.
 PRICES = {"opus": (4.0, 20.0), "sonnet": (2.0, 10.0), "haiku": (0.10, 0.50)}

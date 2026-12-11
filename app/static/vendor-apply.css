@@ -323,3 +323,18 @@ html.js .vstep.skipped { display: none !important; }
 .check-table .bad-text, .bad-text { color: var(--red); }
 .reading-line { margin: 6px 0 0; color: var(--ink); }
 .ai-cell .t-docs { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+
+/* The applicant's document checks */
+.doc-progress { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.doc-progress-bar { height: 10px; border-radius: 999px; background: var(--mist); overflow: hidden; }
+.doc-progress-bar span { display: block; height: 100%; background: linear-gradient(90deg, var(--navy), var(--ok)); border-radius: 999px; }
+.doc-progress p { margin: 0; }
+.ok-text { color: var(--ok); font-weight: 600; }
+.checklist { list-style: none; margin: 10px 0 4px; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 0.9375rem; }
+.checklist li { display: flex; gap: 10px; align-items: baseline; }
+.cl-mark { width: 20px; height: 20px; border-radius: 10px; flex-shrink: 0; display: inline-grid; place-items: center; font-size: 0.75rem; font-weight: 800; }
+.cl-ok .cl-mark { background: #e3f3ea; color: var(--ok); }
+.cl-bad .cl-mark { background: #fdeceb; color: var(--red); }
+.cl-bad { color: var(--red); }
+.cl-na .cl-mark { background: var(--mist); color: var(--muted); }
+.cl-wait { margin: 8px 0 0; }
