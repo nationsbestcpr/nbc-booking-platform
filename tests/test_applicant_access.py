@@ -68,3 +68,17 @@ def test_the_applicant_sees_what_was_checked_on_each_document(client, app, dbq, 
     assert "Your name matches your application" in page and "Not expired: expires" in page
     assert 'class="cl-bad"' in page and "SSN or EIN filled in" in page
     assert "registry_listing" not in page and "date_of_birth" not in page
+
+
+def test_an_admin_viewing_as_an_applicant_can_return_to_their_account(client, app, dbq, sign_in):
+    from test_view_as import stop, view_as
+    data = answers()
+    send(client, data, files())
+    applicant = dbq.fetch_value("SELECT id FROM user_accounts WHERE email = :e", e=data["email"])
+    sign_in("admin@example.test")
+    assert view_as(client, applicant).status_code == 302
+    page = client.get("/my/vendor-application").get_data(as_text=True)
+    assert "Return to my account" in page and "Your document checks" in page
+    res = stop(client)
+    assert res.status_code == 302 and res.headers["Location"] == f"/admin/users/{applicant}"
+    assert "Viewing as" not in client.get("/admin").get_data(as_text=True)

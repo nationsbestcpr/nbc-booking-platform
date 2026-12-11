@@ -24,8 +24,9 @@ from . import auth, db
 
 CLOSED_ACCESS_DAYS = 30
 
-# What an applicant account may open (besides public pages): its applications, its password, signing out.
-_ALLOWED = {"me.settings", "me.dashboard"}
+# What an applicant account may open (besides public pages): its applications, its password, signing out, and
+# (for an admin using "View as" on it) the way back to the admin's own account.
+_ALLOWED = {"me.settings", "me.dashboard", "admin.view_as_stop"}
 _BLOCKED_BLUEPRINTS = {"me", "teach", "console", "admin"}
 
 
