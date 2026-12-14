@@ -167,7 +167,10 @@ def _matcher():
 def sync_instructors(m: dict, run_id: int, stats: dict) -> None:
     stats.setdefault("instructors", 0)
     runs.progress(run_id, "Reading the instructors from Airtable", force=True)
-    records = list(airtable.records(m))
+    records = []
+    for record in airtable.records(m):          # 100 a call; 8,800+ rows can take minutes, so this is the heartbeat
+        records.append(record)
+        runs.progress(run_id, "Reading the instructors from Airtable", len(records))
     with db.engine().connect() as c:
         stored = dict(c.execute(text("SELECT record_id, fields_hash FROM airtable_records WHERE table_name = :t"),
                                 {"t": m["table"]}).all())
