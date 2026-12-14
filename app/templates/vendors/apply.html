@@ -12,7 +12,7 @@
   <header class="vapply-head">
     <span class="eyebrow">Work with Nation's Best CPR</span>
     <h1 class="title">Apply to <span class="accent">teach with us</span></h1>
-    <p class="muted">Teach our CPR, First Aid and BLS classes as a vendor instructor, run your own CPR business as a Red Cross Associate Partner, or both. Start with the short video: it explains each path before you choose.</p>
+    <p class="muted">Teach our CPR, First Aid and BLS classes as a vendor instructor, run your own CPR business as a Red Cross Associate Partner, or both. The first step explains each path before you choose.</p>
   </header>
 
   {% if errors %}
@@ -59,6 +59,11 @@
         {% endif %}
       </div>
       <p class="small muted video-state" aria-live="polite">Watch to the end to unlock the next step.</p>
+      {% else %}
+      <div class="video-placeholder" role="note">
+        <span class="vp-icon" aria-hidden="true">▶</span>
+        <p><strong>Our welcome video is coming soon.</strong><br><span class="small muted">For now, read the ways to work with us below, then continue.</span></p>
+      </div>
       {% endif %}
       <div class="ways">
         <h3>Ways to work with us</h3>
@@ -79,10 +84,10 @@
             <p class="small">Run your own CPR training business as a Red Cross Associate Partner with Nation's Best CPR.</p>
             <ul class="ticks small">
               <li><strong>Your business stays yours,</strong> with lower certification costs.</li>
-              <li><strong>Gaven walks you through it:</strong> the program, its benefits and the requirements.</li>
+              <li><strong>Our Associate Partner Coordinator walks you through it:</strong> the program, its benefits and the requirements.</li>
               <li><strong>AHA or HSI instructor?</strong> You may be able to bridge to the Red Cross first.</li>
             </ul>
-            <p class="way-steps small muted">Apply → call with Gaven → Red Cross agreement → finalized</p>
+            <p class="way-steps small muted">Apply → call with our Associate Partner Coordinator → Red Cross agreement → finalized</p>
           </article>
           <article class="way way-both">
             <h4>Both</h4>
@@ -216,57 +221,68 @@
       <p class="notice ok" data-show-if="instructor_stage=not_certified">No problem. We'll email you the steps to become a Red Cross instructor. Carry on with the rest of the application.</p>
 
       <div data-show-if="instructor_stage!=not_certified" class="stack-lg">
-        <fieldset class="field" data-required-group="certifying_orgs">
-          <legend>Which organization(s) are you certified to teach through?</legend>
-          <span class="hint">Choose all that apply.</span>
-          <div class="choice-tiles three">
-            {% for code, name in orgs %}
-            <label class="tile"><input type="checkbox" name="certifying_orgs" value="{{ code }}"{{ picked('certifying_orgs', code) }}><strong>{{ code }}</strong><span>{{ name }}</span></label>
-            {% endfor %}
-          </div>
-          {{ err('certifying_orgs') }}
-        </fieldset>
-
-        <p class="notice warn" data-show-if="certifying_orgs!~ARC" data-needs="certifying_orgs">Not Red Cross certified yet? AHA and HSI instructors can bridge to the Red Cross with a free virtual Bridge Course. We'll send you the details.</p>
-        <p class="notice ok" data-show-if="path=associate">No certificate uploads needed for the Associate Partner program: Gaven goes over your certifications with you on your call.</p>
-
-        <fieldset class="field" data-required-group="courses">
-          <legend>Which courses are you certified to teach?</legend>
-          {% for group, items in courses %}
-          <div class="chip-group"><span class="chip-label">{{ group }}</span>
-            <div class="chips">{% for c in items %}<label class="chip"><input type="checkbox" name="courses" value="{{ c }}"{{ picked('courses', c) }}><span>{{ c }}</span></label>{% endfor %}</div>
-          </div>
-          {% endfor %}
-          {{ err('courses') }}
-        </fieldset>
-
-        {% for code, name in orgs %}
-        <div class="org-panel" data-show-if="certifying_orgs~{{ code }}">
-          <h3>{{ name }} certificates</h3>
-          {% if code == 'ARC' %}
-          {{ text('red_cross_login_email', 'Red Cross Learning Center login email', type='email', autocomplete='email', hint='The email you sign in to the Red Cross Learning Center with, so we can find your records.') }}
-          {% endif %}
-          <div data-show-if="path!=associate">
-          <p class="hint">Upload at least one instructor certificate, with the expiration date printed on it.</p>
-          {% for key, org, label in cert_slots if org == code %}
-          <div class="cert-row">
-            {{ upload('cert_' ~ key, label, required=False, max_files=3) }}
-            <div class="field">
-              <label for="f-cert_{{ key }}_expires">Expires</label>
-              <input type="date" id="f-cert_{{ key }}_expires" name="cert_{{ key }}_expires" value="{{ val('cert_' ~ key ~ '_expires') }}" min="{{ today }}" aria-describedby="err-cert_{{ key }}_expires">
-              {{ err('cert_' ~ key ~ '_expires') }}
+        {# Associate Partner only: no uploads on this path; the coordinator goes over the certificates on the call #}
+        <div data-show-if="path=associate" class="stack-lg">
+          <fieldset class="field" data-required-group="certifying_orgs">
+            <legend>Which organization(s) are you certified to teach through?</legend>
+            <span class="hint">Choose all that apply.</span>
+            <div class="choice-tiles three">
+              {% for code, name in orgs %}
+              <label class="tile"><input type="checkbox" name="certifying_orgs" value="{{ code }}"{{ picked('certifying_orgs', code) }}><strong>{{ code }}</strong><span>{{ name }}</span></label>
+              {% endfor %}
             </div>
+            {{ err('certifying_orgs') }}
+          </fieldset>
+          <p class="notice warn" data-show-if="certifying_orgs!~ARC" data-needs="certifying_orgs">Not Red Cross certified yet? AHA and HSI instructors can bridge to the Red Cross with the free online <a href="{{ bridge_url }}" target="_blank" rel="noopener">Red Cross Instructor Bridge <span class="sr-only">(opens in a new tab)</span></a>.</p>
+          <fieldset class="field" data-required-group="courses">
+            <legend>Which courses are you certified to teach?</legend>
+            {% for group, items in courses %}
+            <div class="chip-group"><span class="chip-label">{{ group }}</span>
+              <div class="chips">{% for c in items %}<label class="chip"><input type="checkbox" name="courses" value="{{ c }}"{{ picked('courses', c) }}><span>{{ c }}</span></label>{% endfor %}</div>
+            </div>
+            {% endfor %}
+            {{ err('courses') }}
+          </fieldset>
+          <p class="notice ok">No certificate uploads needed for the Associate Partner program: our Associate Partner Coordinator goes over your certifications with you on your call.</p>
+        </div>
+
+        {# Vendor paths: upload the certificates themselves; each file is read and filled in for the applicant to check #}
+        <div data-show-if="path!=associate" class="stack-lg cert-uploads" data-read-url="{{ url_for('vendors.read_certificate') }}" data-bridge-url="{{ bridge_url }}" data-red-cross-rule="{{ red_cross_rule }}">
+          <label class="check consent"><input type="checkbox" name="documents_consent" value="yes"{{ picked('documents_consent', 'yes') }} required aria-describedby="err-documents_consent">
+            <span><strong>How we handle your documents.</strong> The certificates and documents you upload are stored securely in Nation's Best CPR's booking system. An AI document reader reads each one to fill in and check what it shows. Only Nation's Best CPR staff who handle recruiting can open them. We never copy Social Security, tax ID or license numbers into your record or show them on any page. I understand and agree.</span></label>
+          {{ err('documents_consent') }}
+          <div>
+            <h3 class="h-small">Your instructor certificates</h3>
+            <p class="hint">Upload each instructor certificate you hold, from any organization. We read each file and fill in what it shows: check it, and fix anything that's wrong before you continue. One file can hold several certificates.</p>
+          </div>
+          {% for i in range(1, cert_spots + 1) %}
+          <div class="cert-spot" data-cert-spot="{{ i }}"{% if i > 2 %} data-more hidden{% endif %}>
+            {{ upload('cert_' ~ i, 'Instructor certificate' if i == 1 else 'Another certificate', required=(i == 1), max_files=1) }}
+            <p class="cert-status small" aria-live="polite" hidden></p>
+            <div class="cert-rows"></div>
           </div>
           {% endfor %}
-          {% if code in ('ARC', 'AHA') %}
-          {{ yesno(code|lower ~ '_2025_update', 'Have you completed the ' ~ code ~ ' 2025 update?') }}
-          <div data-show-if="{{ code|lower }}_2025_update=yes">
-            {{ upload('update_' ~ code|lower, code ~ ' 2025 update certificate', required=False, max_files=3) }}
-          </div>
-          {% endif %}
+          <button type="button" class="pill light-border plain small-pill cert-more" data-cert-more>+ Add another certificate</button>
+          <template id="cert-row">
+            <fieldset class="cert-row-edit">
+              <legend class="sr-only">Certificate details</legend>
+              <div class="field grow"><label>Certification</label><input type="text" data-k="title" maxlength="200" required placeholder="e.g. BLS Instructor"></div>
+              <div class="field"><label>Organization</label><select data-k="org">{% for v_, l_ in cert_orgs %}<option value="{{ v_ }}">{{ l_ }}</option>{% endfor %}</select></div>
+              <div class="field"><label>Level</label><select data-k="level">{% for v_, l_ in cert_levels %}<option value="{{ v_ }}">{{ l_ }}</option>{% endfor %}</select></div>
+              <div class="field"><label>Expires</label><input type="date" data-k="expires" required></div>
+              <input type="hidden" data-k="discipline" value="other">
+              <button type="button" class="link-button small" data-cert-remove>Remove</button>
+              <p class="cert-flag small" hidden></p>
+            </fieldset>
+          </template>
+          <div class="notice warn bridge-gate" role="alert" hidden>
+            <strong>You'll need a Red Cross instructor certificate first.</strong> We teach Red Cross classes, so vendor instructors need a current Red Cross instructor certificate{{ ' for First Aid/CPR/AED' if red_cross_rule == 'fa_cpr_aed' }}. AHA and HSI instructors can get one with the free online <a href="{{ bridge_url }}" target="_blank" rel="noopener">Red Cross Instructor Bridge <span class="sr-only">(opens in a new tab)</span></a>. Complete the bridge, then come back and upload your Red Cross certificate. Want to start now? Choose Associate Partner only in step 2.
           </div>
         </div>
-        {% endfor %}
+        {# shown by the script when a Red Cross certificate is read (vendor paths) or chosen (Associate only) #}
+        <div class="rclc-email"{% if not errors.get('red_cross_login_email') %} hidden{% endif %}>
+          {{ text('red_cross_login_email', 'Red Cross Learning Center login email', type='email', autocomplete='email', hint='The email you sign in to the Red Cross Learning Center with, so we can find your records.') }}
+        </div>
       </div>
     </section>
 
@@ -303,16 +319,16 @@
     <section class="vstep" data-step="7" data-paths="vendor vendor_associate" aria-labelledby="s7-title">
       <h2 id="s7-title"><span class="step-tag">Step 7</span> Your documents</h2>
       {% if demo %}<button type="button" class="demo-fill" data-demo-fill="7" hidden>Fill with test data</button>{% endif %}
-      <p class="muted">Each document has its own slot. We check them as soon as you send the application.</p>
+      <p class="muted">Each document has its own slot. We check them as soon as you send the application. Your W-9 and background check stay private: only recruiting staff can open them.</p>
       <div class="vdownloads-box">
-        <h3>Download, then fill in and sign</h3>
+        <h3>Read, fill in and sign</h3>
         <p class="small muted">Do these now, before your onboarding call: most questions (like how you're paid) are answered in them.</p>
         <ul class="vdownloads">
         {% for code in ['w9', 'instructor_handbook', 'responsibilities_agreement'] %}{% set d = downloads.get(code) %}{% if d %}
           <li class="vdownload">
             <div class="vdl-head">
-              <span><strong>{{ d.label }}</strong><br><span class="small muted">{{ {'w9': 'Fill in, sign and upload it below.', 'instructor_handbook': 'Read it, then confirm below.', 'responsibilities_agreement': 'Sign it and upload the signed copy below.'}[code] }}</span></span>
-              {% if d.ready %}<a class="pill light-border small-pill" href="{{ url_for('vendors.download', code=code) }}" target="_blank" rel="noopener">Download PDF<span class="sr-only">: {{ d.label }} (opens in a new tab)</span></a>
+              <span><strong>{{ d.label }}</strong><br><span class="small muted">{{ {'w9': 'Fill in, sign and upload it below.', 'instructor_handbook': 'Read it, then confirm below. Confidential: please don\'t share it.', 'responsibilities_agreement': 'Read it now; you sign it electronically in the last step.'}[code] }}</span></span>
+              {% if d.ready %}<a class="pill light-border small-pill" href="{{ download_url(code) }}" target="_blank" rel="noopener">Open PDF<span class="sr-only">: {{ d.label }} (opens in a new tab)</span></a>
               {% else %}<span class="status wait" title="It will be on your account to do before your call">Coming soon</span>{% endif %}
             </div>
           </li>
@@ -331,12 +347,9 @@
         <p>Use any background check provider you like. Choose a report that includes the national sex offender registry search, then upload the PDF here.</p>
       </details>
       {{ upload('doc_w9', 'W-9, completed and signed', hint='The fillable PDF above: fill it in, sign it, save it and upload it here.', max_files=5) }}
-      {% if downloads.get('responsibilities_agreement', {}).get('ready') %}
-      {{ upload('doc_responsibilities_agreement', 'Professional Responsibilities Agreement, signed', hint='Download it above, sign it and upload the signed copy (PDF or a clear photo of every page).', max_files=3) }}
-      {% endif %}
       {% if downloads.get('instructor_handbook', {}).get('ready') %}
       <label class="check handbook-check"><input type="checkbox" name="handbook_read" value="yes"{{ picked('handbook_read', 'yes') }} required aria-describedby="err-handbook_read">
-        <span>I've read the <a href="{{ url_for('vendors.download', code='instructor_handbook') }}" target="_blank" rel="noopener">Instructor Handbook <span class="sr-only">(opens in a new tab)</span></a> and will follow it.</span></label>
+        <span>I've read the <a href="{{ download_url('instructor_handbook') }}" target="_blank" rel="noopener">Instructor Handbook <span class="sr-only">(opens in a new tab)</span></a> and will follow it.</span></label>
       {{ err('handbook_read') }}
       {% endif %}
       {{ upload('doc_liability_insurance', 'Liability insurance', hint='General liability (not auto). Recommended, not required.', required=False, max_files=5) }}
@@ -346,7 +359,7 @@
     <section class="vstep" data-step="8" data-paths="vendor_associate associate" aria-labelledby="s8-title">
       <h2 id="s8-title"><span class="step-tag">Step 8</span> Associate Partner</h2>
       {% if demo %}<button type="button" class="demo-fill" data-demo-fill="8" hidden>Fill with test data</button>{% endif %}
-      <p class="muted">A few questions about your business for the Associate Partner program. Gaven goes over the rest with you on your call.</p>
+      <p class="muted">A few questions about your business for the Associate Partner program. Our Associate Partner Coordinator goes over the rest with you on your call.</p>
       {% include "associates/_questions.html" %}
     </section>
 
@@ -381,6 +394,36 @@
       {% if demo %}<button type="button" class="demo-fill" data-demo-fill="10" hidden>Fill with test data</button>{% endif %}
       <p class="muted">Check your answers. Use Edit to change anything.</p>
       <div class="review" id="review" aria-live="polite"></div>
+
+      <div class="terms-box" data-show-if="path!=associate">
+        <h3>Professional Responsibilities Agreement</h3>
+        <p class="small">The agreement between Nation's Best CPR and you as an independent contractor (vendor): your qualifications and equipment, how classes are offered and paid, confidentiality and non-solicitation, the background check, and the <a href="{{ download_url('instructor_handbook') }}" target="_blank" rel="noopener">Instructor Handbook <span class="sr-only">(opens in a new tab)</span></a>, which is part of it.</p>
+        <p><a class="pill light-border small-pill" href="{{ download_url('responsibilities_agreement') }}" target="_blank" rel="noopener">Read the agreement (PDF)<span class="sr-only"> (opens in a new tab)</span></a></p>
+        <label class="check"><input type="checkbox" name="responsibilities_agree" value="yes"{{ picked('responsibilities_agree', 'yes') }} required aria-describedby="err-responsibilities_agree">
+          <span>I've read the Professional Responsibilities Agreement and the Instructor Handbook, and I agree to them. My typed name below is my electronic signature on the agreement.</span></label>
+        {{ err('responsibilities_agree') }}
+      </div>
+
+      <div class="terms-box" data-show-if="path!=vendor">
+        <h3>Associate Partner terms</h3>
+        <div class="terms-text small" tabindex="0" aria-label="Associate Partner terms">
+          {% for para in associate_terms.split('\n\n') if para.strip() %}<p>{{ para }}</p>{% endfor %}
+        </div>
+        <label class="check"><input type="checkbox" name="associate_terms_agree" value="yes"{{ picked('associate_terms_agree', 'yes') }} required aria-describedby="err-associate_terms_agree">
+          <span>I agree to the Associate Partner terms above. My typed name below is my signature.</span></label>
+        {{ err('associate_terms_agree') }}
+      </div>
+
+      {{ text('signature_name', 'Your signature: type your full name', autocomplete='name', maxlength=160, hint='Type your first and last name as you entered them in step 3. It signs the agreement(s) above.') }}
+
+      <fieldset class="field consents">
+        <legend>Messages from us <span class="opt">optional</span></legend>
+        <label class="check small"><input type="checkbox" name="sms_transactional" value="yes"{{ picked('sms_transactional', 'yes') }}>
+          <span>I consent to receive transactional text messages about my application, account and the services I've requested, such as reminders and notifications. Message frequency may vary. Message and data rates may apply. Reply HELP for help or STOP to opt out.</span></label>
+        <label class="check small"><input type="checkbox" name="sms_marketing" value="yes"{{ picked('sms_marketing', 'yes') }}>
+          <span>I consent to receive marketing and promotional text messages, such as special offers and updates. Message frequency may vary. Message and data rates may apply. Reply HELP for help or STOP to opt out.</span></label>
+      </fieldset>
+
       <label class="check attest"><input type="checkbox" name="attest" value="yes"{{ picked('attest', 'yes') }} required aria-describedby="err-attest">
         <span>Everything in this application is true, and Nation's Best CPR may verify it<span data-show-if="path!=associate">, including my documents, certifications and background check</span>.<span data-show-if="path!=vendor"> For the Associate Partner program, Nation's Best CPR may share my details with the American Red Cross for the Associate agreement.</span></span></label>
       {{ err('attest') }}

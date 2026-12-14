@@ -90,7 +90,51 @@ CERT_SLOTS = [
     ("hsi_bls", "HSI", "HSI BLS Instructor"),
     ("hsi_it", "HSI", "HSI Instructor Trainer"),
 ]
-CERT_KEYS = {k for k, _, _ in CERT_SLOTS}
+CERT_KEYS = {k for k, _, _ in CERT_SLOTS}      # the old labeled slots (applications sent before 0019)
+
+# Certificates (0019): open spots, each a file holding one or more certificates, read as it's chosen.
+CERT_SPOTS = 6
+CERT_ORGS = [("ARC", "Red Cross"), ("AHA", "American Heart"), ("HSI", "HSI"), ("other", "Other")]
+CERT_LEVELS = [("instructor", "Instructor"), ("instructor_trainer", "Instructor Trainer"),
+               ("provider", "Participant (not instructor)"), ("unknown", "Not sure")]
+DISCIPLINES = ("fa_cpr_aed", "bls", "als", "pals", "lifeguarding", "wilderness", "emr", "other")
+COORDINATOR = "Associate Partner Coordinator"     # roles, not people's names, on every page (12/11)
+
+
+def stated_certificates(form, spot: int) -> list[dict]:
+    """The certificates the applicant confirmed for one upload spot (filled in from the reading; editable)."""
+    rows = []
+    titles = form.getlist(f"cert_{spot}_title")
+    orgs, levels = form.getlist(f"cert_{spot}_org"), form.getlist(f"cert_{spot}_level")
+    expires, disc = form.getlist(f"cert_{spot}_expires"), form.getlist(f"cert_{spot}_discipline")
+    for i, title in enumerate(titles[:12]):
+        pick = lambda lst, default=None: (lst[i] if i < len(lst) else default)
+        row = {"title": (title or "").strip()[:200], "organization": pick(orgs, "other"),
+               "level": pick(levels, "unknown"), "expires": (pick(expires, "") or "").strip()[:10],
+               "discipline": pick(disc, "other")}
+        if row["organization"] not in {o for o, _ in CERT_ORGS}:
+            row["organization"] = "other"
+        if row["level"] not in {l for l, _ in CERT_LEVELS}:
+            row["level"] = "unknown"
+        if row["discipline"] not in DISCIPLINES:
+            row["discipline"] = "other"
+        if row["title"] or row["expires"]:
+            rows.append(row)
+    return rows
+
+
+def red_cross_rows_ok(rows: list[dict], today: date, rule: str) -> bool:
+    for r in rows:
+        exp = _date(r.get("expires") or "")
+        if (r["organization"] == "ARC" and r["level"] in ("instructor", "instructor_trainer") and exp and exp >= today
+                and (rule != "fa_cpr_aed" or r.get("discipline") == "fa_cpr_aed")):
+            return True
+    return False
+
+
+def same_name(typed: str, first: str, last: str) -> bool:
+    norm = lambda x: re.sub(r"\s+", " ", (x or "").strip().lower())
+    return bool(norm(typed)) and norm(typed) == norm(f"{first} {last}")
 
 GOALS = ["Teaching occasionally for people I know", "Subcontracting: teaching for other CPR businesses",
          "Building my own CPR business, part-time", "A full-time CPR business"]
@@ -150,6 +194,7 @@ class Upload:
     data: bytes
     cert_key: str | None = None
     stated_expires_on: date | None = None
+    stated: list[dict] | None = None          # certificates as the applicant confirmed or corrected them
 
 
 @dataclass
@@ -221,6 +266,7 @@ def _read_files(files, name: str, label: str, images_only: bool, limit: int, err
 
 
 def check(form, files, today: date, *, password_needed: bool = True, min_password: int = 10,
+          red_cross_rule: str = "any_instructor",
           downloads_ready: set[str] | frozenset = frozenset()) -> Checked:
     """Check a submitted application. Returns the values to save, the uploads and any errors (by field).
 
@@ -291,52 +337,66 @@ def check(form, files, today: date, *, password_needed: bool = True, min_passwor
     if v["instructor_stage"] not in {k for k, _ in STAGES}:
         e["instructor_stage"] = "Tell us where you are as an instructor."
     certified = v["instructor_stage"] != "not_certified"
-    v["certifying_orgs"] = [o for o, _ in ORGS if o in form.getlist("certifying_orgs")] if certified else []
-    v["courses"] = [c_ for c_ in form.getlist("courses") if c_ in ALL_COURSES] if certified else []
-    if certified and not v["certifying_orgs"]:
-        e["certifying_orgs"] = "Choose the organization(s) you're certified to teach through."
-    if certified and not v["courses"]:
-        e["courses"] = "Choose the courses you're certified to teach."
+    if vendor:
+        # Vendor paths: the certificates themselves, read as they're uploaded (no organization or course questions).
+        v["documents_consent"] = form.get("documents_consent") == "yes"
+        if not v["documents_consent"]:
+            e["documents_consent"] = "Tick the box to say you understand how your documents are stored and read."
+        stated_all, any_file = [], False
+        for spot in range(1, CERT_SPOTS + 1):
+            name = f"cert_{spot}"
+            got = _read_files(files, name, "Certificate", False, 1, e)
+            rows = stated_certificates(form, spot)
+            if got and not rows and name not in e:
+                e[name] = "Tell us what this certificate is: its name and expiration date."
+            elif rows and not got and name not in e:
+                e[name] = "Attach this certificate's file, or remove what you typed for it."
+            for row in rows:
+                exp = _date(row["expires"])
+                if not row["title"]:
+                    e.setdefault(name, "Enter the name of each certificate (for example BLS Instructor).")
+                elif exp is None:
+                    e.setdefault(name, f"Enter the expiration date of {row['title']}.")
+            dates = [d for d in (_date(r["expires"]) for r in rows) if d]
+            for fname, kind, data in got:
+                c.uploads.append(Upload(name, "instructor_cert", fname, kind, data, None,
+                                        min(dates) if dates else None, rows))
+            any_file = any_file or bool(got)
+            stated_all += rows
+        if certified and not any_file and "cert_1" not in e:
+            e["cert_1"] = "Upload at least one instructor certificate."
+        current = [r for r in stated_all if r["level"] in ("instructor", "instructor_trainer")
+                   and (_date(r["expires"]) or date.min) >= today]
+        if certified and any_file and not [k for k in e if k.startswith("cert_")]:
+            if not current:
+                e["cert_1"] = ("None of these is a current instructor certificate. Upload your instructor "
+                               "certificate (not a participant card), with its expiration date.")
+            elif not red_cross_rows_ok(stated_all, today, red_cross_rule):
+                e["cert_1"] = "bridge"           # the form shows the Red Cross Instructor Bridge message
+        v["certificates"] = stated_all
+        v["certifying_orgs"] = [o for o, _ in ORGS if any(r["organization"] == o for r in current)] if certified else []
+        v["courses"] = list(dict.fromkeys(r["title"] for r in current))[:30] if certified else []
+    else:
+        v["certifying_orgs"] = [o for o, _ in ORGS if o in form.getlist("certifying_orgs")] if certified else []
+        v["courses"] = [c_ for c_ in form.getlist("courses") if c_ in ALL_COURSES] if certified else []
+        if certified and not v["certifying_orgs"]:
+            e["certifying_orgs"] = "Choose the organization(s) you're certified to teach through."
+        if certified and not v["courses"]:
+            e["courses"] = "Choose the courses you're certified to teach."
     arc = "ARC" in v["certifying_orgs"]
     v["red_cross_login_email"] = _clean(form, "red_cross_login_email", 200).lower() or None if arc else None
     if arc and not (v["red_cross_login_email"] and _EMAIL.match(v["red_cross_login_email"])):
         e["red_cross_login_email"] = "Enter the email you sign in to the Red Cross Learning Center with."
     if associate:
         aa.check_answers(form, v, e)
-    if not vendor:          # Associate Partner only: Gaven goes over the certificates on the call
+    _check_signature(form, v, e, vendor, associate)
+    if not vendor:          # Associate Partner only: the coordinator goes over the certificates on the call
         v["video_watched"] = form.get("video_watched") == "1"
         v["source_page"] = _clean(form, "source_page", 500) or None
         if form.get("attest") != "yes":
             e["attest"] = "Confirm that everything here is true and that we may verify it."
         return c
-    v["arc_2025_update"] = _yes_no(form, "arc_2025_update") if arc else None
-    v["aha_2025_update"] = _yes_no(form, "aha_2025_update") if "AHA" in v["certifying_orgs"] else None
-
-    have_cert = {o: False for o, _ in ORGS}
-    for key, org, label in CERT_SLOTS:
-        if org not in v["certifying_orgs"]:
-            continue
-        name = f"cert_{key}"
-        got = _read_files(files, name, label, False, 3, e)
-        expires = _date(form.get(f"{name}_expires", ""))
-        if got and expires is None:
-            e[f"{name}_expires"] = "Enter the expiration date printed on this certificate."
-        elif got and expires < today:
-            e[f"{name}_expires"] = f"This certificate expired on {expires:%b %-d, %Y}. Upload your current one."
-        elif expires and not got and name not in e:
-            e[name] = "Attach this certificate, or clear its expiration date."
-        for fname, kind, data in got:
-            c.uploads.append(Upload(name, "instructor_cert", fname, kind, data, key, expires))
-        have_cert[org] = have_cert[org] or bool(got)
-    for org, label in ORGS:
-        if org in v["certifying_orgs"] and not have_cert[org]:
-            first = next(k for k, o, _ in CERT_SLOTS if o == org)
-            e.setdefault(f"cert_{first}", f"Attach at least one {label} instructor certificate.")
-    for flag, org in (("arc_2025_update", "ARC"), ("aha_2025_update", "AHA")):
-        if v.get(flag):
-            name = f"update_{org.lower()}"
-            for fname, kind, data in _read_files(files, name, f"{org} 2025 update", False, 3, e):
-                c.uploads.append(Upload(name, "cert_update", fname, kind, data, f"{org.lower()}_2025_update"))
+    v["arc_2025_update"] = v["aha_2025_update"] = None     # no longer asked (r.21 is retired: 12/11)
 
     # Equipment
     for name, label, required in EQUIPMENT:
@@ -360,7 +420,7 @@ def check(form, files, today: date, *, password_needed: bool = True, min_passwor
     for name, (doc_type, label, required, images_only, limit) in DOC_SLOTS.items():
         got = _read_files(files, name, label, images_only, limit, e)
         if doc_type == "responsibilities_agreement":
-            required = doc_type in downloads_ready
+            required = False             # signed on the form now (step 10); an uploaded copy still counts
         if required and not got and name not in e:
             e[name] = {"equipment_photo": "Attach one photo with all your equipment laid out together.",
                        "responsibilities_agreement": "Download the Professional Responsibilities Agreement, sign "
@@ -389,6 +449,26 @@ def check(form, files, today: date, *, password_needed: bool = True, min_passwor
     v["video_watched"] = form.get("video_watched") == "1"
     v["source_page"] = _clean(form, "source_page", 500) or None
     return c
+
+
+def _check_signature(form, v: dict, e: dict, vendor: bool, associate: bool) -> None:
+    """Step 10: the agreements (the Professional Responsibilities Agreement for vendors, the Associate terms for
+    Associate Partners), the typed signature and the message consents."""
+    if vendor:
+        v["responsibilities_agree"] = form.get("responsibilities_agree") == "yes"
+        if not v["responsibilities_agree"]:
+            e["responsibilities_agree"] = "Read the Professional Responsibilities Agreement and tick the box to agree."
+    if associate:
+        v["associate_terms_agree"] = form.get("associate_terms_agree") == "yes"
+        if not v["associate_terms_agree"]:
+            e["associate_terms_agree"] = "Read the Associate Partner terms and tick the box to agree."
+    v["signature_name"] = _clean(form, "signature_name", 160)
+    if not v["signature_name"]:
+        e["signature_name"] = "Type your full name to sign."
+    elif v.get("first_name") and not same_name(v["signature_name"], v["first_name"], v.get("last_name", "")):
+        e["signature_name"] = f"Type your name as you entered it in step 3: {v['first_name']} {v.get('last_name', '')}."
+    v["sms_transactional"] = form.get("sms_transactional") == "yes"
+    v["sms_marketing"] = form.get("sms_marketing") == "yes"
 
 
 def _reference() -> str:
@@ -452,7 +532,8 @@ def _insert_vendor(conn, checked: Checked, client_ip: str | None) -> dict:
             certifying_orgs, courses, red_cross_login_email, arc_2025_update, aha_2025_update,
             adult_manikins, infant_manikins, aed_trainers, limb_trainers, adult_bvms, infant_bvms,
             has_laptop_hdmi, has_printer, long_term_goal, support_wanted, background, source_page,
-            video_watched_at, attested_at, client_ip, handbook_read_at)
+            video_watched_at, attested_at, client_ip, handbook_read_at, documents_consent_at, signature_name,
+            signed_at, responsibilities_signed_at, terms_version, sms_transactional, sms_marketing)
         VALUES (
             :reference, :path, :first_name, :last_name, :email, :phone, :heard_from, :referred_by,
             :address_line1, :address_line2, :city, :state_code, :postal_code, :will_drive_two_hours,
@@ -460,10 +541,14 @@ def _insert_vendor(conn, checked: Checked, client_ip: str | None) -> dict:
             :aha_2025_update, :adult_manikins, :infant_manikins, :aed_trainers, :limb_trainers,
             :adult_bvms, :infant_bvms, :has_laptop_hdmi, :has_printer, :long_term_goal, :support_wanted,
             :background, :source_page, CASE WHEN :video THEN now() END, now(), CAST(:ip AS inet),
-            CASE WHEN :handbook THEN now() END)
+            CASE WHEN :handbook THEN now() END, CASE WHEN :consent THEN now() END, :sig,
+            CASE WHEN CAST(:sig AS text) IS NOT NULL THEN now() END, CASE WHEN :pra THEN now() END, :terms, :smst, :smsm)
         RETURNING id, public_id, reference
     """), {**row, "reference": _reference(), "video": v["video_watched"], "ip": client_ip,
-           "handbook": v.get("handbook_read", False)}).mappings().one()
+           "handbook": v.get("handbook_read", False), "consent": v.get("documents_consent", False),
+           "sig": v.get("signature_name") or None, "pra": v.get("responsibilities_agree", False),
+           "terms": v.get("terms_version"), "smst": v.get("sms_transactional", False),
+           "smsm": v.get("sms_marketing", False)}).mappings().one()
     for u in checked.uploads:
         add_document(conn, saved["id"], u)
     conn.execute(text("""
@@ -478,11 +563,12 @@ def add_document(conn, app_id: int, u: Upload, *, replaces: int | None = None) -
     from . import vendor_checks
     doc_id = conn.execute(text("""
         INSERT INTO vendor_application_documents (vendor_application_id, doc_type, cert_key, stated_expires_on,
-            file_name, content_type, size_bytes, sha256, data, source, replaces_document_id)
-        VALUES (:a, :t, :k, :x, :n, :ct, :s, :h, :d, :src, :r)
+            file_name, content_type, size_bytes, sha256, data, source, replaces_document_id, stated_details)
+        VALUES (:a, :t, :k, :x, :n, :ct, :s, :h, :d, :src, :r, CAST(:sd AS jsonb))
         RETURNING id
     """), {"a": app_id, "t": u.doc_type, "k": u.cert_key, "x": u.stated_expires_on, "n": u.file_name,
            "ct": u.content_type, "s": len(u.data), "h": hashlib.sha256(u.data).hexdigest(), "d": u.data,
+           "sd": json.dumps(u.stated) if u.stated is not None else None,
            "src": "resubmission" if replaces or u.field == "resubmission" else "application", "r": replaces}).scalar_one()
     vendor_checks.queue(conn, doc_id)
     return doc_id
@@ -671,12 +757,43 @@ ALREADY_APPLIED = ("We already have an application from this email. Sign in with
 # --- The documents applicants download (W-9, Instructor Handbook, Professional Responsibilities Agreement) ---------
 # Each is a link (the W-9: the IRS's own, always the current revision) or a PDF uploaded on Recruiting settings.
 
+# The current versions from Business Brain > Recruiting (Dec 2026), shipped with the app, until staff upload newer
+# ones on Recruiting settings.
+BUNDLED_DOWNLOADS = {
+    "instructor_handbook": "NBC-Vendor-Instructor-Handbook-Dec-2026.pdf",
+    "responsibilities_agreement": "NBC-Vendor-Professional-Responsibility-Agreement-Dec-2026.pdf",
+}
+_BUNDLED_DIR = __import__("pathlib").Path(__file__).resolve().parent / "recruiting_files"
+
+
+def bundled_download(code: str):
+    name = BUNDLED_DOWNLOADS.get(code)
+    path = _BUNDLED_DIR / name if name else None
+    return path if path and path.is_file() else None
+
+
 def downloads() -> list[dict]:
-    """[{code, label, link_url, file_name, size_bytes, updated_at, ready}] in order."""
+    """[{code, label, link_url, file_name, size_bytes, updated_at, ready, bundled}] in order."""
     rows = db.fetch_all("""
         SELECT code, label, link_url, file_name, size_bytes, updated_at FROM vendor_form_downloads ORDER BY sort_order
     """)
-    return [{**dict(r), "ready": bool(r["link_url"] or r["file_name"])} for r in rows]
+    out = []
+    for r in rows:
+        d = {**dict(r), "bundled": False}
+        if not (d["link_url"] or d["file_name"]) and bundled_download(d["code"]):
+            path = bundled_download(d["code"])
+            d.update(file_name=path.name, size_bytes=path.stat().st_size, bundled=True)
+        d["ready"] = bool(d["link_url"] or d["file_name"])
+        out.append(d)
+    return out
+
+
+def download_hash(code: str) -> str:
+    """A short hash of the file applicants get for this download (which version they signed)."""
+    data = db.fetch_value("SELECT data FROM vendor_form_downloads WHERE code = :c", c=code)
+    if data is None and bundled_download(code):
+        data = bundled_download(code).read_bytes()
+    return hashlib.sha256(bytes(data)).hexdigest()[:12] if data is not None else "none"
 
 
 def available_downloads() -> set[str]:

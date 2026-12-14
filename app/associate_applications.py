@@ -1,9 +1,12 @@
 """The Associate Partner application: its own track, separate from the vendor application.
 
 Applicants start in the same place (/become-a-vendor) and choose Vendor, Vendor + Associate Partner, or Associate
-Partner only. The Associate Partner program (Gaven), not Vendor Relations, runs this track, at its own pace:
+Partner only. The Associate Partner program (its Associate Partner Coordinator), not Vendor Relations, runs this
+track, at its own pace:
 
-    Application sent -> Call with Gaven -> Red Cross agreement -> Finalized
+    Application sent -> Call with the Associate Partner Coordinator -> Red Cross agreement -> Finalized
+
+Pages name roles, never people (Recruiting meeting, 12/11).
 
 The statuses are a fixed list (the database refuses others); a staff change always carries a note, and can carry a
 message the applicant reads on their Associate Partner tab. Applying to the program grants nothing: roles come from
@@ -29,18 +32,60 @@ BUSINESS_STATUS = [("running", "I already run a CPR training business"),
 YEARLY_STUDENTS = [("under_100", "Under 100"), ("100_499", "100 to 499"), ("500_1999", "500 to 1,999"),
                    ("2000_plus", "2,000 or more")]
 CALL_TIMES = [("mornings", "Mornings"), ("afternoons", "Afternoons"), ("evenings", "Evenings")]
+# From the ARC Associate Agreement form (nationsbestcpr.com/arc-associates), 12/11.
+LIABILITY_INSURANCE = [("yes", "Yes"),
+                       ("by_agreement", "No, but I will have it by the time I sign my Red Cross Associate agreement")]
+RED_CROSS_INSTRUCTOR = [("yes", "Yes"),
+                        ("will_bridge", "No, but I will have completed the free Instructor Bridge before signing my "
+                                        "Red Cross Associate agreement")]
+GROWTH_SUPPORT = [("certifications_only", "Just the cheaper certifications is enough"),
+                  ("group_calls", "I'd like group calls for training and talking with other CPR business owners"),
+                  ("marketing", "I need help with marketing: getting more customers"),
+                  ("operations", "I need help with running my business: operations and processes"),
+                  ("other", "Other")]
+
+
+def form_lists() -> dict:
+    """The answer lists the Associate Partner questions need (templates)."""
+    return {"business_status": BUSINESS_STATUS, "yearly_students": YEARLY_STUDENTS, "call_times": CALL_TIMES,
+            "liability_insurance": LIABILITY_INSURANCE, "red_cross_instructor": RED_CROSS_INSTRUCTOR,
+            "growth_support": GROWTH_SUPPORT}
+
+
+def check_terms(form, v: dict, e: dict) -> None:
+    """The Associate terms and the typed signature (the account form; the application form checks its own)."""
+    if form.get("associate_terms_agree") != "yes":
+        e["associate_terms_agree"] = "Read the Associate Partner terms and tick the box to agree."
+    name = re.sub(r"\s+", " ", (form.get("signature_name") or "").strip())[:160]
+    full = f"{v.get('first_name', '')} {v.get('last_name', '')}".strip()
+    if not name:
+        e["signature_name"] = "Type your full name to sign."
+    elif name.lower() != re.sub(r"\s+", " ", full).lower():
+        e["signature_name"] = f"Type your name as it is on your application: {full}."
+    v["signature_name"] = name or None
+    v["sms_transactional"] = form.get("sms_transactional") == "yes"
+    v["sms_marketing"] = form.get("sms_marketing") == "yes"
+
+
+def terms() -> str:
+    """The Associate Partner terms applicants sign (Recruiting settings: associate_terms)."""
+    return db.fetch_value("SELECT value #>> '{}' FROM app_settings WHERE key = 'associate_terms'") or ""
+
+
+def terms_version(text_: str) -> str:
+    return hashlib.sha256(text_.encode()).hexdigest()[:12]
 
 # code -> (label, open?, what the applicant reads, what it means for staff)
 STATUSES: dict[str, tuple[str, bool, str, str]] = {
     "applied": ("Application sent", True,
-                "We have your Associate Partner application. Gaven will call you to go over the program.",
-                "New. Next: Gaven calls to go over the program, its benefits and the requirements."),
+                "We have your Associate Partner application. Our Associate Partner Coordinator will call you to go over the program.",
+                "New. Next: the Associate Partner Coordinator calls to go over the program, its benefits and the requirements."),
     "call_booked": ("Call booked", True,
-                    "Your call with Gaven is booked.",
-                    "The call with Gaven is scheduled."),
+                    "Your call with the Associate Partner Coordinator is booked.",
+                    "The call with the Associate Partner Coordinator is scheduled."),
     "requirements": ("Completing requirements", True,
-                     "Thanks for talking with Gaven. Complete the requirements Gaven went over with you; Gaven will "
-                     "help with anything you need.",
+                     "Thanks for your call. Complete the requirements the Associate Partner Coordinator went over with "
+                     "you; they'll help with anything you need.",
                      "Call done. The applicant is gathering the requirements."),
     "forwarded": ("Forwarded to the Red Cross", True,
                   "Your information has gone to the American Red Cross. They'll contact you directly to complete "
@@ -66,7 +111,7 @@ STATUS_LABELS = {k: v[0] for k, v in STATUSES.items()}
 # The applicant's journey on their Associate Partner tab.
 JOURNEY = [
     ("Application sent", "Your answers are in."),
-    ("Call with Gaven", "Gaven walks you through the program, its benefits and the requirements, and helps you "
+    ("Call with the Associate Partner Coordinator", "The Associate Partner Coordinator walks you through the program, its benefits and the requirements, and helps you "
                         "complete them."),
     ("Red Cross agreement", "We forward your information to the American Red Cross. They contact you directly to "
                             "complete your Associate agreement."),
@@ -74,10 +119,10 @@ JOURNEY = [
 ]
 # status -> (journey step it's on, 0-based; what the applicant does next)
 NEXT_STEPS = {
-    "applied": (1, ["Gaven will call you to go over the program. Keep an eye on your phone and email."]),
-    "call_booked": (1, ["Join your call with Gaven at the time you booked. Bring your questions."]),
-    "requirements": (1, ["Complete the requirements Gaven went over with you.",
-                         "Gaven forwards your information to the American Red Cross when they're done."]),
+    "applied": (1, ["Our Associate Partner Coordinator will call you to go over the program. Keep an eye on your phone and email."]),
+    "call_booked": (1, ["Join your call with the Associate Partner Coordinator at the time you booked. Bring your questions."]),
+    "requirements": (1, ["Complete the requirements the Associate Partner Coordinator went over with you.",
+                         "The Associate Partner Coordinator forwards your information to the American Red Cross when they're done."]),
     "forwarded": (2, ["The American Red Cross will contact you directly to complete your Associate agreement.",
                       "Nothing to do with us until then."]),
     "red_cross_signed": (3, ["We're finalizing your setup. We'll let you know when it's done."]),
@@ -109,8 +154,23 @@ def check_answers(form, v: dict, e: dict) -> None:
         e["yearly_students"] = "About how many students do you certify (or expect to) in a year?"
     v["call_times"] = [t for t, _ in CALL_TIMES if t in form.getlist("call_times")]
     if not v["call_times"]:
-        e["call_times"] = "Choose when Gaven can call you."
+        e["call_times"] = "Choose when the Associate Partner Coordinator can call you."
     v["questions"] = (form.get("associate_questions") or "").strip()[:2000] or None
+    raw = (form.get("certs_last_year") or "").replace(",", "").strip()
+    v["certs_last_year"] = int(raw) if raw.isdigit() and int(raw) <= 1000000 else None
+    if raw and v["certs_last_year"] is None:
+        e["certs_last_year"] = "Enter a number, or leave it empty."
+    for name, choices, message in (
+            ("liability_insurance", LIABILITY_INSURANCE, "Tell us whether you have general liability insurance."),
+            ("red_cross_instructor", RED_CROSS_INSTRUCTOR, "Tell us whether you're a Red Cross instructor."),
+            ("growth_support", GROWTH_SUPPORT, "Choose how we can support your growth.")):
+        v[name] = form.get(name)
+        if v[name] not in {k for k, _ in choices}:
+            e[name] = message
+    v["growth_support_other"] = ((form.get("growth_support_other") or "").strip()[:300] or None
+                                 if v.get("growth_support") == "other" else None)
+    if v.get("growth_support") == "other" and not v["growth_support_other"]:
+        e["growth_support_other"] = "Tell us how we can support you."
 
 
 def _reference() -> str:
@@ -133,7 +193,9 @@ def insert(conn, v: dict, *, user_id: int | None, vendor_application_id: int | N
     row = {k: v.get(k) for k in (
         "first_name", "last_name", "email", "phone", "heard_from", "referred_by", "city", "state_code", "postal_code",
         "instructor_stage", "certifying_orgs", "courses", "red_cross_login_email", "business_name",
-        "business_website", "business_status", "yearly_students", "call_times", "questions", "source_page")}
+        "business_website", "business_status", "yearly_students", "call_times", "questions", "source_page",
+        "certs_last_year", "liability_insurance", "red_cross_instructor", "growth_support", "growth_support_other",
+        "signature_name", "terms_version")}
     row["certifying_orgs"] = row["certifying_orgs"] or []
     row["courses"] = row["courses"] or []
     for attempt in range(5):
@@ -143,14 +205,20 @@ def insert(conn, v: dict, *, user_id: int | None, vendor_application_id: int | N
                 INSERT INTO associate_applications (reference, vendor_application_id, user_account_id, first_name,
                     last_name, email, phone, heard_from, referred_by, city, state_code, postal_code, instructor_stage,
                     certifying_orgs, courses, red_cross_login_email, business_name, business_website, business_status,
-                    yearly_students, call_times, questions, source_page, video_watched_at, attested_at, client_ip)
+                    yearly_students, call_times, questions, source_page, video_watched_at, attested_at, client_ip,
+                    certs_last_year, liability_insurance, red_cross_instructor, growth_support, growth_support_other,
+                    signature_name, signed_at, terms_version, sms_transactional, sms_marketing)
                 VALUES (:reference, :vendor, :user, :first_name, :last_name, :email, :phone, :heard_from, :referred_by,
                     :city, :state_code, :postal_code, :instructor_stage, :certifying_orgs, :courses,
                     :red_cross_login_email, :business_name, :business_website, :business_status, :yearly_students,
-                    :call_times, :questions, :source_page, CASE WHEN :video THEN now() END, now(), CAST(:ip AS inet))
+                    :call_times, :questions, :source_page, CASE WHEN :video THEN now() END, now(), CAST(:ip AS inet),
+                    :certs_last_year, :liability_insurance, :red_cross_instructor, :growth_support,
+                    :growth_support_other, :signature_name, CASE WHEN CAST(:signature_name AS text) IS NOT NULL THEN now() END,
+                    :terms_version, :smst, :smsm)
                 RETURNING id, public_id, reference
             """), {**row, "reference": _reference(), "vendor": vendor_application_id, "user": user_id,
-                   "video": video_watched, "ip": client_ip}).mappings().one()
+                   "video": video_watched, "ip": client_ip, "smst": bool(v.get("sms_transactional")),
+                   "smsm": bool(v.get("sms_marketing"))}).mappings().one()
             point.commit()
             break
         except IntegrityError as exc:

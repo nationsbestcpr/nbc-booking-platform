@@ -295,3 +295,24 @@ INSERT INTO permissions (code, area, description, own_records_only) VALUES
 INSERT INTO role_permissions (role_code, permission_code)
 SELECT r, p FROM (VALUES ('operations'), ('manager')) AS v (r),
                  (VALUES ('associate_application.view'), ('associate_application.manage')) AS q (p);
+
+-- Certificates read at upload, terms and signatures (0019).
+INSERT INTO app_settings (key, value, description) VALUES
+  ('recruiting_bridge_url', '"https://www.redcross.org/take-a-class/instructor-training/bridge-courses"',
+   'Instructor application: the Red Cross Instructor Bridge page shown to applicants whose certificates are not Red Cross.'),
+  ('recruiting_red_cross_rule', '"any_instructor"',
+   'Instructor application: the Red Cross certificate a vendor applicant needs. any_instructor: any current Red Cross instructor or instructor trainer certificate; fa_cpr_aed: a Red Cross First Aid/CPR/AED instructor (or instructor trainer) certificate.'),
+  ('associate_terms', to_jsonb($t$This form serves as an agreement between Nation's Best CPR and the respondent. This agreement is not the final step in the process and respondent will be contacted by an American Red Cross representative to finalize the transition to Associate.
+
+I acknowledge the desire to establish, or change my instructor status to, an Associate Partner through American Red Cross. Associate status with American Red Cross will be under Nation's Best CPR, LLC as the Primary Training Partner. All certification processing will be my responsibility as will upholding ARC training standards for certificate issuance. Payment for certifications will be made at the time of processing via Red Cross Learning Center.
+
+Additionally, I/Company will be invoiced $10 per certification by Nation's Best CPR and will pay upon receipt, or no more than 5 days from receipt, to avoid termination of this agreement. Nation's Best CPR will invoice once per month for the certifications processed the month prior.
+
+RCLC privileges remain under the control of the company as does all student data. I/Company will be responsible for providing blended learning links to relative students and, if applicable, posting classes on the Class Listing Service.
+
+Associates must have a business name and carry general liability insurance.
+
+At any time either party may submit a 30 day notice to the other party to terminate this agreement. Any outstanding fees will be owed under the current terms. Nation's Best CPR reserves the right to terminate the agreement in the case of non-payment of fees and/or behavior that violates ARC policy.
+
+Current certification rate is $9.50. This rate may decrease but will not increase prior to January 2027.$t$::text),
+   'Associate Partner terms the applicant reads and signs on the application (the ARC Associate Agreement form''s terms, word for word, without staff names). Changing the text changes the version recorded with new signatures.');

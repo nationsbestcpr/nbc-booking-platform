@@ -19,7 +19,9 @@ _KEY = "_csrf"
 # Webhooks are signed by Stripe / GHL instead.
 _EXEMPT_PREFIXES = ("/webhooks/", "/api/")    # the API is called with a key, never a browser session
 # Embeddable forms: path -> how long (seconds) their signed token stays good.
-SIGNED_TOKEN_PATHS = {"/become-a-vendor": 24 * 3600}
+SIGNED_TOKEN_PATHS = {"/become-a-vendor": 24 * 3600, "/become-a-vendor/certificates/read": 24 * 3600}
+# Paths that take the token of another path's form (the certificate reader is part of the application form).
+SIGNED_TOKEN_SHARED = {"/become-a-vendor/certificates/read": "/become-a-vendor"}
 # The vendor application carries its uploads (8 slots, 10 MB a file); refuse anything bigger before reading it.
 SIGNED_PATH_MAX_BYTES = 90 * 1024 * 1024
 
@@ -66,8 +68,8 @@ def init_app(app: Flask) -> None:
         if request.path in SIGNED_TOKEN_PATHS:
             if (request.content_length or 0) > SIGNED_PATH_MAX_BYTES:
                 abort(413)
-            if not check_signed_form_token(request.path, request.form.get("csrf_token", ""),
-                                           SIGNED_TOKEN_PATHS[request.path]):
+            if not check_signed_form_token(SIGNED_TOKEN_SHARED.get(request.path, request.path),
+                                           request.form.get("csrf_token", ""), SIGNED_TOKEN_PATHS[request.path]):
                 abort(400, description="This form expired. Reload the page and try again.")
             return
         sent = request.form.get("csrf_token", "")

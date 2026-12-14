@@ -52,9 +52,14 @@ def answers(**overrides):
         "phone": "(804) 555-0142", "heard_from": "Referral", "referred_by": "Jamie Ortiz",
         "address_line1": "12 Grove Ave", "city": "Richmond", "state_code": "VA", "postal_code": "23220",
         "will_drive_two_hours": "yes", "instructor_stage": "part_time_years",
+        "red_cross_login_email": email, "documents_consent": "yes",
+        # The certificates as read at upload and confirmed: one file holding two Red Cross certificates
+        "cert_1_title": ["First Aid/CPR/AED Instructor r.25", "Basic Life Support Instructor r.25"],
+        "cert_1_org": ["ARC", "ARC"], "cert_1_level": ["instructor", "instructor"],
+        "cert_1_expires": [FUTURE, FUTURE], "cert_1_discipline": ["fa_cpr_aed", "bls"],
+        "handbook_read": "yes",
+        # Associate Partner only asks the organizations and courses instead (no uploads on that path)
         "certifying_orgs": ["ARC", "AHA"], "courses": ["FA/CPR/AED", "BLS"],
-        "red_cross_login_email": email, "arc_2025_update": "yes", "aha_2025_update": "no",
-        "cert_arc_fa_cpr_aed_expires": FUTURE, "cert_aha_bls_expires": FUTURE,
         "adult_manikins": "4", "infant_manikins": "4", "aed_trainers": "5", "limb_trainers": "4",
         "adult_bvms": "", "infant_bvms": "2", "has_laptop_hdmi": "yes", "has_printer": "no",
         "long_term_goal": "Subcontracting: teaching for other CPR businesses",
@@ -64,15 +69,20 @@ def answers(**overrides):
         "password": "a-long-test-password", "password_confirm": "a-long-test-password",
         # The Associate Partner questions (the path is Vendor + Associate Partner)
         "business_name": "Hale CPR LLC", "business_status": "running", "yearly_students": "100_499",
-        "call_times": ["mornings"],
+        "call_times": ["mornings"], "liability_insurance": "yes", "red_cross_instructor": "yes",
+        "growth_support": "marketing", "certs_last_year": "120",
+        # Step 10: the agreements and the signature
+        "responsibilities_agree": "yes", "associate_terms_agree": "yes", "signature_name": "Morgan Hale",
     }
     data.update(overrides)
+    if "signature_name" not in overrides:              # signs with the name in step 3
+        data["signature_name"] = f"{data.get('first_name') or ''} {data.get('last_name') or ''}".strip()
     return data
 
 
 def files(**overrides):
     f = {
-        "cert_arc_fa_cpr_aed": (PDF, "arc.pdf"), "cert_aha_bls": (JPEG, "aha.jpg"), "update_arc": (PDF, "update.pdf"),
+        "cert_1": (PDF, "certificates.pdf"),
         "doc_resume": (PDF, "resume.pdf"), "doc_drivers_license": (JPEG, "license.jpg"),
         "doc_background_check": (PDF, "background.pdf"), "doc_w9": (PDF, "w9.pdf"),
         "doc_equipment_photo": (PNG, "equipment.png"),
@@ -83,7 +93,7 @@ def files(**overrides):
 
 def send(client, data, upload, fetch=True, embed=False):
     path = "/become-a-vendor" + ("?embed=1" if embed else "")
-    body = {**data, **upload, "csrf_token": token(client, path)}
+    body = {k: v for k, v in {**data, **upload, "csrf_token": token(client, path)}.items() if v is not None}
     if embed:
         body["embed"] = "1"
     headers = {"X-Requested-With": "fetch"} if fetch else {}
@@ -119,17 +129,24 @@ def test_a_complete_application_is_saved_with_each_upload_in_its_slot(client, db
     partner = dbq.fetch_one("SELECT * FROM associate_applications WHERE email = :e", e=data["email"])
     assert partner["vendor_application_id"] == a["id"] and partner["user_account_id"] == account["id"]
     assert partner["status"] == "applied" and partner["business_name"] == "Hale CPR LLC"
-    assert a["certifying_orgs"] == ["ARC", "AHA"] and a["will_drive_two_hours"] is True
+    assert a["certifying_orgs"] == ["ARC"] and a["will_drive_two_hours"] is True
+    assert a["courses"] == ["First Aid/CPR/AED Instructor r.25", "Basic Life Support Instructor r.25"]
     assert a["adult_bvms"] is None and a["infant_bvms"] == 2 and a["video_watched_at"] is not None
-    docs = dbq.fetch_all("""SELECT doc_type, cert_key, stated_expires_on, content_type, check_status
+    docs = dbq.fetch_all("""SELECT doc_type, cert_key, stated_expires_on, stated_details, content_type, check_status
                              FROM vendor_application_documents WHERE vendor_application_id = :a ORDER BY id""", a=a["id"])
-    kinds = {(d["doc_type"], d["cert_key"]) for d in docs}
-    assert kinds == {("instructor_cert", "arc_fa_cpr_aed"), ("instructor_cert", "aha_bls"),
-                     ("cert_update", "arc_2025_update"), ("resume", None), ("drivers_license", None),
-                     ("background_check", None), ("w9", None), ("equipment_photo", None)}
+    kinds = sorted((d["doc_type"], d["cert_key"]) for d in docs)
+    assert kinds == sorted([("instructor_cert", None), ("resume", None), ("drivers_license", None),
+                            ("background_check", None), ("w9", None), ("equipment_photo", None)])
     assert all(d["check_status"] == "received" for d in docs)
-    cert = next(d for d in docs if d["cert_key"] == "arc_fa_cpr_aed")
-    assert cert["stated_expires_on"].isoformat() == FUTURE and cert["content_type"] == "application/pdf"
+    first = next(d for d in docs if d["doc_type"] == "instructor_cert")
+    assert [c["title"] for c in first["stated_details"]] == ["First Aid/CPR/AED Instructor r.25",
+                                                             "Basic Life Support Instructor r.25"]
+    assert first["stated_details"][0]["organization"] == "ARC" and first["content_type"] == "application/pdf"
+    assert first["stated_expires_on"].isoformat() == FUTURE
+    assert a["signature_name"] == "Morgan Hale" and a["signed_at"] and a["responsibilities_signed_at"]
+    assert a["documents_consent_at"] and a["handbook_read_at"] and a["terms_version"].startswith("pra:")
+    assert partner["signature_name"] == "Morgan Hale" and partner["red_cross_instructor"] == "yes"
+    assert partner["certs_last_year"] == 120 and partner["growth_support"] == "marketing"
 
 
 def test_missing_answers_and_documents_come_back_by_field_and_nothing_is_saved(client, dbq):
@@ -153,19 +170,41 @@ def test_only_pdfs_and_photos_are_accepted_and_the_equipment_slot_takes_photos_o
 
 
 def test_certificates_need_a_current_expiration_date_and_red_cross_needs_its_login(client):
-    r = send(client, answers(cert_arc_fa_cpr_aed_expires=PAST, red_cross_login_email=""), files())
+    r = send(client, answers(cert_1_expires=[PAST, PAST], red_cross_login_email=""), files())
     errors = r.get_json()["errors"]
-    assert "expired" in errors["cert_arc_fa_cpr_aed_expires"]
-    assert "red_cross_login_email" in errors
-    r = send(client, answers(certifying_orgs=["HSI"], cert_arc_fa_cpr_aed_expires="", cert_aha_bls_expires=""),
-             files(cert_arc_fa_cpr_aed=None, cert_aha_bls=None))
-    assert "Health & Safety Institute" in r.get_json()["errors"]["cert_hsi_fa_cpr_aed"]
+    assert "current instructor certificate" in errors["cert_1"]
+    r = send(client, answers(red_cross_login_email=""), files())
+    assert "red_cross_login_email" in r.get_json()["errors"]
+    r = send(client, answers(cert_1_title=["", "BLS Instructor"]), files())
+    assert "name of each certificate" in r.get_json()["errors"]["cert_1"]
+    r = send(client, answers(), files(cert_1=None))
+    assert "Attach this certificate" in r.get_json()["errors"]["cert_1"]
+
+
+def test_without_a_red_cross_instructor_certificate_the_form_points_to_the_bridge(client):
+    """Recruiting meeting, 12/11: no Red Cross instructor certificate, no vendor application until the bridge."""
+    only_aha = dict(cert_1_title="BLS Instructor", cert_1_org="AHA", cert_1_level="instructor", cert_1_expires=FUTURE,
+                    cert_1_discipline="bls", red_cross_login_email="")
+    r = send(client, answers(**only_aha), files())
+    message = r.get_json()["errors"]["cert_1"]
+    assert "Red Cross Instructor Bridge" in message and "redcross.org" in message and "Associate Partner only" in message
+    provider = dict(only_aha, cert_1_org="ARC", cert_1_level="provider")
+    assert "current instructor certificate" in send(client, answers(**provider), files()).get_json()["errors"]["cert_1"]
+    trainer = dict(only_aha, cert_1_org="ARC", cert_1_level="instructor_trainer", red_cross_login_email="rc@example.test")
+    assert send(client, answers(**trainer), files()).status_code == 200
+
+
+def test_the_form_asks_for_no_certificate_slots_and_no_2025_update(client):
+    html = client.get("/become-a-vendor").get_data(as_text=True)
+    assert "2025 update" not in html and "cert_arc_fa_cpr_aed" not in html
+    assert html.count('data-cert-spot="') == 6 and 'name="documents_consent"' in html
+    assert "Red Cross Instructor Bridge" in html and "Gaven" not in html
 
 
 def test_someone_not_yet_certified_can_still_apply(client, dbq):
-    data = answers(instructor_stage="not_certified", certifying_orgs=[], courses=[], red_cross_login_email="",
-                   cert_arc_fa_cpr_aed_expires="", cert_aha_bls_expires="", path="vendor")
-    r = send(client, data, files(cert_arc_fa_cpr_aed=None, cert_aha_bls=None, update_arc=None))
+    data = answers(instructor_stage="not_certified", red_cross_login_email="", path="vendor",
+                   cert_1_title=None, cert_1_org=None, cert_1_level=None, cert_1_expires=None, cert_1_discipline=None)
+    r = send(client, data, files(cert_1=None))
     assert r.status_code == 200, r.get_json()
     a = dbq.fetch_one("SELECT instructor_stage, certifying_orgs, red_cross_login_email FROM vendor_applications "
                      "WHERE email = :e", e=data["email"])
@@ -233,12 +272,10 @@ def test_the_intro_video_setting_becomes_an_embedded_player(app, client):
             conn.execute(text("UPDATE app_settings SET value = 'null' WHERE key = 'vendor_intro_video_url'"))
 
 
-def test_without_a_link_the_nbc_video_plays_with_captions(client):
+def test_without_a_link_the_form_shows_a_placeholder_and_needs_no_watching(client):
+    """Recruiting, 12/14: hold the video; a placeholder until the one Recruiting sent is in."""
     html = client.get("/become-a-vendor").get_data(as_text=True)
-    assert 'data-video="file"' in html and "/static/video/nbc-vendor-intro.mp4" in html
-    assert 'poster="/static/video/nbc-vendor-intro.jpg?v=' in html and 'kind="captions"' in html
-    assert re.search(r'src="/static/video/nbc-vendor-intro\.mp4\?v=\d+"', html)      # changes with the file
-    assert client.get("/static/video/nbc-vendor-intro.vtt").get_data(as_text=True).startswith("WEBVTT")
+    assert "welcome video is coming soon" in html and "nbc-vendor-intro.mp4" not in html and "<video" not in html
 
 
 def test_admins_set_the_video_and_the_check_settings(client, dbq, sign_in):
@@ -247,7 +284,7 @@ def test_admins_set_the_video_and_the_check_settings(client, dbq, sign_in):
     sign_in("admin@example.test")
     path = "/vendor-applications/settings"
     page = client.get(path).get_data(as_text=True)
-    assert "the NBC video that comes with the app" in page
+    assert "video coming soon" in page
     csrf = re.search(r'name="csrf_token" value="([^"]+)"', page).group(1)
     bad = client.post(path, data={"video_url": "https://example.com/video.avi", "min_confidence": "80",
                                   "auto_decline": "no", "max_age_days": "", "embed_anywhere": "yes", "csrf_token": csrf})

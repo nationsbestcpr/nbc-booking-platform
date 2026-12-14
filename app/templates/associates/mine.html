@@ -13,7 +13,7 @@
   <p>As a Red Cross Associate Partner, you run your own CPR training business with lower certification costs and support from our team. It's separate from teaching our classes as a vendor: you can do one, the other, or both.</p>
   <ol class="small">
     <li>Apply.</li>
-    <li>Gaven calls you to go over the program, its benefits and the requirements.</li>
+    <li>Our Associate Partner Coordinator calls you to go over the program, its benefits and the requirements.</li>
     <li>We forward your information to the American Red Cross, who contact you to complete your Associate agreement.</li>
     <li>We finalize your setup.</li>
   </ol>
@@ -22,6 +22,7 @@
     {{ csrf_input() }}
     <p class="muted">We use the details from your vendor application ({{ vendor.reference }}): {{ vendor.first_name }} {{ vendor.last_name }}, {{ vendor.email }}, {{ vendor.phone }}, {{ vendor.city }}, {{ vendor.state_code }}. Just a few questions about your business:</p>
     {% include "associates/_questions.html" %}
+    {% include "associates/_terms.html" %}
     <label class="check attest"><input type="checkbox" name="attest" value="yes"{{ picked('attest', 'yes') }} required aria-describedby="err-attest">
       <span>Everything here is true, and Nation's Best CPR may verify it and share it with the American Red Cross for the Associate agreement.</span></label>
     {{ err('attest') }}

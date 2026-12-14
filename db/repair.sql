@@ -415,3 +415,45 @@ BEGIN
       'background_check', 'w9', 'liability_insurance', 'responsibilities_agreement'));
   END IF;
 END $$;
+
+-- 0019: certificates read at upload, the applicant's corrections, consent, terms and signatures.
+ALTER TABLE vendor_application_documents ADD COLUMN IF NOT EXISTS stated_details jsonb;
+ALTER TABLE vendor_applications ADD COLUMN IF NOT EXISTS documents_consent_at timestamptz;
+ALTER TABLE vendor_applications ADD COLUMN IF NOT EXISTS signature_name text;
+ALTER TABLE vendor_applications ADD COLUMN IF NOT EXISTS signed_at timestamptz;
+ALTER TABLE vendor_applications ADD COLUMN IF NOT EXISTS responsibilities_signed_at timestamptz;
+ALTER TABLE vendor_applications ADD COLUMN IF NOT EXISTS terms_version text;
+ALTER TABLE vendor_applications ADD COLUMN IF NOT EXISTS sms_transactional boolean NOT NULL DEFAULT false;
+ALTER TABLE vendor_applications ADD COLUMN IF NOT EXISTS sms_marketing boolean NOT NULL DEFAULT false;
+ALTER TABLE associate_applications ADD COLUMN IF NOT EXISTS certs_last_year integer
+  CHECK (certs_last_year IS NULL OR certs_last_year BETWEEN 0 AND 1000000);
+ALTER TABLE associate_applications ADD COLUMN IF NOT EXISTS liability_insurance text
+  CHECK (liability_insurance IN ('yes', 'by_agreement'));
+ALTER TABLE associate_applications ADD COLUMN IF NOT EXISTS red_cross_instructor text
+  CHECK (red_cross_instructor IN ('yes', 'will_bridge'));
+ALTER TABLE associate_applications ADD COLUMN IF NOT EXISTS growth_support text CHECK (growth_support IN (
+  'certifications_only', 'group_calls', 'marketing', 'operations', 'other'));
+ALTER TABLE associate_applications ADD COLUMN IF NOT EXISTS growth_support_other text;
+ALTER TABLE associate_applications ADD COLUMN IF NOT EXISTS signature_name text;
+ALTER TABLE associate_applications ADD COLUMN IF NOT EXISTS signed_at timestamptz;
+ALTER TABLE associate_applications ADD COLUMN IF NOT EXISTS terms_version text;
+ALTER TABLE associate_applications ADD COLUMN IF NOT EXISTS sms_transactional boolean NOT NULL DEFAULT false;
+ALTER TABLE associate_applications ADD COLUMN IF NOT EXISTS sms_marketing boolean NOT NULL DEFAULT false;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'vendor_applications_signed') THEN
+    ALTER TABLE vendor_applications ADD CONSTRAINT vendor_applications_signed
+      CHECK ((signature_name IS NULL) = (signed_at IS NULL));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'associate_applications_signed') THEN
+    ALTER TABLE associate_applications ADD CONSTRAINT associate_applications_signed
+      CHECK ((signature_name IS NULL) = (signed_at IS NULL));
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'vendor_application_documents_cert_typed'
+                AND pg_get_constraintdef(oid) NOT LIKE '%cert_key IS NULL OR%') THEN
+    ALTER TABLE vendor_application_documents DROP CONSTRAINT vendor_application_documents_cert_typed;
+    ALTER TABLE vendor_application_documents ADD CONSTRAINT vendor_application_documents_cert_typed CHECK (
+      cert_key IS NULL OR doc_type IN ('instructor_cert', 'cert_update'));
+  END IF;
+END $$;
+

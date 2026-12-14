@@ -54,7 +54,8 @@ def settings() -> dict:
     age = _setting("vendor_background_check_max_age_days", None)
     return {"min_confidence": float(conf) if isinstance(conf, (int, float)) else 0.8,
             "auto_decline": _setting("vendor_checks_auto_decline", False) is True,
-            "background_max_age_days": int(age) if isinstance(age, (int, float)) and age > 0 else None}
+            "background_max_age_days": int(age) if isinstance(age, (int, float)) and age > 0 else None,
+            "red_cross_rule": red_cross_rule()}
 
 
 # --- What Claude is asked to read ----------------------------------------------------------------------------------
@@ -97,16 +98,47 @@ SPECS: dict[str, dict] = {
         },
     },
     "instructor_cert": {
-        "ask": "This should be a CPR / First Aid / BLS instructor certificate or card, from the American Red Cross, "
-               "the American Heart Association or the Health & Safety Institute. Tell an instructor (or instructor "
-               "trainer) certificate apart from a participant / provider certificate.",
+        "ask": "This file should hold the applicant's instructor certificates or cards: CPR, First Aid, AED, BLS, "
+               "ALS/ACLS, PALS, lifeguarding, wilderness, EMR or similar, from any organization (American Red Cross, "
+               "American Heart Association, Health & Safety Institute or another). A file may hold several "
+               "certificates (for example one per page): list every one, in the order they appear, each with its "
+               "own title, name, dates and level. Tell an instructor (or instructor trainer) certificate apart from "
+               "a participant / provider one. One certificate can name two levels (e.g. 'Instructor Trainer and "
+               "Instructor'): record it once, at its highest level. The expiry may be printed as 'Valid Until', "
+               "'Expires', 'Expiration Date' or 'Renew by'.",
         "fields": {
-            "organization": _ORG,
-            "level": {"type": "string", "enum": ["instructor", "instructor_trainer", "provider", "unknown"],
-                      "description": "instructor, instructor_trainer, provider (participant), or unknown."},
-            "course": {"type": ["string", "null"], "description": "The course or discipline, e.g. BLS Instructor."},
-            "issue_date": _DATE,
-            "expiration_date": _DATE,
+            "certificates": {
+                "type": "array",
+                "description": "Every certificate in the file; empty if there is none.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string",
+                                  "description": "The certification as printed, e.g. 'First Aid/CPR/AED Instructor "
+                                                 "r.25' or 'Basic Life Support Instructor'."},
+                        "organization": _ORG,
+                        "organization_name": {"type": ["string", "null"],
+                                              "description": "The issuing organization's name as printed."},
+                        "level": {"type": "string", "enum": ["instructor", "instructor_trainer", "provider",
+                                                             "unknown"],
+                                  "description": "instructor, instructor_trainer, provider (participant), or "
+                                                 "unknown."},
+                        "discipline": {"type": "string",
+                                       "enum": ["fa_cpr_aed", "bls", "als", "pals", "lifeguarding", "wilderness",
+                                                "emr", "other"],
+                                       "description": "fa_cpr_aed: First Aid/CPR/AED (any audience); bls: Basic Life "
+                                                      "Support / CPR for professional rescuers; als: ALS or ACLS; "
+                                                      "pals; lifeguarding; wilderness; emr; other."},
+                        "version": {"type": ["string", "null"],
+                                    "description": "Curriculum version if printed, e.g. r.25 or r.21. Null if none."},
+                        "person_name": {"type": ["string", "null"], "description": "The name printed on it."},
+                        "issue_date": _DATE,
+                        "expiration_date": _DATE,
+                    },
+                    "required": ["title", "organization", "organization_name", "level", "discipline", "version",
+                                 "person_name", "issue_date", "expiration_date"],
+                },
+            },
         },
     },
     "cert_update": {
@@ -276,6 +308,104 @@ def name_match(on_document: str | None, first: str, last: str) -> str | None:
     return "yes" if last_ok and first_ok else ("partial" if last_ok or first_ok else "no")
 
 
+INSTRUCTOR_LEVELS = ("instructor", "instructor_trainer")
+LEVEL_LABELS = {"instructor": "Instructor", "instructor_trainer": "Instructor Trainer", "provider": "Participant",
+                "unknown": "Level not shown"}
+
+
+def certificates_of(f: dict | None) -> list[dict]:
+    """The certificates a reading found (readings from before 0019 hold one, at the top level)."""
+    if not f:
+        return []
+    if isinstance(f.get("certificates"), list):
+        return [c for c in f["certificates"] if isinstance(c, dict)]
+    if f.get("organization") or f.get("level"):
+        return [{"title": f.get("course") or "", "organization": f.get("organization"), "level": f.get("level"),
+                 "discipline": "other", "version": None, "person_name": f.get("person_name"),
+                 "issue_date": f.get("issue_date"), "expiration_date": f.get("expiration_date")}]
+    return []
+
+
+def current_instructor(c: dict, today: date) -> bool:
+    exp = _parse_date(c.get("expiration_date"))
+    return c.get("level") in INSTRUCTOR_LEVELS and exp is not None and exp >= today
+
+
+def red_cross_ok(certs: list[dict], today: date, rule: str = "any_instructor") -> bool:
+    """Does any current certificate meet the Red Cross rule (setting recruiting_red_cross_rule)?"""
+    return any(c.get("organization") == "ARC" and current_instructor(c, today)
+               and (rule != "fa_cpr_aed" or c.get("discipline") == "fa_cpr_aed") for c in certs)
+
+
+def red_cross_rule() -> str:
+    rule = _setting("recruiting_red_cross_rule", "any_instructor")
+    return rule if rule in ("any_instructor", "fa_cpr_aed") else "any_instructor"
+
+
+def judge_certificates(f: dict, app: dict, today: date) -> Result:
+    """A certificate file passes when it holds at least one current instructor certificate in the applicant's name
+    (any organization: the Red Cross rule is the application's, in decide)."""
+    certs = certificates_of(f)
+    full = f"{app['first_name']} {app['last_name']}"
+    if not certs:
+        return Result("failed", "We couldn't find a certificate in this file. Upload your instructor certificate.")
+    teaching = [c for c in certs if c.get("level") in INSTRUCTOR_LEVELS]
+    if not teaching:
+        if all(c.get("level") == "provider" for c in certs):
+            return Result("failed", "This is a participant (provider) certificate. Upload your instructor "
+                                    "certificate.")
+        return Result("in_review", "Claude couldn't tell whether these are instructor certificates.")
+    good, partial, expired, no_date, wrong_name = [], [], [], [], []
+    for c in teaching:
+        names = name_match(c.get("person_name") or f.get("person_name"), app["first_name"], app["last_name"])
+        exp = _parse_date(c.get("expiration_date"))
+        if names == "no":
+            wrong_name.append(c)
+        elif exp is None:
+            no_date.append(c)
+        elif exp < today:
+            expired.append((c, exp))
+        elif names == "partial" or names is None:
+            partial.append(c)
+        else:
+            good.append(c)
+    if good:
+        return Result("passed", expires_on=min(_parse_date(c["expiration_date"]) for c in good))
+    if partial:
+        c = partial[0]
+        return Result("in_review", f"The name reads {c.get('person_name')!r}; the application says {full!r}.",
+                      expires_on=_parse_date(c.get("expiration_date")))
+    if no_date:
+        return Result("in_review", "Claude couldn't find the expiry date of " + (no_date[0].get("title") or
+                                                                                  "the certificate") + ".")
+    if expired:
+        c, exp = max(expired, key=lambda x: x[1])
+        return Result("failed", f"Your {c.get('title') or 'certificate'} expired on {exp:%B %-d, %Y}. Upload a "
+                                "current one.", expires_on=exp)
+    return Result("failed", f"The name on this certificate doesn't match the name on your application ({full}). "
+                            "If your name has changed, contact Vendor Relations.")
+
+
+def corrections(read: list[dict], stated: list[dict] | None) -> list[str]:
+    """What the applicant changed from the reading before sending, worth a person's look: a different
+    organization, level or a later expiry date. ('' title edits are only noted on the reading.)"""
+    notes = []
+    for i, s_ in enumerate(stated or []):
+        r = read[i] if i < len(read) else None
+        title = s_.get("title") or (r or {}).get("title") or f"certificate {i + 1}"
+        if r is None:
+            notes.append(f"{title}: added by the applicant (not found in the file)")
+            continue
+        if s_.get("organization") and s_.get("organization") != r.get("organization"):
+            notes.append(f"{title}: organization changed from {r.get('organization')} to {s_.get('organization')}")
+        if s_.get("level") and s_.get("level") != r.get("level"):
+            notes.append(f"{title}: level changed from {r.get('level')} to {s_.get('level')}")
+        se, re_ = _parse_date(s_.get("expires")), _parse_date(r.get("expiration_date"))
+        if se and (re_ is None or se > re_):
+            notes.append(f"{title}: expiry changed from {re_ or 'not found'} to {se}")
+    return notes
+
+
 def judge(doc: dict, app: dict, f: dict, today: date, conf: dict) -> Result:
     """Code's decision for one document from Claude's reading `f`."""
     label = va.DOC_LABELS.get(doc["doc_type"], "document")
@@ -341,19 +471,7 @@ def judge(doc: dict, app: dict, f: dict, today: date, conf: dict) -> Result:
         return Result("passed", expires_on=expires, date_of_birth=dob)
 
     if t == "instructor_cert":
-        org, level = f.get("organization"), f.get("level")
-        if level == "provider":
-            return Result("failed", "This is a participant (provider) certificate. Upload your instructor "
-                                    "certificate.", expires_on=expires)
-        if org not in ORG_NAMES:
-            return Result("failed", "We accept instructor certificates from the American Red Cross, the American "
-                                    "Heart Association or the Health & Safety Institute.")
-        if level not in ("instructor", "instructor_trainer"):
-            return Result("in_review", "Claude couldn't tell whether this is an instructor certificate. " + notes)
-        found = name_rule() or expiry_rule()
-        if found:
-            return found
-        return Result("passed", expires_on=expires)
+        return judge_certificates(f, app, today)
 
     if t == "cert_update":
         if not f.get("shows_2025_update"):
@@ -451,13 +569,30 @@ def decide(app: dict, docs: list[dict], conf: dict) -> tuple[str, str] | None:
                       and (d.get("check_details") or {}).get("side") in ("front", "both")]
     if not licence_fronts:
         return "manual_review", "No front of the driver's license was found."
-    certs = [d for d in blocking if d["doc_type"] == "instructor_cert" and d["check_status"] == "passed"]
-    orgs = {(d.get("check_details") or {}).get("organization") for d in certs}
-    if "ARC" in orgs:
-        return "verified", "Every required document passed."
-    if orgs & {"AHA", "HSI"}:
-        return "bridge_course", "Instructor certificate from " + " and ".join(sorted(orgs & {"AHA", "HSI"})) + " only."
-    return "manual_review", "No instructor certificate passed."
+    today = date.today()
+    certs = [c for d in blocking if d["doc_type"] == "instructor_cert" and d["check_status"] == "passed"
+             for c in certificates_of(d.get("check_details"))]
+    if not red_cross_ok(certs, today, conf.get("red_cross_rule", "any_instructor")):
+        others = sorted({ORG_NAMES.get(c.get("organization")) or c.get("organization_name") or "another organization"
+                         for c in certs if current_instructor(c, today)})
+        if others:
+            needed = ("a Red Cross First Aid/CPR/AED instructor certificate"
+                      if conf.get("red_cross_rule") == "fa_cpr_aed" else "a Red Cross instructor certificate")
+            return "bridge_course", f"No {needed[2:]} yet (has {', '.join(others)}): the Red Cross Instructor Bridge."
+        return "manual_review", "No current instructor certificate passed."
+    # Verified means every requirement is met (Recruiting meeting, 12/11), not only that documents passed.
+    owed = []
+    passed_types = {d["doc_type"] for d in blocking if d["check_status"] == "passed"}
+    if "w9" not in passed_types:
+        owed.append("a completed, signed W-9")
+    if not app.get("handbook_read_at"):
+        owed.append("confirm they read the Instructor Handbook")
+    if not app.get("responsibilities_signed_at") and "responsibilities_agreement" not in passed_types:
+        owed.append("sign the Professional Responsibilities Agreement")
+    if owed:
+        return "applied", "Waiting on the applicant: " + "; ".join(owed) + "."
+    return "verified", "Every requirement is met: documents passed, a Red Cross instructor certificate, the " \
+                       "Handbook read and the agreement signed."
 
 
 def documents(conn: Connection, app_id: int) -> list[dict]:
@@ -502,24 +637,39 @@ def run_check(job: dict) -> None:
     doc_id = job["entity_id"]
     doc = db.fetch_one("""
         SELECT d.id, d.vendor_application_id, d.doc_type, d.cert_key, d.content_type, d.data, d.replaced_at,
-               d.decided_by_user_id, a.first_name, a.last_name, a.email
+               d.decided_by_user_id, d.sha256, d.stated_details, a.first_name, a.last_name, a.email
           FROM vendor_application_documents d JOIN vendor_applications a ON a.id = d.vendor_application_id
          WHERE d.id = :d
     """, d=doc_id)
     if doc is None or doc["replaced_at"] is not None or doc["decided_by_user_id"] is not None:
         return                                    # gone, replaced, or decided by staff meanwhile: nothing to do
+    conf = settings()
+    cached = (db.fetch_one("SELECT details, usage FROM certificate_readings WHERE sha256 = :h", h=doc["sha256"])
+              if doc["doc_type"] == "instructor_cert" and (job.get("idempotency_key") or "").count(":") < 2
+              else None)                         # "Check again" (key vdoc-check:<id>:<n>) reads the file afresh
     try:
-        content = content_for(doc, bytes(doc["data"]))
+        if cached:                                   # read when it was uploaded: no second reading
+            fields, usage = dict(cached["details"]), {**(cached["usage"] or {}), "reused_upload_reading": True,
+                                                      "cost_usd": 0, "threshold": conf["min_confidence"]}
+        else:
+            content = content_for(doc, bytes(doc["data"]))
+            started = time.monotonic()
+            fields, usage = anthropic.read(system=SYSTEM, content=content, schema=schema_for(doc["doc_type"]),
+                                           max_tokens=_max_tokens(doc["doc_type"]))
+            usage = {**usage, "duration_ms": int((time.monotonic() - started) * 1000),
+                     "threshold": conf["min_confidence"]}
     except Unreadable as exc:
         fields, usage = {}, {}
         result = Result("in_review", f"Claude can't take {exc} as it is. Open it and decide by hand.")
     else:
-        conf = settings()
-        started = time.monotonic()
-        fields, usage = anthropic.read(system=SYSTEM, content=content, schema=schema_for(doc["doc_type"]))
-        usage = {**usage, "duration_ms": int((time.monotonic() - started) * 1000),
-                 "threshold": conf["min_confidence"]}
         result = judge(doc, doc, fields, date.today(), conf)
+        if doc["doc_type"] == "instructor_cert":
+            changed = corrections(certificates_of(fields), doc["stated_details"])
+            if changed:
+                fields = {**fields, "applicant_corrections": changed}
+                if result.status == "passed" or result.status == "failed":
+                    result = Result("in_review", "The applicant corrected what was read: " + "; ".join(changed) +
+                                    ". Open the file and decide.", expires_on=result.expires_on)
     # What Claude read, plus the check's own result (kept even if staff later decide the document by hand).
     details = ({**fields, **usage, "disqualifying": result.disqualifying, "result": result.status,
                 "result_reason": result.reason} if fields else None)
@@ -545,8 +695,73 @@ def run_check(job: dict) -> None:
         settle(conn, doc["vendor_application_id"])
 
 
+def _max_tokens(doc_type: str) -> int:
+    return 3000 if doc_type == "instructor_cert" else 1500
+
+
+class TooManyReadings(Exception):
+    """This address read too many new certificate files in the past hour."""
+
+
+READINGS_PER_HOUR = 20                 # new files read per address per hour (cached files don't count)
+
+
+def read_upload(data: bytes, content_type: str, *, client_ip: str | None, email: str | None) -> dict | None:
+    """Read a certificate file the moment the applicant chooses it on the form, so the form can fill in what it
+    shows for them to confirm or correct. Cached by the file's hash (the check after sending reuses it).
+    Returns {certificates, readable, document_kind, confidence, cached} or None when the reader isn't set up
+    (the form then asks the applicant to type the certificates in). Raises TooManyReadings or Unreadable."""
+    import hashlib
+    digest = hashlib.sha256(data).hexdigest()
+    row = db.fetch_one("SELECT details FROM certificate_readings WHERE sha256 = :h", h=digest)
+    if row is None:
+        if not anthropic.configured():
+            return None
+        recent = db.fetch_value("""
+            SELECT count(*) FROM certificate_readings
+             WHERE client_ip IS NOT DISTINCT FROM CAST(:ip AS inet) AND created_at > now() - interval '1 hour'
+        """, ip=client_ip)
+        if recent >= READINGS_PER_HOUR:
+            raise TooManyReadings()
+        content = content_for({"content_type": content_type, "doc_type": "instructor_cert"}, data)
+        started = time.monotonic()
+        fields, usage = anthropic.read(system=SYSTEM, content=content, schema=schema_for("instructor_cert"),
+                                       max_tokens=_max_tokens("instructor_cert"))
+        usage = {**usage, "duration_ms": int((time.monotonic() - started) * 1000), "at_upload": True}
+        bridge = not red_cross_ok(certificates_of(fields), date.today(), red_cross_rule())
+        with db.transaction() as conn:
+            conn.execute(text("""
+                INSERT INTO certificate_readings (sha256, details, usage, client_ip, email, bridge_needed)
+                VALUES (:h, CAST(:d AS jsonb), CAST(:u AS jsonb), CAST(:ip AS inet), :e, :b)
+                ON CONFLICT (sha256) DO NOTHING
+            """), {"h": digest, "d": json.dumps(fields), "u": json.dumps(usage), "ip": client_ip,
+                   "e": (email or "")[:200] or None, "b": bridge})
+        details, cached = fields, False
+    else:
+        details, cached = dict(row["details"]), True
+    certs = [{k: c.get(k) for k in ("title", "organization", "organization_name", "level", "discipline", "version",
+                                    "person_name", "expiration_date")} for c in certificates_of(details)]
+    return {"certificates": certs, "readable": bool(details.get("readable")),
+            "document_kind": details.get("document_kind"), "confidence": details.get("confidence"),
+            "marked_sample": bool(details.get("marked_sample")), "cached": cached, "sha256": digest}
+
+
 def _yn(v) -> str:
     return "yes" if v is True else "no" if v is False else "?"
+
+
+def _certs_line(f: dict) -> str:
+    org = {"ARC": "Red Cross", "AHA": "AHA", "HSI": "HSI"}
+    parts = []
+    for c in certificates_of(f):
+        bits = [org.get(c.get("organization") or "", c.get("organization_name") or c.get("organization")),
+                c.get("title"), c.get("person_name"),
+                c.get("expiration_date") and f"expires {c.get('expiration_date')}"]
+        parts.append(" · ".join(str(b) for b in bits if b))
+    line = " | ".join(parts) or "no certificate found"
+    if f.get("applicant_corrections"):
+        line += " | corrected by the applicant: " + "; ".join(f["applicant_corrections"])
+    return line
 
 
 def summary(doc_type: str, f: dict | None) -> str:
@@ -557,7 +772,7 @@ def summary(doc_type: str, f: dict | None) -> str:
     org = {"ARC": "Red Cross", "AHA": "AHA", "HSI": "HSI"}.get(g("organization") or "", g("organization"))
     exp = f"expires {g('expiration_date')}" if g("expiration_date") else None
     parts = {
-        "instructor_cert": [g("person_name"), org, (g("level") or "").replace("_", " ") or None, g("course"), exp],
+        "instructor_cert": [_certs_line(f)],
         "cert_update": [g("person_name"), org, "2025 update " + ("shown" if f.get("shows_2025_update") else "not shown"),
                         g("completion_date") and f"completed {g('completion_date')}"],
         "drivers_license": [g("person_name"), g("side") and f"{g('side')} side", g("issuing_state"), exp],
@@ -584,6 +799,29 @@ def _when(value) -> str:
     return f"{d:%b %-d, %Y}" if d else ""
 
 
+ORG_SHORT = {"ARC": "Red Cross", "AHA": "American Heart", "HSI": "HSI"}
+
+
+def _cert_rows(f: dict, first: str, last: str, today: date) -> list[tuple[str, str]]:
+    """One row per certificate found: what it is, whose, and until when (or why it doesn't count)."""
+    rows = []
+    for c in certificates_of(f):
+        exp = _parse_date(c.get("expiration_date"))
+        org = ORG_SHORT.get(c.get("organization") or "", c.get("organization_name") or "")
+        what = " ".join(b for b in (org, c.get("title") or "Certificate") if b)
+        names = name_match(c.get("person_name") or f.get("person_name"), first, last)
+        if c.get("level") == "provider":
+            rows.append((f"{what}: a participant certificate, not an instructor one", "bad"))
+        elif exp and exp < today:
+            rows.append((f"{what}: expired {exp:%b %-d, %Y}", "bad"))
+        elif names == "no":
+            rows.append((f"{what}: the name doesn't match your application", "bad"))
+        else:
+            rows.append((f"{what}" + (f": valid until {exp:%b %-d, %Y}" if exp else ""),
+                         "ok" if exp and c.get("level") in INSTRUCTOR_LEVELS else ""))
+    return rows
+
+
 def applicant_checklist(doc_type: str, f: dict | None, status: str, first: str, last: str,
                         today: date | None = None) -> list[tuple[str, str]]:
     """What we checked on one document, for the applicant's own page: [(what, "ok" | "bad" | "")].
@@ -603,7 +841,7 @@ def applicant_checklist(doc_type: str, f: dict | None, status: str, first: str, 
     exp_row = ((f"Not expired: expires {_when(f.get('expiration_date'))}", mark(exp >= today)) if exp else
                ("Expiration date", "ok" if passed else ""))
     rows = {
-        "instructor_cert": [kind_row("an instructor certificate"), name_row, exp_row],
+        "instructor_cert": _cert_rows(f, first, last, today) or [kind_row("an instructor certificate")],
         "cert_update": [kind_row("a 2025 update record"),
                         ("Shows the 2025 update" + (f": {_when(f.get('completion_date'))}" if f.get("completion_date") else ""),
                          mark(passed or f.get("shows_2025_update")))],

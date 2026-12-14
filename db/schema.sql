@@ -1838,6 +1838,15 @@ CREATE TABLE vendor_applications (
   date_of_birth           date,                        -- read from the driver's license (build spec)
   checks_done_at          timestamptz,                 -- when every current document had been checked
   handbook_read_at        timestamptz,                 -- "I've read the Instructor Handbook" (0018)
+  -- Consent, terms and the electronic signature (0019)
+  documents_consent_at    timestamptz,                 -- ticked "how my documents are stored and read"
+  signature_name          text,                        -- the full name typed as the signature
+  signed_at               timestamptz,
+  responsibilities_signed_at timestamptz,              -- the Professional Responsibilities Agreement, e-signed
+  terms_version           text,                        -- which agreement text they signed (a short hash)
+  sms_transactional       boolean NOT NULL DEFAULT false,
+  sms_marketing           boolean NOT NULL DEFAULT false,
+  CONSTRAINT vendor_applications_signed CHECK ((signature_name IS NULL) = (signed_at IS NULL)),
   CONSTRAINT vendor_applications_red_cross_login CHECK (
     NOT ('ARC' = ANY (certifying_orgs)) OR red_cross_login_email IS NOT NULL),
   CONSTRAINT vendor_applications_status_fkey FOREIGN KEY (status) REFERENCES vendor_application_statuses (code),
@@ -1876,7 +1885,7 @@ CREATE TABLE vendor_application_documents (
                             'resume', 'drivers_license', 'instructor_cert', 'cert_update', 'equipment_photo',
                             'background_check', 'w9', 'liability_insurance',
                             'responsibilities_agreement')),   -- the signed Professional Responsibilities Agreement
-  cert_key                text CHECK (cert_key ~ '^(arc|aha|hsi)_[a-z0-9_]+$'),   -- which certificate, e.g. arc_fa_cpr_aed
+  cert_key                text CHECK (cert_key ~ '^(arc|aha|hsi)_[a-z0-9_]+$'),   -- the old labeled slot (before 0019)
   stated_expires_on       date,                                  -- the expiry date the applicant typed
   file_name               text NOT NULL,
   content_type            text NOT NULL CHECK (content_type IN (
@@ -1897,8 +1906,9 @@ CREATE TABLE vendor_application_documents (
   replaces_document_id    bigint REFERENCES vendor_application_documents (id),
   replaced_at             timestamptz,    -- set when the applicant uploads a new one in its place
   decided_by_user_id      bigint REFERENCES user_accounts (id),   -- staff decided it by hand
+  stated_details          jsonb,          -- certificates as the applicant confirmed or corrected them (0019)
   CONSTRAINT vendor_application_documents_cert_typed CHECK (
-    (doc_type IN ('instructor_cert', 'cert_update')) = (cert_key IS NOT NULL)),
+    cert_key IS NULL OR doc_type IN ('instructor_cert', 'cert_update')),
   CONSTRAINT vendor_application_documents_checked CHECK (
     check_status = 'received' OR checked_at IS NOT NULL),
   CONSTRAINT vendor_application_documents_source_check CHECK (source IN ('application', 'resubmission')),
@@ -1909,6 +1919,21 @@ CREATE INDEX vendor_application_documents_check_idx ON vendor_application_docume
 CREATE INDEX vendor_application_documents_current_idx ON vendor_application_documents (vendor_application_id)
   WHERE replaced_at IS NULL;
 COMMENT ON TABLE vendor_application_documents IS '[OWNED until the recruiting base takes it] The files a vendor applicant uploads, one typed slot each, with the automatic check''s result.';
+
+-- What Claude read from a certificate file the moment it was uploaded, before the application is sent (0019).
+-- Keyed by the file's hash: the check after sending uses this reading instead of reading the file again.
+CREATE TABLE certificate_readings (
+  sha256                  text PRIMARY KEY CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  details                 jsonb NOT NULL,          -- every certificate in the file (never ID or certificate numbers)
+  usage                   jsonb,                   -- model, tokens, cost, time
+  client_ip               inet,                    -- for the hourly limit on readings from one address
+  email                   text,                    -- the applicant's email, when step 3 had it
+  bridge_needed           boolean NOT NULL DEFAULT false,   -- no Red Cross instructor certificate in it
+  created_at              timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX certificate_readings_ip_idx ON certificate_readings (client_ip, created_at);
+CREATE INDEX certificate_readings_created_idx ON certificate_readings (created_at);
+COMMENT ON TABLE certificate_readings IS '[OWNED] What the document reader found in an instructor certificate file at upload time, by file hash; reused by the check after the application is sent.';
 
 -- History and notes ------------------------------------------------------------------------------------------------
 -- Every status change, check result, staff decision and note. A status change made by staff carries a note.
@@ -1985,6 +2010,19 @@ CREATE TABLE associate_applications (
   status_changed_at       timestamptz NOT NULL DEFAULT now(),
   created_at              timestamptz NOT NULL DEFAULT now(),
   updated_at              timestamptz NOT NULL DEFAULT now(),
+  -- The ARC Associate Agreement form's fields, terms and signature (0019)
+  certs_last_year         integer CHECK (certs_last_year IS NULL OR certs_last_year BETWEEN 0 AND 1000000),
+  liability_insurance     text CHECK (liability_insurance IN ('yes', 'by_agreement')),
+  red_cross_instructor    text CHECK (red_cross_instructor IN ('yes', 'will_bridge')),
+  growth_support          text CHECK (growth_support IN (
+                            'certifications_only', 'group_calls', 'marketing', 'operations', 'other')),
+  growth_support_other    text,
+  signature_name          text,
+  signed_at               timestamptz,
+  terms_version           text,
+  sms_transactional       boolean NOT NULL DEFAULT false,
+  sms_marketing           boolean NOT NULL DEFAULT false,
+  CONSTRAINT associate_applications_signed CHECK ((signature_name IS NULL) = (signed_at IS NULL)),
   CONSTRAINT associate_applications_red_cross_login CHECK (
     NOT ('ARC' = ANY (certifying_orgs)) OR red_cross_login_email IS NOT NULL),
   CONSTRAINT associate_applications_follow_token CHECK ((follow_token_hash IS NULL) = (follow_token_expires_at IS NULL))

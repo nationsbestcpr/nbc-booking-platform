@@ -1,0 +1,18 @@
+{# The Associate Partner terms, signature and message consents (the account form; the application has its own step 10). #}
+<div class="terms-box">
+  <h3>Associate Partner terms</h3>
+  <div class="terms-text small" tabindex="0" aria-label="Associate Partner terms">
+    {% for para in associate_terms.split('\n\n') if para.strip() %}<p>{{ para }}</p>{% endfor %}
+  </div>
+  <label class="check"><input type="checkbox" name="associate_terms_agree" value="yes"{{ picked('associate_terms_agree', 'yes') }} required aria-describedby="err-associate_terms_agree">
+    <span>I agree to the Associate Partner terms above. My typed name below is my signature.</span></label>
+  {{ err('associate_terms_agree') }}
+</div>
+{{ text('signature_name', 'Your signature: type your full name', autocomplete='name', maxlength=160, hint='Your first and last name as they are on your application.') }}
+<fieldset class="field consents">
+  <legend>Messages from us <span class="opt">optional</span></legend>
+  <label class="check small"><input type="checkbox" name="sms_transactional" value="yes"{{ picked('sms_transactional', 'yes') }}>
+    <span>I consent to receive transactional text messages about my application, account and the services I've requested. Message frequency may vary. Message and data rates may apply. Reply HELP for help or STOP to opt out.</span></label>
+  <label class="check small"><input type="checkbox" name="sms_marketing" value="yes"{{ picked('sms_marketing', 'yes') }}>
+    <span>I consent to receive marketing and promotional text messages. Message frequency may vary. Message and data rates may apply. Reply HELP for help or STOP to opt out.</span></label>
+</fieldset>

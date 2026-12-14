@@ -32,13 +32,20 @@ def reading(**fields):
     return {**base, **fields}
 
 
+def cert(title="First Aid/CPR/AED Instructor r.25", **fields):
+    """One certificate in a reading of a certificate file (a file can hold several)."""
+    base = {"title": title, "organization": "ARC", "organization_name": "American Red Cross", "level": "instructor",
+            "discipline": "fa_cpr_aed", "version": "r.25", "person_name": "Morgan Hale", "issue_date": "2025-01-10",
+            "expiration_date": FUTURE}
+    return {**base, **fields}
+
+
 GOOD = {
     "Resume": reading(),
     "Driver's license": reading(side="front", expiration_date=FUTURE, date_of_birth="1990-04-02", issuing_state="VA"),
-    "Instructor certificate (Red Cross": reading(organization="ARC", level="instructor", course="FA/CPR/AED Instructor",
-                                                  issue_date="2025-01-10", expiration_date=FUTURE),
-    "Instructor certificate (AHA": reading(organization="AHA", level="instructor", course="BLS Instructor",
-                                           issue_date="2025-01-10", expiration_date=FUTURE),
+    "Instructor certificate": reading(certificates=[
+        cert("First Aid/CPR/AED Instructor r.25", discipline="fa_cpr_aed"),
+        cert("Basic Life Support Instructor r.25", discipline="bls")]),
     "2025 update": reading(organization="ARC", shows_2025_update=True, completion_date="2025-06-01"),
     "Background check": reading(provider="SentryLink", report_date=date.today().isoformat(),
                                 includes_sex_offender_registry_search=True, outcome="clear", registry_listing=False,
@@ -103,6 +110,10 @@ def claude(monkeypatch):
 
 
 def apply_and_check(client, app, dbq, claude, overrides=None, **answer_overrides):
+    with app.app_context():                 # no reading cached at upload time: the fake reads each file
+        from app import db as _db
+        with _db.transaction() as conn:
+            conn.execute(text("DELETE FROM certificate_readings"))
     data = answers(**answer_overrides)
     r = send(client, data, files())
     assert r.status_code == 200, (r.status_code, r.get_data(as_text=True)[:800])
@@ -140,13 +151,81 @@ def test_a_license_needs_the_applicants_name_and_a_future_expiry_and_gives_the_d
 
 
 def test_certificates_must_be_instructor_level_and_current():
-    assert judge("instructor_cert", GOOD["Instructor certificate (AHA"], "aha_bls").status == "passed"
-    provider = judge("instructor_cert", reading(organization="ARC", level="provider", expiration_date=FUTURE))
+    assert judge("instructor_cert", GOOD["Instructor certificate"]).status == "passed"
+    aha = judge("instructor_cert", reading(certificates=[cert("BLS Instructor", organization="AHA", discipline="bls")]))
+    assert aha.status == "passed"                       # a document check; the Red Cross rule is the application's
+    other_org = judge("instructor_cert", reading(certificates=[cert("Wilderness First Aid Instructor",
+                                                                    organization="other", discipline="wilderness")]))
+    assert other_org.status == "passed"                 # any organization is read and accepted as a certificate
+    provider = judge("instructor_cert", reading(certificates=[cert("Adult First Aid/CPR/AED", level="provider")]))
     assert provider.status == "failed" and "provider" in provider.reason
-    assert judge("instructor_cert", reading(organization="other", level="instructor",
-                                            expiration_date=FUTURE)).status == "failed"
-    assert judge("instructor_cert", reading(organization="ARC", level="instructor",
-                                            expiration_date=PAST)).status == "failed"
+    expired = judge("instructor_cert", reading(certificates=[cert(expiration_date=PAST)]))
+    assert expired.status == "failed" and "expired" in expired.reason
+    one_good = judge("instructor_cert", reading(certificates=[cert(expiration_date=PAST), cert("BLS Instructor")]))
+    assert one_good.status == "passed" and one_good.expires_on.isoformat() == FUTURE
+    assert judge("instructor_cert", reading(certificates=[])).status == "failed"
+    assert judge("instructor_cert", reading(certificates=[cert(person_name="Jordan Price")])).status == "failed"
+
+
+def test_a_file_of_several_real_certificates_is_read_as_each_one():
+    """Shaped like Recruiting's sample (12/14): five Red Cross certificates in one PDF, two name spellings."""
+    sample = reading(person_name="Tracy Houston-Madden", certificates=[
+        cert("First Aid/CPR/AED r.25 Instructor Trainer and First Aid/CPR/AED Instructor", level="instructor_trainer",
+             person_name="Tracy Houston-Madden", expiration_date="2028-05-19"),
+        cert("First Aid/CPR/AED r.25 Instructor Trainer and First Aid/CPR/AED Instructor", level="instructor_trainer",
+             person_name="Tracy Houston", expiration_date="2028-05-19"),
+        cert("Basic Life Support Instructor r.25", discipline="bls", person_name="Tracy Houston",
+             expiration_date="2028-01-31"),
+        cert("First Aid/CPR/AED Instructor r.25", person_name="Tracy Houston", expiration_date="2027-12-17"),
+        cert("Basic Life Support Instructor", discipline="bls", version=None, person_name="Tracy Houston",
+             expiration_date="2027-08-31")])
+    app = {"first_name": "Tracy", "last_name": "Houston"}
+    found = vc.judge({"doc_type": "instructor_cert", "cert_key": None}, app, sample, date(2026, 12, 14), CONF)
+    assert found.status == "passed" and found.expires_on == date(2027, 8, 31)
+    assert vc.red_cross_ok(vc.certificates_of(sample), date(2026, 12, 14), "fa_cpr_aed")
+    rows = vc._cert_rows(sample, "Tracy", "Houston", date(2026, 12, 14))
+    assert len(rows) == 5 and all(st == "ok" for _, st in rows)
+    assert "Red Cross Basic Life Support Instructor r.25: valid until Jan 31, 2028" in [w for w, _ in rows]
+    hyphen = {"first_name": "Tracy", "last_name": "Houston-Madden"}
+    assert vc.judge({"doc_type": "instructor_cert", "cert_key": None}, hyphen, sample, date(2026, 12, 14),
+                    CONF).status == "passed"            # the first certificate carries the full name
+
+
+def test_the_red_cross_rule_and_the_bridge():
+    today = date.today()
+    arc_bls = [cert("BLS Instructor", discipline="bls")]
+    assert vc.red_cross_ok(arc_bls, today, "any_instructor") and not vc.red_cross_ok(arc_bls, today, "fa_cpr_aed")
+    assert not vc.red_cross_ok([cert(organization="AHA")], today)
+    assert not vc.red_cross_ok([cert(expiration_date=PAST)], today)
+    docs = [{"doc_type": "instructor_cert", "check_status": "passed", "replaced_at": None,
+             "check_details": reading(certificates=[cert("BLS Instructor", organization="AHA", organization_name=None,
+                                                          discipline="bls")])}]
+    for t in ("resume", "w9", "background_check", "equipment_photo"):
+        docs.append({"doc_type": t, "check_status": "passed", "replaced_at": None, "check_details": {}})
+    docs.append({"doc_type": "drivers_license", "check_status": "passed", "replaced_at": None,
+                 "check_details": {"side": "front"}})
+    app = {"instructor_stage": "full_time", "adult_manikins": 4, "infant_manikins": 4, "aed_trainers": 4,
+           "limb_trainers": 4, "handbook_read_at": "x", "responsibilities_signed_at": "x"}
+    status, note = vc.decide(app, docs, {**CONF, "red_cross_rule": "any_instructor"})
+    assert status == "bridge_course" and "American Heart Association" in note
+    docs[0]["check_details"] = reading(certificates=[cert()])
+    assert vc.decide(app, docs, {**CONF, "red_cross_rule": "any_instructor"})[0] == "verified"
+    unsigned = {**app, "responsibilities_signed_at": None}
+    status, note = vc.decide(unsigned, docs, CONF)
+    assert status == "applied" and "sign the Professional Responsibilities Agreement" in note
+    status, note = vc.decide({**app, "handbook_read_at": None}, docs, CONF)
+    assert status == "applied" and "Instructor Handbook" in note
+    no_w9 = [d for d in docs if d["doc_type"] != "w9"]
+    assert "W-9" in vc.decide(app, no_w9, CONF)[1]
+
+
+def test_what_the_applicant_corrected_goes_to_a_person():
+    read = [cert(organization="AHA", expiration_date="2027-01-01")]
+    notes = vc.corrections(read, [{"title": "BLS", "organization": "ARC", "level": "instructor", "expires": "2028-01-01"}])
+    assert any("organization changed from AHA to ARC" in n for n in notes)
+    assert any("expiry changed" in n for n in notes)
+    same = [{"title": "X", "organization": "AHA", "level": "instructor", "expires": "2027-01-01"}]
+    assert vc.corrections(read, same) == []
 
 
 def test_background_checks_follow_the_spec():
@@ -179,15 +258,16 @@ def _docs(*rows):
 
 
 ALL_PASSED = [("resume", "passed", None), ("drivers_license", "passed", {"side": "front"}),
-              ("instructor_cert", "passed", {"organization": "ARC"}), ("background_check", "passed", None),
+              ("instructor_cert", "passed", {"certificates": [cert()]}), ("background_check", "passed", None),
               ("w9", "passed", None), ("equipment_photo", "passed", None)]
 STATED = {"adult_manikins": 4, "infant_manikins": 4, "aed_trainers": 4, "limb_trainers": 4,
-          "instructor_stage": "full_time"}
+          "instructor_stage": "full_time", "handbook_read_at": "2026-12-14", "responsibilities_signed_at": "2026-12-14"}
 
 
 def test_the_next_status_follows_the_build_spec():
     assert vc.decide(STATED, _docs(*ALL_PASSED), CONF)[0] == "verified"
-    aha_only = [r if r[0] != "instructor_cert" else ("instructor_cert", "passed", {"organization": "AHA"})
+    aha_only = [r if r[0] != "instructor_cert" else
+                ("instructor_cert", "passed", {"certificates": [cert(organization="AHA", organization_name=None)]})
                 for r in ALL_PASSED]
     assert vc.decide(STATED, _docs(*aha_only), CONF)[0] == "bridge_course"
     assert vc.decide(STATED, _docs(*ALL_PASSED, ("w9", "failed", None)), CONF)[0] == "needs_fix"
@@ -203,7 +283,7 @@ def test_the_next_status_follows_the_build_spec():
 
 def test_every_upload_is_checked_by_claude_and_a_clean_application_is_verified(client, app, dbq, claude):
     a, docs, fake, _ = apply_and_check(client, app, dbq, claude)
-    assert len(docs) == 8 and len(fake.calls) >= 8
+    assert len(docs) == 6 and len(fake.calls) >= 5          # the certificate file may reuse its upload reading
     assert {"document", "image"} <= {c["blocks"][0] for c in fake.calls}
     assert all(d["check_status"] == "passed" for d in docs), [(d["doc_type"], d["check_reason"]) for d in docs]
     assert a["status"] == "verified" and a["checks_done_at"] is not None
@@ -212,19 +292,44 @@ def test_every_upload_is_checked_by_claude_and_a_clean_application_is_verified(c
     assert lic["check_details"]["model"] == "claude-sonnet-5-5" and lic["expires_on"].isoformat() == FUTURE
     events = dbq.fetch_all("SELECT kind, to_status, actor_user_id FROM vendor_application_events "
                            "WHERE vendor_application_id = :a ORDER BY id", a=a["id"])
-    assert events[0]["kind"] == "submitted" and sum(e["kind"] == "check" for e in events) == 8
+    assert events[0]["kind"] == "submitted" and sum(e["kind"] == "check" for e in events) == len(docs)
     assert events[-1]["kind"] == "status" and events[-1]["to_status"] == "verified" and events[-1]["actor_user_id"] is None
 
 
-def test_an_aha_only_applicant_is_sent_to_the_bridge_course(client, app, dbq, claude):
-    a, _, _, _ = apply_and_check(client, app, dbq, claude, {
-        "Instructor certificate (Red Cross": reading(organization="AHA", level="instructor",
-                                                      expiration_date=FUTURE)})
-    assert a["status"] == "bridge_course"
+def test_a_certificate_the_applicant_relabeled_goes_to_review(client, app, dbq, claude):
+    """Read as AHA, sent as Red Cross: a person looks (the bridge rule is tested on decide above)."""
+    a, docs, _, _ = apply_and_check(client, app, dbq, claude, {
+        "Instructor certificate": reading(certificates=[cert(organization="AHA"), cert("BLS", organization="AHA")])})
+    c = next(d for d in docs if d["doc_type"] == "instructor_cert")
+    assert c["check_status"] == "in_review" and "corrected" in c["check_reason"]
+    assert a["status"] == "manual_review"
+
+
+def test_a_reading_made_at_upload_is_reused_by_the_check(client, app, dbq, claude):
+    import hashlib
+    fake = claude()
+    with app.app_context():
+        from app import db as _db
+        with _db.transaction() as conn:
+            conn.execute(text("INSERT INTO certificate_readings (sha256, details) VALUES (:h, CAST(:d AS jsonb)) "
+                              "ON CONFLICT (sha256) DO UPDATE SET details = EXCLUDED.details"),
+                         {"h": hashlib.sha256(PDF).hexdigest(), "d": _json.dumps(GOOD["Instructor certificate"])})
+    data = answers()
+    send(client, data, files())
+    run_checks(app)
+    assert not any(c["as"].startswith("Instructor certificate") for c in fake.calls)
+    c = dbq.fetch_one("""SELECT d.check_status, d.check_details FROM vendor_application_documents d
+                          JOIN vendor_applications a ON a.id = d.vendor_application_id
+                         WHERE a.email = :e AND d.doc_type = 'instructor_cert'""", e=data["email"])
+    assert c["check_status"] == "passed" and c["check_details"]["reused_upload_reading"] is True
 
 
 def test_without_the_api_key_documents_wait(client, app, dbq, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    with app.app_context():
+        from app import db as _db
+        with _db.transaction() as conn:
+            conn.execute(text("DELETE FROM certificate_readings"))   # no reading from upload time to reuse
     data = answers()
     send(client, data, files())
     run_checks(app)
@@ -639,8 +744,9 @@ def test_a_sample_copy_fails_for_a_real_applicant_but_not_for_the_test_applicant
 
 
 def test_each_reading_has_a_one_line_summary():
-    line = vc.summary("instructor_cert", GOOD["Instructor certificate (Red Cross"])
-    assert "Morgan Hale" in line and "Red Cross" in line and "instructor" in line and f"expires {FUTURE}" in line
+    line = vc.summary("instructor_cert", GOOD["Instructor certificate"])
+    assert "Morgan Hale" in line and "Red Cross" in line and "Basic Life Support Instructor r.25" in line
+    assert f"expires {FUTURE}" in line and " | " in line
     assert "4 adult" in vc.summary("equipment_photo", GOOD["Equipment photo"])
     assert vc.summary("w9", None) == ""
 

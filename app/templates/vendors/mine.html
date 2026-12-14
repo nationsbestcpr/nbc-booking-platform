@@ -57,8 +57,8 @@
 
 {% if before_call %}
 <section class="panel" id="before-call" aria-labelledby="before-title">
-  <h2 id="before-title">Before your onboarding call</h2>
-  <p class="muted">Read and sign these before your call. Most questions (like how you're paid) are answered in them.</p>
+  <h2 id="before-title">Still to do before you're verified</h2>
+  <p class="muted">We mark you verified once your documents pass, you've read the Handbook and you've signed the agreement. Most questions (like how you're paid) are answered in them. The Handbook is confidential: please don't share it.</p>
   <ul class="vdownloads">
   {% set signed = docs|selectattr('doc_type', 'equalto', 'responsibilities_agreement')|list %}
   {% for d in downloads %}
@@ -67,8 +67,9 @@
         <span><strong>{{ d.label }}</strong><br><span class="small muted">
           {% if d.code == 'w9' %}Fill in, sign and upload with your documents.
           {% elif d.code == 'instructor_handbook' %}{% if a.handbook_read_at %}Read on {{ a.handbook_read_at|office_time }}.{% else %}Read it, then confirm below.{% endif %}
-          {% else %}{% if signed %}Signed copy sent: {{ check_labels[signed[0].check_status]|lower }}.{% else %}Sign it and upload the signed copy below.{% endif %}{% endif %}</span></span>
-        {% if d.ready %}<a class="pill light-border small-pill" href="{{ url_for('vendors.download', code=d.code) }}" target="_blank" rel="noopener">Download PDF<span class="sr-only">: {{ d.label }} (opens in a new tab)</span></a>
+          {% elif a.responsibilities_signed_at %}Signed electronically on {{ a.responsibilities_signed_at|office_time }}.
+          {% else %}{% if signed %}Signed copy sent: {{ check_labels[signed[0].check_status]|lower }}.{% else %}Read it, then sign it below.{% endif %}{% endif %}</span></span>
+        {% if d.ready %}<a class="pill light-border small-pill" href="{{ download_url(d.code) }}" target="_blank" rel="noopener">Open PDF<span class="sr-only">: {{ d.label }} (opens in a new tab)</span></a>
         {% else %}<span class="status wait">Coming soon</span>{% endif %}
       </div>
       {% if d.code == 'instructor_handbook' and d.ready and not a.handbook_read_at %}
@@ -78,11 +79,12 @@
         <button class="pill" type="submit">Confirm <span class="arrow" aria-hidden="true">→</span></button>
       </form>
       {% elif d.code == 'responsibilities_agreement' and d.code in owed %}
-      <form method="post" enctype="multipart/form-data" action="{{ url_for('vendors.my_agreement') }}" class="vfix-form">
+      <form method="post" action="{{ url_for('vendors.my_agreement_sign') }}" class="vfix-form" id="agreement">
         {{ csrf_input() }}
-        <div class="field"><label for="pra-file">Signed agreement (PDF or photo, up to 10 MB)</label>
-          <input type="file" id="pra-file" name="file" accept="application/pdf,image/*" required></div>
-        <button class="pill" type="submit">Upload the signed agreement <span class="arrow" aria-hidden="true">→</span></button>
+        <label class="check"><input type="checkbox" name="responsibilities_agree" value="yes" required> <span>I've read the Professional Responsibilities Agreement and agree to it. My typed name is my electronic signature.</span></label>
+        <div class="field"><label for="pra-sign">Type your full name to sign</label>
+          <input type="text" id="pra-sign" name="signature_name" autocomplete="name" maxlength="160" required placeholder="{{ a.first_name }} {{ a.last_name }}"></div>
+        <button class="pill" type="submit">Sign the agreement <span class="arrow" aria-hidden="true">→</span></button>
       </form>
       {% endif %}
     </li>
@@ -94,13 +96,9 @@
 {% if a.status == 'bridge_course' and can_upload %}
 <section class="panel" aria-labelledby="bridge-title">
   <h2 id="bridge-title">Add your Red Cross instructor certificate</h2>
-  <p>After the Bridge Course, upload your new Red Cross instructor certificate here. We check it straight away.</p>
+  <p>After the <a href="{{ bridge_url }}" target="_blank" rel="noopener">Red Cross Instructor Bridge <span class="sr-only">(opens in a new tab)</span></a>, upload your new Red Cross instructor certificate here. We read it and check it straight away.</p>
   <form method="post" enctype="multipart/form-data" action="{{ url_for('vendors.my_certificate') }}" class="vfix-form">
     {{ csrf_input() }}
-    <div class="field"><label for="cert_key">Certificate</label>
-      <select id="cert_key" name="cert_key" required><option value="">Choose…</option>
-        {% for k, l in arc_slots %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></div>
-    <div class="field"><label for="cert_expires">Expires</label><input type="date" id="cert_expires" name="expires_on" min="{{ today }}" required></div>
     {% if not a.red_cross_login_email %}
     <div class="field"><label for="rc_login">Red Cross Learning Center login email</label><input type="email" id="rc_login" name="red_cross_login_email" required></div>
     {% endif %}

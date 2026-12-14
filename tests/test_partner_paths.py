@@ -58,7 +58,9 @@ def test_step_one_explains_every_path_and_step_two_offers_all_three(client):
     assert 'data-step="8" data-paths="vendor_associate associate"' in html
     assert 'data-step="6" data-paths="vendor vendor_associate"' in html
     assert "SentryLink" not in html and "sentrylink" not in html        # any background check provider
-    assert "W-9 form" in html and "Coming soon" in html                  # the Handbook and agreement aren't up yet
+    assert "W-9 form" in html and "Coming soon" not in html              # the Dec 2026 Handbook and agreement ship
+    assert re.search(r'/become-a-vendor/downloads/instructor_handbook\?t=[\w.-]+', html)       # a signed link
+    assert "welcome video is coming soon" in html and "Gaven" not in html
 
 
 def test_associate_partner_only_needs_no_vendor_answers_or_documents(client, dbq):
@@ -72,7 +74,8 @@ def test_associate_partner_only_needs_no_vendor_answers_or_documents(client, dbq
     assert a["status"] == "applied" and a["vendor_application_id"] is None and a["business_name"] == "Hale CPR LLC"
     assert a["call_times"] == ["mornings"] and a["certifying_orgs"] == ["ARC", "AHA"] and a["user_account_id"]
     page = client.get(body["redirect"], follow_redirects=True).get_data(as_text=True)
-    assert "Application sent" in page and "Call with Gaven" in page and a["reference"] in page
+    assert "Application sent" in page and "Call with the Associate Partner Coordinator" in page and a["reference"] in page
+    assert "Gaven" not in page
     assert "Vendor application" in page and "Associate Partner application" in page     # both tabs
     vendor_tab = client.get("/my/vendor-application").get_data(as_text=True)
     assert "No vendor application on this account" in vendor_tab and "path=vendor" in vendor_tab
@@ -89,7 +92,7 @@ def test_sent_from_another_website_associate_only_signs_in_once(client, dbq):
     r = send(client, associate_only(), {}, embed=True)
     body = r.get_json()
     received = client.get(body["redirect"]).get_data(as_text=True)
-    assert "Associate Partner application" in received and "Gaven" in received
+    assert "Associate Partner application" in received and "Associate Partner Coordinator" in received
     follow = _follow_path(body)
     _sign_out(client)
     first = client.get(follow)
@@ -121,14 +124,19 @@ def test_a_vendor_applicant_applies_to_the_associate_program_from_their_account(
     token = _csrf(client, "/my/associate-application")
     bad = client.post("/my/associate-application", data={"csrf_token": token, "business_name": ""})
     assert bad.status_code == 400 and "Enter your business name" in bad.get_data(as_text=True)
-    ok = client.post("/my/associate-application", data={
-        "csrf_token": token, "business_name": "Hale Safety Co", "business_status": "starting",
-        "yearly_students": "under_100", "call_times": ["evenings"], "attest": "yes"})
+    unsigned = {"csrf_token": token, "business_name": "Hale Safety Co", "business_status": "starting",
+                "yearly_students": "under_100", "call_times": ["evenings"], "attest": "yes",
+                "liability_insurance": "by_agreement", "red_cross_instructor": "yes", "growth_support": "operations"}
+    refused = client.post("/my/associate-application", data=unsigned).get_data(as_text=True)
+    assert "Associate Partner terms" in refused and "Type your full name to sign" in refused
+    ok = client.post("/my/associate-application", data={**unsigned, "associate_terms_agree": "yes",
+                                                         "signature_name": "morgan  hale"})
     assert ok.status_code == 302
     v = dbq.fetch_one("SELECT id FROM vendor_applications WHERE email = :e", e=data["email"])
     a = dbq.fetch_one("SELECT * FROM associate_applications WHERE email = :e", e=data["email"])
     assert a["vendor_application_id"] == v["id"] and a["business_status"] == "starting" and a["phone"] == data["phone"]
-    assert "Gaven will call you" in client.get("/my/associate-application").get_data(as_text=True)
+    assert a["signature_name"] == "morgan hale" and a["terms_version"] and a["liability_insurance"] == "by_agreement"
+    assert "Associate Partner Coordinator will call you" in client.get("/my/associate-application").get_data(as_text=True)
 
 
 # --- Staff -----------------------------------------------------------------------------------------------------
@@ -167,10 +175,18 @@ def test_people_without_the_permission_cant_see_associate_applications(client, s
 
 # --- The documents applicants download ---------------------------------------------------------------------------
 
-def test_the_w9_is_the_irs_link_and_missing_documents_are_not_found(client):
+def test_the_w9_is_the_irs_link_and_the_handbook_needs_a_signed_link(client):
     r = client.get("/become-a-vendor/downloads/w9")
     assert r.status_code == 302 and r.headers["Location"] == "https://www.irs.gov/pub/irs-pdf/fw9.pdf"
-    assert client.get("/become-a-vendor/downloads/instructor_handbook").status_code == 404
+    assert client.get("/become-a-vendor/downloads/instructor_handbook").status_code == 403    # confidential
+    assert client.get("/become-a-vendor/downloads/instructor_handbook?t=made-up").status_code == 403
+    html = client.get("/become-a-vendor").get_data(as_text=True)
+    link = re.search(r'(/become-a-vendor/downloads/instructor_handbook\?t=[\w.-]+)', html).group(1)
+    r = client.get(link)
+    assert r.status_code == 200 and r.data.startswith(b"%PDF") and len(r.data) > 100000      # the Dec 2026 Handbook
+    assert "inline" in r.headers["Content-Disposition"] and "no-store" in r.headers["Cache-Control"]
+    pra = re.search(r'(/become-a-vendor/downloads/responsibilities_agreement\?t=[\w.-]+)', html).group(1)
+    assert client.get(pra).data.startswith(b"%PDF")
     assert client.get("/become-a-vendor/downloads/anything").status_code == 404
 
 
@@ -187,12 +203,13 @@ def test_admins_upload_the_handbook_and_agreement(client, dbq, sign_in, app):
         client.post(f"{path}/downloads/instructor_handbook", content_type="multipart/form-data",
                     data={"action": "upload", "csrf_token": _csrf(client, path),
                           "file": (io.BytesIO(PDF), "NBC Handbook Dec 2026.pdf")})
-        r = client.get("/become-a-vendor/downloads/instructor_handbook")
-        assert r.status_code == 200 and r.data == PDF and "attachment" in r.headers["Content-Disposition"]
+        r = client.get("/become-a-vendor/downloads/instructor_handbook")      # staff can open it signed in
+        assert r.status_code == 200 and r.data == PDF
         assert dbq.fetch_value("""SELECT count(*) FROM audit_log WHERE action = 'vendor_form_download.update'""") >= 1
         client.post(f"{path}/downloads/instructor_handbook",
                     data={"action": "clear", "csrf_token": _csrf(client, path)})
-        assert client.get("/become-a-vendor/downloads/instructor_handbook").status_code == 404
+        back = client.get("/become-a-vendor/downloads/instructor_handbook")
+        assert back.status_code == 200 and back.data != PDF                   # the version that ships with the app
     finally:
         with app.app_context():
             from app import db
@@ -201,49 +218,47 @@ def test_admins_upload_the_handbook_and_agreement(client, dbq, sign_in, app):
                                      size_bytes = NULL, sha256 = NULL, data = NULL WHERE code = 'instructor_handbook'"""))
 
 
-def test_once_up_the_handbook_and_signed_agreement_are_required(client, dbq, downloads_ready):
+def test_the_handbook_is_read_and_the_agreement_signed_on_the_form(client, dbq):
     html = client.get("/become-a-vendor").get_data(as_text=True)
-    assert 'name="doc_responsibilities_agreement"' in html and 'name="handbook_read"' in html
-    missing = send(client, answers(), files()).get_json()["errors"]
-    assert "doc_responsibilities_agreement" in missing and "handbook_read" in missing
-    data = answers(handbook_read="yes")
-    r = send(client, data, files(doc_responsibilities_agreement=(PDF, "signed-agreement.pdf")))
-    assert r.status_code == 200, r.get_json()
-    a = dbq.fetch_one("SELECT id, handbook_read_at FROM vendor_applications WHERE email = :e", e=data["email"])
-    assert a["handbook_read_at"] is not None
-    assert dbq.fetch_value("""SELECT count(*) FROM vendor_application_documents WHERE vendor_application_id = :a
-                               AND doc_type = 'responsibilities_agreement'""", a=a["id"]) == 1
-
-
-def test_an_earlier_applicant_does_them_on_their_tab_before_the_call(client, dbq, app):
+    assert 'name="doc_responsibilities_agreement"' not in html and 'name="handbook_read"' in html
+    assert 'name="responsibilities_agree"' in html and 'name="signature_name"' in html
+    missing = send(client, answers(handbook_read=None, responsibilities_agree=None, signature_name="Someone Else"),
+                   files()).get_json()["errors"]
+    assert {"handbook_read", "responsibilities_agree", "signature_name"} <= set(missing)
+    assert "Morgan Hale" in missing["signature_name"]
     data = answers()
-    send(client, data, files())                                  # before the documents were up
+    r = send(client, data, files())
+    assert r.status_code == 200, r.get_json()
+    a = dbq.fetch_one("SELECT handbook_read_at, responsibilities_signed_at FROM vendor_applications WHERE email = :e",
+                      e=data["email"])
+    assert a["handbook_read_at"] and a["responsibilities_signed_at"]
+
+
+def test_an_earlier_applicant_does_them_on_their_tab(client, dbq, app):
+    data = answers()
+    send(client, data, files())
     from app import db
     with app.app_context():
-        with db.transaction() as conn:
-            for code in ("instructor_handbook", "responsibilities_agreement"):
-                conn.execute(text("""UPDATE vendor_form_downloads SET file_name = 'x.pdf', content_type = 'application/pdf',
-                                     size_bytes = 3, sha256 = repeat('a', 64), data = 'abc'::bytea WHERE code = :c"""),
-                             {"c": code})
-    try:
-        page = client.get("/my/vendor-application").get_data(as_text=True)
-        assert "Before your onboarding call" in page and "Read the Instructor Handbook below" in page
-        assert 'action="/my/vendor-application/agreement"' in page
-        token = _csrf(client, "/my/vendor-application")
-        client.post("/my/vendor-application/handbook", data={"csrf_token": token, "handbook_read": "yes"})
-        client.post("/my/vendor-application/agreement", content_type="multipart/form-data",
-                    data={"csrf_token": token, "file": (io.BytesIO(PDF), "signed.pdf")})
-        a = dbq.fetch_one("SELECT id, handbook_read_at FROM vendor_applications WHERE email = :e", e=data["email"])
-        assert a["handbook_read_at"] is not None
-        assert dbq.fetch_value("""SELECT count(*) FROM vendor_application_documents WHERE vendor_application_id = :a
-                                   AND doc_type = 'responsibilities_agreement'""", a=a["id"]) == 1
-        page = client.get("/my/vendor-application").get_data(as_text=True)
-        assert "Read the Instructor Handbook below" not in page and 'action="/my/vendor-application/agreement"' not in page
-    finally:
-        with app.app_context():
-            with db.transaction() as conn:
-                conn.execute(text("""UPDATE vendor_form_downloads SET file_name = NULL, content_type = NULL,
-                                     size_bytes = NULL, sha256 = NULL, data = NULL WHERE code <> 'w9'"""))
+        with db.transaction() as conn:       # as if sent before the Handbook and agreement were on the form
+            conn.execute(text("UPDATE vendor_applications SET handbook_read_at = NULL, responsibilities_signed_at = NULL "
+                              "WHERE email = :e"), {"e": data["email"]})
+    page = client.get("/my/vendor-application").get_data(as_text=True)
+    assert "Still to do before you're verified" in page and "Read the Instructor Handbook below" in page
+    assert 'action="/my/vendor-application/agreement/sign"' in page
+    token = _csrf(client, "/my/vendor-application")
+    client.post("/my/vendor-application/handbook", data={"csrf_token": token, "handbook_read": "yes"})
+    wrong = client.post("/my/vendor-application/agreement/sign",
+                        data={"csrf_token": token, "responsibilities_agree": "yes", "signature_name": "Pat Lee"})
+    assert wrong.status_code == 302
+    assert dbq.fetch_value("SELECT responsibilities_signed_at FROM vendor_applications WHERE email = :e",
+                           e=data["email"]) is None
+    client.post("/my/vendor-application/agreement/sign",
+                data={"csrf_token": token, "responsibilities_agree": "yes", "signature_name": "Morgan Hale"})
+    a = dbq.fetch_one("SELECT handbook_read_at, responsibilities_signed_at, terms_version FROM vendor_applications "
+                      "WHERE email = :e", e=data["email"])
+    assert a["handbook_read_at"] and a["responsibilities_signed_at"] and "pra:" in a["terms_version"]
+    page = client.get("/my/vendor-application").get_data(as_text=True)
+    assert "Read the Instructor Handbook below" not in page and "/agreement/sign" not in page
 
 
 def test_the_signed_agreement_check():

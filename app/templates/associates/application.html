@@ -52,7 +52,20 @@
     <dt>Certified through</dt><dd>{% for o in a.certifying_orgs %}{{ orgs[o] }}{{ ', ' if not loop.last }}{% else %}—{% endfor %}{% if a.certifying_orgs and 'ARC' not in a.certifying_orgs %} <span class="status wait">Bridge course first</span>{% endif %}</dd>
     <dt>Courses</dt><dd>{{ a.courses|join(', ') or '—' }}</dd>
     <dt>Red Cross Learning Center login</dt><dd>{{ a.red_cross_login_email or '—' }}</dd>
-    <dt>Questions for Gaven</dt><dd>{{ a.questions or '—' }}</dd>
+    <dt>Questions for the call</dt><dd>{{ a.questions or '—' }}</dd>
+    <dt>Red Cross certifications last year</dt><dd class="num">{{ '—' if a.certs_last_year is none else a.certs_last_year }}</dd>
+    <dt>General liability insurance</dt><dd>{{ {'yes': 'Yes', 'by_agreement': 'Will have it by the Red Cross agreement'}.get(a.liability_insurance, '—') }}</dd>
+    <dt>Red Cross instructor</dt><dd>{{ {'yes': 'Yes', 'will_bridge': 'Will complete the Instructor Bridge first'}.get(a.red_cross_instructor, '—') }}</dd>
+    <dt>Support wanted</dt><dd>{{ growth_support.get(a.growth_support, '—') }}{% if a.growth_support_other %}: {{ a.growth_support_other }}{% endif %}</dd>
+  </dl>
+</section>
+
+<section class="panel" aria-labelledby="ap-sign-title">
+  <h2 id="ap-sign-title">Terms and signature</h2>
+  <dl class="answers">
+    <dt>Signature</dt><dd>{% if a.signature_name %}{{ a.signature_name }} · {{ a.signed_at|office_time }}{% else %}— (sent before the terms were on the form){% endif %}</dd>
+    <dt>Terms version</dt><dd class="small">{{ a.terms_version or '—' }}</dd>
+    <dt>Text messages</dt><dd>{{ 'Transactional: yes' if a.sms_transactional else 'Transactional: no' }} · {{ 'marketing: yes' if a.sms_marketing else 'marketing: no' }}</dd>
   </dl>
 </section>
 

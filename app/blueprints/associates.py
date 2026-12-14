@@ -41,8 +41,7 @@ def my_application():
     vendor = va.for_account(user)
     if a is None or (a["status"] in aa.CLOSED and request.args.get("again")):
         return render_template("associates/mine.html", a=None, vendor=vendor, tabs=_tabs(user), contact=aa.CONTACT,
-                               errors={}, form={}, business_status=aa.BUSINESS_STATUS,
-                               yearly_students=aa.YEARLY_STUDENTS, call_times=aa.CALL_TIMES, closed=a)
+                               errors={}, form={}, closed=a, associate_terms=aa.terms(), **aa.form_lists())
     messages = db.fetch_all("""
         SELECT note, created_at FROM associate_application_events
          WHERE associate_application_id = :a AND for_applicant ORDER BY created_at DESC
@@ -72,12 +71,14 @@ def apply_from_account():
         "instructor_stage", "certifying_orgs", "courses", "red_cross_login_email")}
     errors: dict[str, str] = {}
     aa.check_answers(request.form, v, errors)
+    aa.check_terms(request.form, v, errors)
+    v["terms_version"] = aa.terms_version(aa.terms())
     if request.form.get("attest") != "yes":
         errors["attest"] = "Confirm that everything here is true and that we may verify it."
     if errors:
         return render_template("associates/mine.html", a=None, vendor=vendor, tabs=_tabs(user), contact=aa.CONTACT,
-                               errors=errors, form=request.form, business_status=aa.BUSINESS_STATUS,
-                               yearly_students=aa.YEARLY_STUDENTS, call_times=aa.CALL_TIMES, closed=None), 400
+                               errors=errors, form=request.form, closed=None, associate_terms=aa.terms(),
+                               **aa.form_lists()), 400
     v["source_page"] = "account"
     try:
         with db.transaction() as conn:
@@ -90,7 +91,7 @@ def apply_from_account():
     except aa.AlreadyApplied:
         flash(aa.ALREADY_APPLIED, "error")
         return redirect(url_for("associates.my_application"))
-    flash(f"Thank you, we have your Associate Partner application ({saved['reference']}). Gaven will call you.", "ok")
+    flash(f"Thank you, we have your Associate Partner application ({saved['reference']}). Our Associate Partner Coordinator will call you.", "ok")
     return redirect(url_for("associates.my_application"))
 
 
@@ -142,7 +143,7 @@ def application(app_id: int):
                            can_manage="associate_application.manage" in user.permissions,
                            can_see_vendor="vendor_application.view" in user.permissions,
                            stages=dict(va.STAGES), orgs=dict(va.ORGS), business_status=dict(aa.BUSINESS_STATUS),
-                           yearly_students=dict(aa.YEARLY_STUDENTS), call_times=dict(aa.CALL_TIMES))
+                           yearly_students=dict(aa.YEARLY_STUDENTS), call_times=dict(aa.CALL_TIMES), growth_support=dict(aa.GROWTH_SUPPORT))
 
 
 def _back(app_id: int):

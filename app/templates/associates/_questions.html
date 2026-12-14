@@ -16,14 +16,39 @@
   </select>
   {{ err('yearly_students') }}
 </div>
+{{ text('certs_last_year', 'How many Red Cross certifications did you process last calendar year?', inputmode='numeric', required=False, maxlength=9, placeholder='0') }}
+<fieldset class="field" data-required-group="liability_insurance">
+  <legend>Do you currently have general liability insurance?</legend>
+  <div class="choice-tiles">
+    {% for value, label in liability_insurance %}<label class="tile"><input type="radio" name="liability_insurance" value="{{ value }}"{{ picked('liability_insurance', value) }}><strong>{{ label }}</strong></label>{% endfor %}
+  </div>
+  {{ err('liability_insurance') }}
+</fieldset>
+<fieldset class="field" data-required-group="red_cross_instructor">
+  <legend>Are you currently a Red Cross instructor?</legend>
+  <div class="choice-tiles">
+    {% for value, label in red_cross_instructor %}<label class="tile"><input type="radio" name="red_cross_instructor" value="{{ value }}"{{ picked('red_cross_instructor', value) }}><strong>{{ label }}</strong></label>{% endfor %}
+  </div>
+  {{ err('red_cross_instructor') }}
+</fieldset>
+<fieldset class="field" data-required-group="growth_support">
+  <legend>In what ways can we support your growth?</legend>
+  <div class="choice-tiles">
+    {% for value, label in growth_support %}<label class="tile"><input type="radio" name="growth_support" value="{{ value }}"{{ picked('growth_support', value) }}><strong>{{ label }}</strong></label>{% endfor %}
+  </div>
+  {{ err('growth_support') }}
+</fieldset>
+<div data-show-if="growth_support=other">
+  {{ text('growth_support_other', 'How can we support you?', maxlength=300) }}
+</div>
 <fieldset class="field" data-required-group="call_times">
-  <legend>When can Gaven call you?</legend>
+  <legend>When can our Associate Partner Coordinator call you?</legend>
   <span class="hint">Choose all that work. Times are your local time.</span>
   <div class="chips">{% for value, label in call_times %}<label class="chip"><input type="checkbox" name="call_times" value="{{ value }}"{{ picked('call_times', value) }}><span>{{ label }}</span></label>{% endfor %}</div>
   {{ err('call_times') }}
 </fieldset>
 <div class="field">
-  <label for="f-associate_questions">Anything you'd like Gaven to know, or questions for your call? <span class="opt">optional</span></label>
+  <label for="f-associate_questions">Anything you'd like our Associate Partner Coordinator to know, or questions for your call? <span class="opt">optional</span></label>
   <textarea id="f-associate_questions" name="associate_questions" rows="4" maxlength="2000" aria-describedby="err-associate_questions">{{ val('associate_questions') }}</textarea>
   {{ err('associate_questions') }}
 </div>

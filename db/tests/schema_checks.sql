@@ -878,10 +878,6 @@ SELECT pg_temp.expect_error($q$UPDATE vendor_applications SET adult_manikins = -
   '23514', 'equipment counts are never negative');
 SELECT pg_temp.expect_error($q$INSERT INTO vendor_application_documents (vendor_application_id, doc_type, file_name,
                                  content_type, size_bytes, sha256, data)
-                               SELECT id, 'instructor_cert', 'cert.pdf', 'application/pdf', 3, repeat('a', 64), 'abc'::bytea FROM va15$q$,
-  '23514', 'an instructor certificate says which certificate it is');
-SELECT pg_temp.expect_error($q$INSERT INTO vendor_application_documents (vendor_application_id, doc_type, file_name,
-                                 content_type, size_bytes, sha256, data)
                                SELECT id, 'resume', 'cv.docx', 'application/msword', 3, repeat('a', 64), 'abc'::bytea FROM va15$q$,
   '23514', 'uploads are PDFs or images only');
 SELECT pg_temp.expect_error($q$INSERT INTO vendor_application_documents (vendor_application_id, doc_type, file_name,
@@ -992,6 +988,27 @@ SELECT pg_temp.expect_error($q$UPDATE vendor_form_downloads SET file_name = 'w9.
   '23514', 'a download is a link or a file, not both');
 SELECT pg_temp.check(user_has_permission((SELECT id FROM user_accounts WHERE email = 'ops@example.test'), 'associate_application.manage'),
   'operations manages Associate Partner applications');
+
+-- 0019: certificates without a slot, the reading cache, signatures.
+INSERT INTO vendor_application_documents (vendor_application_id, doc_type, file_name, content_type, size_bytes, sha256, data,
+                                          stated_details)
+SELECT id, 'instructor_cert', 'certs.pdf', 'application/pdf', 3, repeat('d', 64), 'abc'::bytea,
+       '[{"title": "BLS Instructor", "organization": "ARC", "expires": "2027-01-31"}]' FROM va15;
+SELECT pg_temp.check(true, 'an instructor certificate needs no labeled slot');
+SELECT pg_temp.expect_error($q$INSERT INTO vendor_application_documents (vendor_application_id, doc_type, cert_key, file_name,
+                                 content_type, size_bytes, sha256, data)
+                               SELECT id, 'resume', 'arc_bls', 'r.pdf', 'application/pdf', 3, repeat('e', 64), 'abc'::bytea FROM va15$q$,
+  '23514', 'only certificates carry a certificate slot');
+INSERT INTO certificate_readings (sha256, details) VALUES (repeat('f', 64), '{"certificates": []}');
+SELECT pg_temp.expect_error($q$INSERT INTO certificate_readings (sha256, details) VALUES (repeat('f', 64), '{}')$q$,
+  '23505', 'one reading per certificate file');
+SELECT pg_temp.expect_error($q$UPDATE associate_applications SET signature_name = 'Pat Lee' WHERE reference = 'AP-TEST02'$q$,
+  '23514', 'an Associate signature has its time');
+SELECT pg_temp.expect_error($q$UPDATE associate_applications SET red_cross_instructor = 'maybe' WHERE reference = 'AP-TEST02'$q$,
+  '23514', 'Red Cross instructor is yes or will bridge');
+SELECT pg_temp.check((SELECT value::text LIKE '%$10 per certification%' FROM app_settings WHERE key = 'associate_terms')
+                     AND (SELECT value::text NOT LIKE '%Amy%' FROM app_settings WHERE key = 'associate_terms'),
+  'the Associate terms are seeded, without staff names');
 
 \echo 'All schema checks passed.'
 ROLLBACK;

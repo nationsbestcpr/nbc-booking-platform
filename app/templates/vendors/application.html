@@ -122,6 +122,7 @@
       </div>
       {% if d.check_reason %}<p class="vdoc-reason{% if d.check_status != 'failed' %} review{% endif %}">{{ d.check_reason }}</p>{% endif %}
       {% if d.summary %}<p class="small reading-line"><strong>Read:</strong> {{ d.summary }}</p>{% endif %}
+      {% if d.stated_details %}<p class="small reading-line"><strong>The applicant confirmed:</strong> {% for c in d.stated_details %}{{ c.title }} · {{ c.organization }} · {{ c.level|replace('_', ' ') }} · expires {{ c.expires }}{{ ' | ' if not loop.last }}{% endfor %}</p>{% endif %}
       {% if f %}
       <details class="reading"{% if d.check_status != 'passed' and not d.replaced_at %} open{% endif %}><summary class="small">Everything Claude read{% if f.confidence is not none %} ({{ (f.confidence * 100)|round|int }}% sure){% endif %}</summary>
         <p class="small ai-verdict">
@@ -183,8 +184,19 @@
     <dt>Certified through</dt><dd>{{ a.certifying_orgs|join(', ') or '—' }}</dd>
     <dt>Courses</dt><dd>{{ a.courses|join(', ') or '—' }}</dd>
     <dt>Red Cross login email</dt><dd>{{ a.red_cross_login_email or '—' }}</dd>
-    <dt>ARC 2025 update</dt><dd>{{ {True: 'Yes', False: 'No'}.get(a.arc_2025_update, '—') }}</dd>
-    <dt>AHA 2025 update</dt><dd>{{ {True: 'Yes', False: 'No'}.get(a.aha_2025_update, '—') }}</dd>
+    {% if a.arc_2025_update is not none %}<dt>ARC 2025 update (asked before Dec 2026)</dt><dd>{{ 'Yes' if a.arc_2025_update else 'No' }}</dd>{% endif %}
+  </dl>
+</section>
+
+<section class="panel" aria-labelledby="sign-title">
+  <h2 id="sign-title">Agreements and consent</h2>
+  <dl class="answers">
+    <dt>Documents consent</dt><dd>{{ a.documents_consent_at|office_time if a.documents_consent_at else '—' }}</dd>
+    <dt>Signature</dt><dd>{% if a.signature_name %}{{ a.signature_name }} · {{ a.signed_at|office_time }}{% else %}—{% endif %}</dd>
+    <dt>Professional Responsibilities Agreement</dt><dd>{% if a.responsibilities_signed_at %}Signed electronically {{ a.responsibilities_signed_at|office_time }}{% else %}Not signed on the form{% endif %}</dd>
+    <dt>Instructor Handbook</dt><dd>{{ ('Read ' ~ (a.handbook_read_at|office_time)) if a.handbook_read_at else 'Not confirmed yet' }}</dd>
+    <dt>Agreement version</dt><dd class="small">{{ a.terms_version or '—' }}</dd>
+    <dt>Text messages</dt><dd>{{ 'Transactional: yes' if a.sms_transactional else 'Transactional: no' }} · {{ 'marketing: yes' if a.sms_marketing else 'marketing: no' }}</dd>
   </dl>
 </section>
 

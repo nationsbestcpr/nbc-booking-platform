@@ -10,9 +10,9 @@
   {{ csrf_input() }}
   <section class="panel" aria-labelledby="video-title">
     <h2 id="video-title">Intro video</h2>
-    <p class="small muted">Applicants watch it to the end before they choose their path (vendor, vendor + Associate Partner, or Associate Partner only), so it should explain all three. Leave the link empty to use the NBC video that comes with the app.</p>
+    <p class="small muted">Applicants watch it to the end before they choose their path (vendor, vendor + Associate Partner, or Associate Partner only), so it should explain all three. Leave the link empty to show a "video coming soon" placeholder (applicants can continue without watching). The NBC paths video that came with the app is no longer shown: it names staff, and Recruiting is sending its replacement.</p>
     <div class="field"><label for="video_url">Video link (YouTube, Vimeo, or an https link to an .mp4 file)</label>
-      <input type="url" id="video_url" name="video_url" value="{{ form.get('video_url', s.vendor_intro_video_url or '') }}" placeholder="Empty: the NBC video">
+      <input type="url" id="video_url" name="video_url" value="{{ form.get('video_url', s.vendor_intro_video_url or '') }}" placeholder="Empty: a 'coming soon' placeholder">
       {% if err.video_url %}<span class="error-text">{{ err.video_url }}</span>{% endif %}</div>
     {% if video and video.kind == 'file' %}
     <div class="video settings-video"><video controls playsinline preload="metadata" src="{{ video.src }}"{% if video.poster %} poster="{{ video.poster }}"{% endif %}>
@@ -20,6 +20,8 @@
     <p class="small muted">Showing now: {{ 'the NBC video that comes with the app' if video.src == built_in else video.src }}.</p>
     {% elif video %}
     <p class="small muted">Showing now: the {{ video.kind|capitalize }} video set above.</p>
+    {% else %}
+    <p class="small muted">Showing now: the "video coming soon" placeholder.</p>
     {% endif %}
   </section>
 

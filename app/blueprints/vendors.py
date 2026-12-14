@@ -94,11 +94,17 @@ def _video_from(url: str | None) -> dict | None:
 
 
 def _video() -> dict | None:
-    """The intro video: the link in the setting vendor_intro_video_url, or else the NBC video that ships with the
-    app (app/static/video), with its poster and English captions."""
+    """The intro video: the link in the setting vendor_intro_video_url. Without one the form shows a "coming soon"
+    placeholder (Recruiting, 12/14: the video Recruiting sent replaces ours; ours names staff, so it's not shown).
+    Applicants don't have to watch anything to continue then."""
     chosen = _video_from(db.fetch_value("SELECT value #>> '{}' FROM app_settings WHERE key = 'vendor_intro_video_url'"))
     if chosen:
         return chosen
+    return None
+
+
+def _built_in_video() -> dict | None:
+    """The NBC paths video that ships with the app (app/static/video): kept for when it's wanted again."""
     path = Path(current_app.static_folder) / BUILT_IN_VIDEO
     if path.is_file():
         # ?v= changes with the file, so a browser never keeps showing a video that was replaced
@@ -107,6 +113,21 @@ def _video() -> dict | None:
                 "poster": url_for("static", filename="video/nbc-vendor-intro.jpg", v=v),
                 "captions": url_for("static", filename="video/nbc-vendor-intro.vtt", v=v)}
     return None
+
+
+def bridge_url() -> str:
+    url = db.fetch_value("SELECT value #>> '{}' FROM app_settings WHERE key = 'recruiting_bridge_url'")
+    return url if url and url.startswith("https://") else "https://www.redcross.org/take-a-class/instructor-training/bridge-courses"
+
+
+def terms_version(path: str | None) -> str:
+    """Which agreement text was signed: the Professional Responsibilities Agreement file and/or the Associate terms."""
+    parts = []
+    if va.has_vendor(path or ""):
+        parts.append("pra:" + va.download_hash("responsibilities_agreement"))
+    if va.has_associate(path or ""):
+        parts.append("ap:" + aa.terms_version(aa.terms()))
+    return " ".join(parts) or None
 
 
 def _embedded() -> bool:
@@ -166,8 +187,9 @@ def _page(errors: dict | None = None, form: dict | None = None, status: int = 20
     return render_template(
         "vendors/apply.html", errors=errors or {}, form=form, embed=_embedded(), video=_video(),
         paths=va.PATHS, heard_from=va.HEARD_FROM, downloads={d["code"]: d for d in va.downloads()},
-        business_status=aa.BUSINESS_STATUS, yearly_students=aa.YEARLY_STUDENTS, call_times=aa.CALL_TIMES, stages=va.STAGES, orgs=va.ORGS, courses=va.COURSES,
-        cert_slots=va.CERT_SLOTS, goals=va.GOALS, support=va.SUPPORT, equipment=va.EQUIPMENT,
+        stages=va.STAGES, orgs=va.ORGS, courses=va.COURSES, **aa.form_lists(),
+        cert_spots=va.CERT_SPOTS, cert_orgs=va.CERT_ORGS, cert_levels=va.CERT_LEVELS, bridge_url=bridge_url(),
+        red_cross_rule=vc.red_cross_rule(), associate_terms=aa.terms(), goals=va.GOALS, support=va.SUPPORT, equipment=va.EQUIPMENT,
         doc_slots=va.DOC_SLOTS, states=va.US_STATES, contact=va.CONTACT, need_each=va.REQUIRED_EACH,
         today=date.today().isoformat(), demo=demo_fill_on(), signed_in=user,
         already=(va.existing_application("", user.id) if user else None),
@@ -197,7 +219,12 @@ def apply_submit():
     user = auth.current_user()
     checked = va.check(request.form, request.files, date.today(), password_needed=user is None,
                        min_password=current_app.config["PASSWORD_MIN_LENGTH"],
-                       downloads_ready=va.available_downloads())
+                       downloads_ready=va.available_downloads(), red_cross_rule=vc.red_cross_rule())
+    checked.values["terms_version"] = terms_version(checked.values.get("path"))
+    if checked.errors.get("cert_1") == "bridge":
+        checked.errors["cert_1"] = (f"You'll need a current Red Cross instructor certificate first. AHA and HSI "
+                                    f"instructors can get one with the free online Red Cross Instructor Bridge "
+                                    f"({bridge_url()}). Or choose Associate Partner only in step 2.")
 
     def refuse(errors: dict):
         if wants_json:
@@ -248,6 +275,52 @@ def apply_submit():
     else:
         done = url_for("associates.my_application", sent=saved["reference"])
     return jsonify({"ok": True, "redirect": done}) if wants_json else redirect(done)
+
+
+@bp.post("/become-a-vendor/certificates/read")
+def read_certificate():
+    """Step 5 sends each certificate file here as soon as it's chosen. The document reader lists every certificate
+    in it (title, organization, level, expiry, name) for the applicant to confirm or correct before sending; the
+    check after sending reuses the reading. Needs the consent tick box. JSON only."""
+    if request.form.get("documents_consent") != "yes":
+        return jsonify({"ok": False, "error": "Tick the box about how your documents are stored and read first."}), 400
+    file = request.files.get("file")
+    if file is None or not file.filename:
+        return jsonify({"ok": False, "error": "Choose a file."}), 400
+    data = file.read(va.MAX_FILE_BYTES + 1)
+    kind = va.sniff(data)
+    if len(data) > va.MAX_FILE_BYTES:
+        return jsonify({"ok": False, "error": f"That file is over {va.MAX_FILE_BYTES // (1024 * 1024)} MB."}), 400
+    if kind is None:
+        return jsonify({"ok": False, "error": "Upload a PDF or a photo (JPG, PNG, HEIC or WebP)."}), 400
+    try:
+        found = vc.read_upload(data, kind, client_ip=request.remote_addr,
+                               email=(request.form.get("email") or "").strip().lower() or None)
+    except vc.TooManyReadings:
+        return jsonify({"ok": True, "manual": True,
+                        "message": "We've read a lot of files from here in the past hour. Type in what this "
+                                   "certificate says, and we'll check it after you send."})
+    except vc.Unreadable:
+        return jsonify({"ok": True, "manual": True,
+                        "message": "We can't read this kind of photo automatically. Type in what it says, or upload "
+                                   "a PDF or JPG instead."})
+    except Exception:                                     # the reader is down: the applicant can still go on
+        current_app.logger.exception("certificate reading failed")
+        return jsonify({"ok": True, "manual": True,
+                        "message": "We couldn't read this file automatically just now. Type in what it says; we'll "
+                                   "check it after you send."})
+    if found is None:
+        return jsonify({"ok": True, "manual": True, "message": "Type in what this certificate says."})
+    rule = vc.red_cross_rule()
+    certs = found["certificates"]
+    today = date.today()
+    for c in certs:
+        c["counts"] = vc.current_instructor(c, today)
+        c["red_cross"] = vc.red_cross_ok([c], today, rule)
+    return jsonify({"ok": True, "manual": False, "certificates": certs, "readable": found["readable"],
+                    "document_kind": found["document_kind"],
+                    "message": None if certs else "We couldn't find a certificate in this file. Check it's your "
+                                                  "instructor certificate, or type in what it says."})
 
 
 @bp.get("/become-a-vendor/email-check")
@@ -410,7 +483,8 @@ def my_application():
     agreement = next((d for d in docs if d["doc_type"] == "responsibilities_agreement"), None)
     before_call = a["stage"] in BEFORE_CALL_STAGES
     owed = []                                     # what's left before the onboarding call
-    if before_call and "responsibilities_agreement" in ready and agreement is None:
+    if (before_call and "responsibilities_agreement" in ready and agreement is None
+            and not a.get("responsibilities_signed_at")):
         owed.append("responsibilities_agreement")
     if before_call and "instructor_handbook" in ready and not a["handbook_read_at"]:
         owed.append("instructor_handbook")
@@ -425,7 +499,7 @@ def my_application():
                            journey=JOURNEY, step=step, todo=todo, counts=counts,
                            doc_labels=va.DOC_LABELS, cert_labels={k: l for k, _, l in va.CERT_SLOTS},
                            check_labels=APPLICANT_CHECK, can_upload=a["stage"] in APPLICANT_CAN_UPLOAD,
-                           arc_slots=[(k, l) for k, o, l in va.CERT_SLOTS if o == "ARC"],
+                           arc_slots=[], bridge_url=bridge_url(),
                            today=date.today().isoformat())
 
 
@@ -487,14 +561,7 @@ def my_replace(doc_id: int):
 def my_certificate():
     """Add a Red Cross instructor certificate (after the Bridge Course, or one that was missing)."""
     a = _own_application()
-    slot = request.form.get("cert_key", "")
-    if slot not in {k for k, o, _ in va.CERT_SLOTS if o == "ARC"}:
-        flash("Choose which Red Cross certificate this is.", "error")
-        return redirect(url_for("vendors.my_application"))
-    expires = va._date(request.form.get("expires_on", ""))
-    if expires is None or expires < date.today():
-        flash("Enter the certificate's expiry date (it can't be in the past).", "error")
-        return redirect(url_for("vendors.my_application"))
+    slot, expires = None, None              # the document reader reads which certificate it is and its expiry
     login = request.form.get("red_cross_login_email", "").strip()[:200] or a["red_cross_login_email"]
     if not login or not va._EMAIL.match(login):
         flash("Enter the email you sign in to the Red Cross Learning Center with.", "error")
@@ -530,10 +597,40 @@ def _before_call_application() -> dict:
     return a
 
 
+@bp.post("/my/vendor-application/agreement/sign")
+@auth.login_required
+def my_agreement_sign():
+    """Sign the Professional Responsibilities Agreement electronically from the account page (its section X allows
+    electronic signatures): tick to agree and type the name on the application."""
+    a = _before_call_application()
+    typed = (request.form.get("signature_name") or "").strip()[:160]
+    if request.form.get("responsibilities_agree") != "yes" or not va.same_name(typed, a["first_name"], a["last_name"]):
+        flash(f"Tick the box to agree, and type your name as it is on your application: {a['first_name']} "
+              f"{a['last_name']}.", "error")
+        return redirect(url_for("vendors.my_application") + "#agreement")
+    with db.transaction() as conn:
+        done = conn.execute(text("""
+            UPDATE vendor_applications
+               SET responsibilities_signed_at = now(), signature_name = COALESCE(signature_name, :n),
+                   signed_at = COALESCE(signed_at, now()),
+                   terms_version = trim(COALESCE(terms_version, '') || ' pra:' || :v)
+             WHERE id = :a AND responsibilities_signed_at IS NULL
+        """), {"a": a["id"], "n": typed, "v": va.download_hash("responsibilities_agreement")}).rowcount
+        if done:
+            conn.execute(text("""
+                INSERT INTO vendor_application_events (vendor_application_id, kind, note)
+                VALUES (:a, 'upload', 'The applicant signed the Professional Responsibilities Agreement electronically.')
+            """), {"a": a["id"]})
+            vc.settle(conn, a["id"])
+    flash("Thank you. Your agreement is signed.", "ok")
+    return redirect(url_for("vendors.my_application"))
+
+
 @bp.post("/my/vendor-application/agreement")
 @auth.login_required
 def my_agreement():
-    """The signed Professional Responsibilities Agreement (sent after applying, or the agreement wasn't up yet)."""
+    """A signed copy of the Professional Responsibilities Agreement, uploaded (still accepted; signing on the page is
+    simpler)."""
     a = _before_call_application()
     name, kind, data = _one_upload("file", "Professional Responsibilities Agreement")
     with db.transaction() as conn:
@@ -571,6 +668,7 @@ def my_handbook():
                 INSERT INTO vendor_application_events (vendor_application_id, kind, note)
                 VALUES (:a, 'upload', 'The applicant confirmed they read the Instructor Handbook.')
             """), {"a": a["id"]})
+            vc.settle(conn, a["id"])
     flash("Thank you for reading the Instructor Handbook.", "ok")
     return redirect(url_for("vendors.my_application"))
 
@@ -583,20 +681,61 @@ def _tabs(user) -> list[dict]:
              "on": aa.has_application(user), "current": request.endpoint.startswith("associates.")}]
 
 
+DOWNLOAD_LINK_HOURS = 24
+
+
+def _download_signer():
+    from itsdangerous import URLSafeTimedSerializer
+    return URLSafeTimedSerializer(current_app.config["SECRET_KEY"], salt="vendor-download")
+
+
+def download_url(code: str) -> str:
+    """A link to one of the applicant documents. The W-9 is the IRS's public form; the Handbook (confidential) and
+    the agreement get a signed link that works for DOWNLOAD_LINK_HOURS, not a fixed public address."""
+    if code == "w9":
+        return url_for("vendors.download", code=code)
+    return url_for("vendors.download", code=code, t=_download_signer().dumps(code))
+
+
+@bp.app_template_global("download_url")
+def _download_url_global(code: str) -> str:
+    return download_url(code)
+
+
 @bp.get("/become-a-vendor/downloads/<code>")
 def download(code: str):
-    """The W-9, the Instructor Handbook or the Professional Responsibilities Agreement: the link (the IRS's W-9) or
-    the PDF uploaded on Recruiting settings."""
+    """The W-9, the Instructor Handbook or the Professional Responsibilities Agreement: the link (the IRS's W-9),
+    the PDF uploaded on Recruiting settings, or the version that ships with the app. The Handbook and agreement need
+    the signed link from the form or the applicant's page (or staff who can see applications)."""
     row = db.fetch_one("SELECT label, link_url, file_name, data FROM vendor_form_downloads WHERE code = :c", c=code)
-    if row is None or not (row["link_url"] or row["data"]):
+    if row is None:
         abort(404)
     if row["link_url"]:
         return redirect(row["link_url"])
-    safe = re.sub(r"[^\w.-]+", "_", row["file_name"])[:120] or "document.pdf"
-    resp = Response(bytes(row["data"]), mimetype="application/pdf")
-    resp.headers["Content-Disposition"] = f'attachment; filename="{safe}"'
+    from itsdangerous import BadSignature, SignatureExpired
+    user = auth.current_user()
+    try:
+        allowed = _download_signer().loads(request.args.get("t", ""), max_age=DOWNLOAD_LINK_HOURS * 3600) == code
+    except (BadSignature, SignatureExpired):
+        allowed = False
+    allowed = allowed or bool(user and (user.can("vendor_application.view") or va.application_stage(user)
+                                       or aa.has_application(user)))
+    if not allowed:
+        abort(403, description="This link has expired. Open the application form or your application page again "
+                               "for a new one.")
+    if row["data"] is not None:
+        data, name = bytes(row["data"]), row["file_name"]
+    elif va.bundled_download(code):
+        path = va.bundled_download(code)
+        data, name = path.read_bytes(), path.name
+    else:
+        abort(404)
+    safe = re.sub(r"[^\w.-]+", "_", name)[:120] or "document.pdf"
+    resp = Response(data, mimetype="application/pdf")
+    resp.headers["Content-Disposition"] = f'inline; filename="{safe}"'
     resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["Cache-Control"] = "private, no-store"
+    resp.headers["X-Robots-Tag"] = "noindex"
     return resp
 
 
@@ -671,7 +810,7 @@ def application(app_id: int):
         abort(404)
     docs = db.fetch_all("""
         SELECT d.id, d.doc_type, d.cert_key, d.stated_expires_on, d.expires_on, d.file_name, d.content_type,
-               d.size_bytes, d.check_status, d.check_reason, d.check_details, d.checked_at, d.source, d.replaced_at,
+               d.size_bytes, d.stated_details, d.check_status, d.check_reason, d.check_details, d.checked_at, d.source, d.replaced_at,
                d.created_at, u.display_name AS decided_by
           FROM vendor_application_documents d LEFT JOIN user_accounts u ON u.id = d.decided_by_user_id
          WHERE d.vendor_application_id = :id

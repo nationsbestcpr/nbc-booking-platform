@@ -133,9 +133,14 @@
 
     if (n === 1 && videoGate && !videoGate.done) fail("video", "");
     Array.prototype.forEach.call(step.querySelectorAll("input[required], select[required], textarea[required]"), function (el) {
-      if (!visible(el) || el.type === "checkbox" && el.name === "attest") return;
+      if (!visible(el) || el.type === "checkbox" && el.name === "attest" || el.closest(".cert-row-edit")) return;
       if (el.type === "checkbox") {
-        if (!el.checked) fail(el.name, el.name === "handbook_read" ? "Download and read the Instructor Handbook, then tick this box." : "Tick this box.");
+        if (!el.checked) fail(el.name, {
+          handbook_read: "Open and read the Instructor Handbook, then tick this box.",
+          documents_consent: "Tick the box to say you understand how your documents are handled.",
+          responsibilities_agree: "Read the Professional Responsibilities Agreement and tick the box to agree.",
+          associate_terms_agree: "Read the Associate Partner terms and tick the box to agree."
+        }[el.name] || "Tick this box.");
         return;
       }
       var v = el.type === "password" ? (el.value || "") : (el.value || "").trim();
@@ -165,7 +170,12 @@
       fail("email", emailState.message || "We already have an application from this email.");
     if (n === 5 && currentPath() !== "associate") checkCertificates(fail);
     if (n === total) {
-      var attest = form.elements.attest;
+      var attest = form.elements.attest, sig = form.elements.signature_name;
+      var norm = function (x) { return (x || "").trim().replace(/\s+/g, " ").toLowerCase(); };
+      var full = (form.elements.first_name ? form.elements.first_name.value : "") + " " +
+                 (form.elements.last_name ? form.elements.last_name.value : "");
+      if (sig && sig.value.trim() && norm(sig.value) !== norm(full))
+        fail("signature_name", "Type your name as you entered it in step 3: " + full.trim() + ".");
       if (!attest.checked) fail("attest", "Confirm that everything here is true and that we may verify it.");
     }
     if (problems.length) {
@@ -178,24 +188,25 @@
     return problems.length === 0;
   }
   function checkCertificates(fail) {
-    if (valuesOf("instructor_stage")[0] === "not_certified") return;
-    valuesOf("certifying_orgs").forEach(function (org) {
-      var panel = form.querySelector("[data-show-if='certifying_orgs~" + org + "']");
-      if (!panel) return;
-      var inputs = panel.querySelectorAll("input[type=file][name^='cert_']"), any = false, firstName = null;
-      Array.prototype.forEach.call(inputs, function (input) {
-        if (!firstName) firstName = input.name;
-        var date = form.elements[input.name + "_expires"];
-        if (input.files.length) {
-          any = true;
-          if (!date.value) fail(date.name, "Enter the expiration date printed on this certificate.");
-          else if (date.min && date.value < date.min) fail(date.name, "This certificate has expired. Upload your current one.");
-        } else if (date && date.value) {
-          fail(input.name, "Attach this certificate, or clear its expiration date.");
-        }
+    if (valuesOf("instructor_stage")[0] === "not_certified" || !certs) return;
+    var anyFile = false;
+    certs.spots.forEach(function (spot) {
+      var input = spot.querySelector("input[type=file]"), rows = spot.querySelectorAll(".cert-row-edit");
+      if (!input.files.length) return;
+      anyFile = true;
+      if (spot.classList.contains("reading")) return fail(input.name, "Just a moment: we're still reading this file.");
+      if (!rows.length) return fail(input.name, "Tell us what this certificate is: add its name and expiration date.");
+      Array.prototype.forEach.call(rows, function (row) {
+        var t = row.querySelector("[data-k=title]"), x = row.querySelector("[data-k=expires]");
+        if (!t.value.trim()) { t.setAttribute("aria-invalid", "true"); fail(input.name, "Enter the name of each certificate."); }
+        if (!x.value) { x.setAttribute("aria-invalid", "true"); fail(input.name, "Enter each certificate's expiration date."); }
       });
-      if (!any && firstName) fail(firstName, "Attach at least one instructor certificate.");
     });
+    if (!anyFile) return fail("cert_1", "Upload at least one instructor certificate.");
+    var rows = certs.rows();
+    if (!rows.some(certs.current)) return fail("cert_1", "None of these is a current instructor certificate. Upload your " +
+                                                         "instructor certificate (not a participant card).");
+    if (!rows.some(certs.redCross)) { certs.gate.hidden = false; fail("cert_1", ""); }
   }
   function messageFor(el) {
     var label = form.querySelector("label[for='" + el.id + "']");
@@ -208,7 +219,7 @@
     return {
       path: "Choose how you'd like to work with us.",
       business_status: "Tell us whether you already run a CPR training business.",
-      call_times: "Choose when Gaven can call you.",
+      call_times: "Choose when the Associate Partner Coordinator can call you.",
       instructor_stage: "Tell us where you are as an instructor.",
       certifying_orgs: "Choose at least one organization.",
       courses: "Choose the courses you're certified to teach.",
@@ -331,6 +342,117 @@
   });
 
   /* ---------- Equipment counters ---------- */
+  /* ---------- Certificates: read each file as it's chosen; the applicant checks and corrects what was read ---------- */
+  var certs = null, certBox = form.querySelector(".cert-uploads");
+  if (certBox) {
+    var tpl = document.getElementById("cert-row"), rowSeq = 0, today = new Date().toISOString().slice(0, 10);
+    var rule = certBox.getAttribute("data-red-cross-rule"), rclc = form.querySelector(".rclc-email");
+    certs = {
+      spots: Array.prototype.slice.call(certBox.querySelectorAll("[data-cert-spot]")),
+      gate: certBox.querySelector(".bridge-gate"),
+      rows: function () {
+        return Array.prototype.map.call(certBox.querySelectorAll(".cert-row-edit"), function (r) {
+          var g = function (k) { return r.querySelector("[data-k=" + k + "]").value; };
+          return { title: g("title"), org: g("org"), level: g("level"), expires: g("expires"), discipline: g("discipline") };
+        });
+      },
+      current: function (r) { return (r.level === "instructor" || r.level === "instructor_trainer") && r.expires >= today; },
+      redCross: function (r) { return r.org === "ARC" && certs.current(r) && (rule !== "fa_cpr_aed" || r.discipline === "fa_cpr_aed"); }
+    };
+    var status = function (spot, text, kind) {
+      var p = spot.querySelector(".cert-status");
+      p.textContent = text || ""; p.hidden = !text; p.className = "cert-status small " + (kind || "");
+    };
+    var refresh = function () {
+      var rows = certs.rows(), path = currentPath();
+      var arc = path === "associate" ? valuesOf("certifying_orgs").indexOf("ARC") >= 0 : rows.some(function (r) { return r.org === "ARC"; });
+      if (rclc) {
+        rclc.hidden = !arc || valuesOf("instructor_stage")[0] === "not_certified";
+        Array.prototype.forEach.call(rclc.querySelectorAll("input"), function (i) { i.disabled = rclc.hidden; });
+      }
+      var filled = rows.filter(function (r) { return r.title && r.expires; });
+      certs.gate.hidden = path === "associate" || !filled.length || filled.some(certs.redCross) || !filled.some(certs.current);
+      postHeight();
+    };
+    var flagFor = function (c) {
+      if (c.level === "provider") return "This is a participant certificate: it doesn't count as an instructor certificate.";
+      if (c.expiration_date && c.expiration_date < today) return "This one has expired, so it doesn't count.";
+      return "";
+    };
+    var addRow = function (spot, c) {
+      c = c || {};
+      var i = spot.getAttribute("data-cert-spot"), node = tpl.content.firstElementChild.cloneNode(true);
+      rowSeq += 1;
+      Array.prototype.forEach.call(node.querySelectorAll("[data-k]"), function (el) {
+        var k = el.getAttribute("data-k");
+        el.name = "cert_" + i + "_" + k; el.id = "f-cert_" + i + "_" + k + "_" + rowSeq;
+        var lab = el.parentNode.querySelector("label"); if (lab) lab.setAttribute("for", el.id);
+      });
+      var set = function (k, v) { var el = node.querySelector("[data-k=" + k + "]"); if (v) el.value = v; };
+      set("title", c.title); set("expires", (c.expiration_date || "").slice(0, 10)); set("discipline", c.discipline);
+      var org = node.querySelector("[data-k=org]");
+      org.value = ["ARC", "AHA", "HSI"].indexOf(c.organization) >= 0 ? c.organization : (c.organization ? "other" : "ARC");
+      var level = node.querySelector("[data-k=level]");
+      level.value = c.level && c.level !== "unknown" ? c.level : (c.title ? "unknown" : "instructor");
+      var flag = flagFor(c), fp = node.querySelector(".cert-flag");
+      if (flag) { fp.textContent = flag; fp.hidden = false; }
+      node.querySelector("[data-cert-remove]").addEventListener("click", function () { node.remove(); refresh(); });
+      Array.prototype.forEach.call(node.querySelectorAll("input, select"), function (el) {
+        el.addEventListener("change", function () { el.removeAttribute("aria-invalid"); refresh(); });
+      });
+      spot.querySelector(".cert-rows").appendChild(node);
+    };
+    var pending = [];
+    var read = function (spot) {
+      var input = spot.querySelector("input[type=file]"), box = spot.querySelector(".cert-rows");
+      box.innerHTML = ""; status(spot, "");
+      if (!input.files.length) return refresh();
+      var consent = form.elements.documents_consent;
+      if (consent && !consent.checked) {
+        if (pending.indexOf(spot) < 0) pending.push(spot);
+        status(spot, "Tick the box above about how your documents are handled, and we'll read this file.", "warn");
+        return refresh();
+      }
+      spot.classList.add("reading");
+      status(spot, "Reading your certificate…", "wait");
+      var fd = new FormData();
+      fd.append("csrf_token", form.elements.csrf_token.value);
+      fd.append("documents_consent", "yes");
+      fd.append("email", form.elements.email ? form.elements.email.value : "");
+      fd.append("file", input.files[0]);
+      fetch(certBox.getAttribute("data-read-url"), { method: "POST", body: fd, credentials: "same-origin",
+                                                      headers: { "X-Requested-With": "fetch" } })
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+          if (!res.ok) { status(spot, res.error, "bad"); return; }
+          if (res.manual || !res.certificates.length) { status(spot, res.message, "warn"); addRow(spot, {}); return; }
+          var n = res.certificates.length;
+          status(spot, "We found " + n + " certificate" + (n > 1 ? "s" : "") + " in this file. Check the details and fix anything that's wrong.", "ok");
+          res.certificates.forEach(function (c) { addRow(spot, c); });
+        })
+        .catch(function () { status(spot, "We couldn't read this file just now. Type in what it says.", "warn"); addRow(spot, {}); })
+        .then(function () { spot.classList.remove("reading"); refresh(); });
+    };
+    certs.spots.forEach(function (spot) {
+      spot.querySelector("input[type=file]").addEventListener("change", function () { read(spot); });
+    });
+    if (form.elements.documents_consent) form.elements.documents_consent.addEventListener("change", function () {
+      if (!this.checked) return;
+      pending.splice(0).forEach(read);
+    });
+    var more = certBox.querySelector("[data-cert-more]");
+    if (more) more.addEventListener("click", function () {
+      var nextSpot = certBox.querySelector("[data-cert-spot][data-more][hidden]");
+      if (nextSpot) { nextSpot.hidden = false; nextSpot.querySelector(".drop").focus && nextSpot.querySelector("input[type=file]").focus(); }
+      if (!certBox.querySelector("[data-cert-spot][data-more][hidden]")) more.hidden = true;
+      postHeight();
+    });
+    form.addEventListener("change", function (e) {
+      if (e.target && (e.target.name === "path" || e.target.name === "certifying_orgs" || e.target.name === "instructor_stage")) refresh();
+    });
+    refresh();
+  }
+
   Array.prototype.forEach.call(form.querySelectorAll("[data-counter]"), function (box) {
     var input = box.querySelector("input"), need = parseInt(box.getAttribute("data-need") || "0", 10);
     var badge = box.querySelector(".need-badge");
@@ -603,12 +725,10 @@
              heard_from: "Search engine", password: PASSWORD, password_confirm: PASSWORD },
         4: { address_line1: "1418 Carrington Lane", address_line2: "", city: "Richmond", state_code: "VA",
              postal_code: "23225", will_drive_two_hours: "yes" },
-        5: { instructor_stage: "part_time_years", certifying_orgs: ["ARC"], courses: ["FA/CPR/AED", "BLS"],
-             red_cross_login_email: "@email", arc_2025_update: "yes",
-             cert_arc_fa_cpr_aed_expires: "2027-03-31", cert_arc_bls_expires: "2027-03-31",
-             files: { cert_arc_fa_cpr_aed: ["01_Step5_ARC_FA-CPR-AED_Instructor_Certificate.pdf"],
-                      cert_arc_bls: ["02_Step5_ARC_BLS_Instructor_Certificate.pdf"],
-                      update_arc: ["03_Step5_ARC_2025_Update_Completion.pdf"] } },
+        5: { instructor_stage: "part_time_years", documents_consent: "yes",
+             files: { cert_1: ["01_Step5_ARC_FA-CPR-AED_Instructor_Certificate.pdf"],
+                      cert_2: ["02_Step5_ARC_BLS_Instructor_Certificate.pdf"] },
+             after: { red_cross_login_email: "@email" } },
         6: { adult_manikins: "4", infant_manikins: "4", aed_trainers: "4", limb_trainers: "4", adult_bvms: "2",
              infant_bvms: "2", has_laptop_hdmi: "yes", has_printer: "yes",
              files: { doc_equipment_photo: ["04_Step6_Equipment_Photo.jpg"] } },
@@ -631,13 +751,10 @@
              heard_from: "LinkedIn", password: PASSWORD, password_confirm: PASSWORD },
         4: { address_line1: "2207 Colley Avenue", address_line2: "", city: "Norfolk", state_code: "VA",
              postal_code: "23517", will_drive_two_hours: "yes" },
-        5: { instructor_stage: "full_time", certifying_orgs: ["ARC"],
-             courses: ["FA/CPR/AED", "FA/CPR/AED Instructor Trainer"],
-             red_cross_login_email: "@email", arc_2025_update: "yes",
-             cert_arc_fa_cpr_aed_expires: "2027-06-30", cert_arc_fa_cpr_aed_it_expires: "2027-06-30",
-             files: { cert_arc_fa_cpr_aed: ["RC_01_Step5_ARC_FA-CPR-AED_Instructor_Certificate.pdf"],
-                      cert_arc_fa_cpr_aed_it: ["RC_02_Step5_ARC_FA-CPR-AED_Instructor_Trainer_Certificate.pdf"],
-                      update_arc: ["RC_03_Step5_ARC_2025_Update_Completion.pdf"] } },
+        5: { instructor_stage: "full_time", documents_consent: "yes",
+             files: { cert_1: ["RC_01_Step5_ARC_FA-CPR-AED_Instructor_Certificate.pdf"],
+                      cert_2: ["RC_02_Step5_ARC_FA-CPR-AED_Instructor_Trainer_Certificate.pdf"] },
+             after: { red_cross_login_email: "@email" } },
         6: { adult_manikins: "4", infant_manikins: "4", aed_trainers: "4", limb_trainers: "4", adult_bvms: "0",
              infant_bvms: "0", has_laptop_hdmi: "yes", has_printer: "yes",
              files: { doc_equipment_photo: ["04_Step6_Equipment_Photo.jpg"] } },
@@ -650,6 +767,8 @@
                       doc_responsibilities_agreement: ["RC_11_Step7_Professional_Responsibilities_Agreement_Signed.pdf"] } },
         8: { business_name: "Carter Lifesaving Academy LLC", business_website: "carterlifesaving.example.com",
              business_status: "running", yearly_students: "500_1999", call_times: ["afternoons"],
+             certs_last_year: "640", liability_insurance: "yes", red_cross_instructor: "yes",
+             growth_support: "marketing",
              associate_questions: "Test data: how do Associate Partners order Red Cross certificates for their own classes?" },
         9: { long_term_goal: "A full-time CPR business",
              support_wanted: ["Group mastermind meetings", "Coaching from an expert in the CPR business"],
@@ -663,12 +782,17 @@
         4: { address_line1: "915 Hawthorne Lane", address_line2: "", city: "Charlotte", state_code: "NC",
              postal_code: "28204", will_drive_two_hours: "no" },
         5: { instructor_stage: "full_time", certifying_orgs: ["AHA"], courses: ["BLS", "ACLS", "PALS"] },
+        // (Associate only: no uploads; AHA, so the Red Cross Instructor Bridge comes up on the call)
         8: { business_name: "Queen City CPR LLC", business_website: "queencitycpr.example.com",
              business_status: "running", yearly_students: "2000_plus", call_times: ["mornings"],
+             certs_last_year: "", liability_insurance: "by_agreement", red_cross_instructor: "will_bridge",
+             growth_support: "group_calls",
              associate_questions: "Test data: we teach AHA today. What does moving our classes to the Red Cross look like?" }
       }
     };
-    var COMMON = { 1: { video: true }, 2: { path: "@keep:vendor_associate" }, 10: { attest: "yes" } };
+    var COMMON = { 1: { video: true }, 2: { path: "@keep:vendor_associate" },
+                   10: { attest: "yes", responsibilities_agree: "yes", associate_terms_agree: "yes",
+                         signature_name: "@name", sms_transactional: "yes" } };
     var chosenPath = function () {
       var p = valuesOf("path")[0];
       return PEOPLE[p] ? p : "vendor_associate";
@@ -679,6 +803,7 @@
       var els = form.elements[name];
       if (!els) return;
       if (value === "@email") value = (form.elements.email && form.elements.email.value) || DEMO_EMAIL();
+      if (value === "@name") value = ((form.elements.first_name || {}).value || "") + " " + ((form.elements.last_name || {}).value || "");
       if (typeof value === "string" && value.indexOf("@keep:") === 0) value = valuesOf(name)[0] || value.slice(6);
       var list = (els.length !== undefined && els.tagName !== "SELECT") ? Array.prototype.slice.call(els) : [els];
       var want = Array.isArray(value) ? value : [value];
@@ -714,8 +839,19 @@
         var mark = document.createElement("input"); mark.type = "hidden"; mark.name = "demo"; mark.value = "1";
         form.appendChild(mark);
       }
-      Object.keys(data).forEach(function (k) { if (k !== "files" && k !== "video") setValue(k, data[k]); });
+      Object.keys(data).forEach(function (k) { if (k !== "files" && k !== "video" && k !== "after") setValue(k, data[k]); });
       var jobs = Object.keys(data.files || {}).map(function (k) { return attach(k, data.files[k]); });
+      if (data.after) jobs = [Promise.all(jobs).then(function () {      // fields a reading reveals
+        return new Promise(function (done) {
+          var wait = function () {
+            if (form.querySelector(".cert-spot.reading")) return setTimeout(wait, 400);
+            Object.keys(data.after).forEach(function (k) { setValue(k, data.after[k]); });
+            if (certs) Array.prototype.forEach.call(document.querySelectorAll(".rclc-email input"), function (i) { i.disabled = false; });
+            done();
+          };
+          setTimeout(wait, 400);
+        });
+      })];
       button.disabled = true; button.textContent = jobs.length ? "Attaching test files…" : "Filled";
       Promise.all(jobs).then(function () {
         button.textContent = "Filled with test data"; button.disabled = false;
