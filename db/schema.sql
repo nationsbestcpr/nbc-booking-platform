@@ -1205,7 +1205,7 @@ CREATE TABLE instructors (
   email                 citext UNIQUE,                  -- contact address (sign-in lives on the account); may be missing in Airtable
   phone_e164            text CHECK (phone_e164 ~ '^\+[1-9][0-9]{7,14}$'),
   status                text NOT NULL DEFAULT 'active'
-                          CHECK (status IN ('onboarding', 'active', 'inactive', 'suspended')),
+                          CHECK (status IN ('onboarding', 'active', 'inactive', 'suspended', 'lead')),
   home_metro_id         bigint REFERENCES metros (id),
   hub_metro_id          bigint REFERENCES metros (id),  -- member of a HUB (first right of refusal)
   hub_priority          text CHECK (hub_priority IN ('primary', 'secondary')),
@@ -1251,9 +1251,62 @@ CREATE TABLE instructors (
   other_enrollware_accounts text,                       -- matches Enrollware history to the instructor
   source_synced_at          timestamptz,
   source_deleted_at         timestamptz,
+  -- 0020: the rest of Airtable's live Instructors table (read only; Airtable stays the source).
+  airtable_status           text,                       -- STATUS as typed: Lead / Working / Active / Inactive / DoNotContact
+  do_not_contact            boolean NOT NULL DEFAULT false,   -- STATUS DoNotContact or Contact Status "Do not contact"
+  employment_types          text[] NOT NULL DEFAULT '{}',     -- Employment Type: 1099 / Associate / Paid Coaching Program
+  rclc_name                 text,                       -- RCLC Name (Red Cross Learning Center)
+  rclc_email                citext,                     -- RCLC Email
+  business_name             text,
+  qb_registered_business_name text,
+  quickbooks_vendor         text,                       -- QuickBooks Vendor (the vendor's name in QuickBooks)
+  quickbooks_prefix         text,
+  address_line1             text,
+  address_line2             text,
+  additional_emails         text,                       -- Additional Email(s), as typed
+  additional_phone          text,
+  website_url               text,
+  lead_source               text,
+  lead_source_detail        text,
+  referral                  text,
+  date_added_on             date,
+  sms_opt_out               boolean NOT NULL DEFAULT false,
+  email_opt_out             boolean NOT NULL DEFAULT false,
+  curriculums               text[] NOT NULL DEFAULT '{}',     -- AHA / ARC / ASHI / HSI / Other
+  certifications            text[] NOT NULL DEFAULT '{}',     -- Certifications (course names, e.g. BLS, ACLS, BOOST: FAST)
+  aha_2025_update_complete  boolean,
+  aha_with_nbc              boolean,
+  aha_tc_alignment_validated boolean,
+  additional_arc_alignments text,
+  certs_per_year            integer CHECK (certs_per_year >= 0),    -- Certs Per Year (Processed)
+  equipment_aed_trainers    integer CHECK (equipment_aed_trainers >= 0),
+  equipment_adult_manikins  integer CHECK (equipment_adult_manikins >= 0),
+  equipment_adult_bvms      integer CHECK (equipment_adult_bvms >= 0),
+  equipment_pediatric_manikins integer CHECK (equipment_pediatric_manikins >= 0),
+  equipment_pediatric_bvms  integer CHECK (equipment_pediatric_bvms >= 0),
+  equipment_limb_trainers   integer CHECK (equipment_limb_trainers >= 0),
+  has_av_equipment          boolean,                    -- A/V Equipment
+  additional_equipment      text,
+  has_liability_insurance   boolean,                    -- General Liability Insurance
+  onboarding_status         text[] NOT NULL DEFAULT '{}',
+  onboarding_on             date,
+  onboarding_approved_on    date,
+  associate_call_on         date,                       -- Associate Partner Call Date (Completed)
+  handbook_signed_on        date,                       -- Instructor Handbook Signed
+  onboarding_checks         text[] NOT NULL DEFAULT '{}',     -- the onboarding checkboxes ticked (their names)
+  enrollware_username       text,
+  max_travel_hours          text,
+  weekly_hours              jsonb,                      -- {"Mon": ["8:00 AM", "5:00 PM"], "Tue": "NOT AVAILABLE", ...}
+  location_orphan           boolean NOT NULL DEFAULT false,
+  desired_monthly_income    text,
+  contact_status_reason     text,
+  onboarding_goals          text,
+  teaching_experience       text,
+  additional_notes          text,
   CHECK ((hub_metro_id IS NULL) = (hub_priority IS NULL))
 );
-COMMENT ON TABLE instructors IS '[MIRROR: Airtable Instructors] Teaching profile: contact, city areas, certifications, availability, outreach and removal, as Airtable has them. Linked to a user account (role "instructor") once invited to the portal. Lead vs helper is per class, in assignments.role.';
+COMMENT ON TABLE instructors IS '[MIRROR: Airtable Instructors] Teaching profile: contact, city areas, certifications, availability, outreach and removal, onboarding, equipment and QuickBooks details, as Airtable has them (status lead = a recruiting lead, not yet an instructor). Linked to a user account (role "instructor") only when an admin gives an account the instructor role. Lead vs helper is per class, in assignments.role.';
+CREATE INDEX instructors_status_idx ON instructors (status) WHERE source_deleted_at IS NULL;
 
 CREATE TABLE instructor_certs (
   id                     bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

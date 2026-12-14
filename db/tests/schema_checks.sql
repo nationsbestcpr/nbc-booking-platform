@@ -1010,5 +1010,14 @@ SELECT pg_temp.check((SELECT value::text LIKE '%$10 per certification%' FROM app
                      AND (SELECT value::text NOT LIKE '%Amy%' FROM app_settings WHERE key = 'associate_terms'),
   'the Associate terms are seeded, without staff names');
 
+-- 0020: Airtable's Instructors fields and the lead status.
+INSERT INTO instructors (first_name, last_name, status, airtable_status, employment_types, weekly_hours)
+VALUES ('Lee', 'Lead', 'lead', 'Lead', '{1099}', '{"Mon": ["8:00 AM", "5:00 PM"]}');
+SELECT pg_temp.check(true, 'an Airtable lead is kept with the lead status');
+SELECT pg_temp.expect_error($q$INSERT INTO instructors (first_name, last_name, status) VALUES ('X', 'Y', 'prospect')$q$,
+  '23514', 'instructor status is one of the known ones');
+SELECT pg_temp.expect_error($q$UPDATE instructors SET equipment_adult_manikins = -1 WHERE last_name = 'Lead'$q$,
+  '23514', 'equipment counts are not negative');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

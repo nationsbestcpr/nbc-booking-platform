@@ -566,12 +566,27 @@ def instructor_accounts() -> dict:
     """, d="%@" + INSTRUCTOR_DOMAIN) or {}
 
 
+LOGINS_SWITCH = "TEST_INSTRUCTOR_LOGINS"
+
+
+def instructor_logins_on() -> bool:
+    """Test instructor accounts are off (12/14: the engine only reads instructors from Airtable for now; no
+    instructor sign-ins yet). Set the TEST_INSTRUCTOR_LOGINS secret to "on" to make them again."""
+    import os
+    return os.environ.get(LOGINS_SWITCH, "").strip().lower() in ("on", "1", "yes", "true")
+
+
 def load_instructors(user_id: int) -> dict:
     """Mask every instructor's contact details, then give each active instructor a portal account (made, or
-    switched back on) with the instructor role, linked to their record. Returns counts."""
+    switched back on) with the instructor role, linked to their record. Returns counts. Off unless
+    TEST_INSTRUCTOR_LOGINS is on."""
     why = refused()
     if why:
         raise TestDataError(why)
+    if not instructor_logins_on():
+        raise TestDataError("Instructor sign-ins are off for now: the booking engine only reads the instructors "
+                            f"from Airtable. (Set the {LOGINS_SWITCH} secret to \"on\" to make test instructor "
+                            "accounts again.)")
     from werkzeug.security import generate_password_hash
 
     from . import instructor_accounts as links

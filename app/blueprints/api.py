@@ -744,6 +744,7 @@ def instructor(public_id: str):
                                                     "home_metro_id", "hub_metro_id", "reliability_score")}
     out["id"] = out.pop("public_id")
     out["phone"] = out.pop("phone_e164")
+    out["courses_certified"] = out.pop("certifications", [])     # Airtable's Certifications list (course names)
     out["certifications"] = db.fetch_all("""SELECT cert_type, expires_on, issued_on, cert_number FROM instructor_certs
                                              WHERE instructor_id = :i ORDER BY expires_on""", i=iid)
     out["metros"] = db.fetch_all("""SELECT im.metro_label AS label, m.slug AS city FROM instructor_metros im

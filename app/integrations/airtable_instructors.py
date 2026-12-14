@@ -20,6 +20,7 @@ address and the phone is left out, so nothing there can reach the real person (a
 
 from __future__ import annotations
 
+import json
 import re
 
 from sqlalchemy import text
@@ -31,7 +32,21 @@ from .airtable_sync import (SOURCE, RowProblem, _cents, _hash, _is_record_ids, _
                             _text, _truthy, _values, parse_day, parse_metro, slugify, test_site)
 
 CERTS = {"cert_fa": "ARC_FA_CPR_AED_INSTRUCTOR_R25", "cert_bls": "ARC_BLS_INSTRUCTOR_R25",
-         "cert_it": "ARC_INSTRUCTOR_TRAINER_R25"}
+         "cert_it": "ARC_INSTRUCTOR_TRAINER_R25",             # "FA/CPR/AED Instructor Trainer r.25 Expiration"
+         "cert_bls_it": "ARC_BLS_INSTRUCTOR_TRAINER_R25",     # 0020; qualifies for no course until seeded
+         "cert_aha_bls": "AHA_BLS_INSTRUCTOR"}                # 0020; AHA: never qualifies for a Red Cross class
+# STATUS in Airtable -> the engine's status (0020). "Lead" is a recruiting lead, not yet an instructor.
+STATUSES = {"active": "active", "working": "onboarding", "lead": "lead", "inactive": "inactive",
+            "donotcontact": "inactive"}
+DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+# The onboarding checkboxes, kept as the list of those ticked (instructors.onboarding_checks).
+CHECKS = {"chk_rclc": "Added to RCLC", "chk_certs": "Certifications Verified",
+          "chk_license": "Driver's License Validated", "chk_insurance": "Liability Insurance Validated",
+          "chk_equipment": "Equipment Validated", "chk_resume": "Resume Approved",
+          "chk_background": "Background Check Validated", "chk_w9": "W9 Validated",
+          "chk_pra": "Professional Responsibilities Agreement Signed", "chk_community": "Community Invite Sent",
+          "chk_ap_site": "Associate Enrollware Training Site", "chk_ap_agreement": "Associate Agreement Complete",
+          "chk_profile": "NBC Profile Created"}
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -62,6 +77,31 @@ def _phone(v) -> str | None:
         return normalise_phone(_text(v)) or None
     except Exception:
         return None
+
+
+def _count(v) -> int | None:
+    n = _number(v)
+    return int(n) if n is not None and n >= 0 else None
+
+
+def _status(v: dict, removal: str | None) -> str:
+    """The engine's status: Removed in Removal Status wins; else STATUS; else (no STATUS yet) active."""
+    if (removal or "").lower() == "removed":
+        return "inactive"
+    raw = re.sub(r"[^a-z]", "", (_text(v.get("status")) or "").lower())
+    return STATUSES.get(raw, "active")
+
+
+def _weekly_hours(v: dict) -> dict | None:
+    """Mon Start .. Sun End -> {"Mon": ["8:00 AM", "5:00 PM"], "Tue": "NOT AVAILABLE"}; None when all empty."""
+    out = {}
+    for d in DAYS:
+        start, end = _text(v.get(f"{d.lower()}_start")), _text(v.get(f"{d.lower()}_end"))
+        if start and start.upper() == "NOT AVAILABLE" or end and end.upper() == "NOT AVAILABLE":
+            out[d] = "NOT AVAILABLE"
+        elif start or end:
+            out[d] = [start, end]
+    return out or None
 
 
 def _instructor_ids() -> dict[str, int]:
@@ -126,12 +166,15 @@ def _matcher():
 
 def sync_instructors(m: dict, run_id: int, stats: dict) -> None:
     stats.setdefault("instructors", 0)
+    runs.progress(run_id, "Reading the instructors from Airtable", force=True)
     records = list(airtable.records(m))
     with db.engine().connect() as c:
         stored = dict(c.execute(text("SELECT record_id, fields_hash FROM airtable_records WHERE table_name = :t"),
                                 {"t": m["table"]}).all())
     known = _instructor_ids()
-    for record in records:
+    runs.progress(run_id, "Saving instructors", 0, len(records), force=True)
+    for n, record in enumerate(records, 1):
+        runs.progress(run_id, "Saving instructors", n, len(records))     # also the run's heartbeat (8,800+ rows)
         v = _values(record, m)
         if record["id"] in known and stored.get(record["id"]) == _hash(v):
             stats["instructors"] += 1                       # unchanged since the last sync
@@ -173,8 +216,13 @@ def _metro_id(conn, label: str) -> int | None:
 def _save_instructor(record: dict, m: dict, v: dict, run_id: int, stats: dict) -> None:
     full = _text(v.get("name"))
     if not full:
+        named = " ".join(x for x in (_text(v.get("first_name")), _text(v.get("last_name"))) if x)
+        full = named or None
+    if not full:
         raise RowProblem("INSTRUCTOR_NO_NAME", "the instructor has no name.")
     first, _, last = full.partition(" ")
+    if _text(v.get("first_name")):                       # the split fields, when Airtable has them (0020)
+        first, last = _text(v.get("first_name")), _text(v.get("last_name")) or last
     email = (_text(v.get("email")) or "").lower() or None
     if email and not EMAIL.match(email):
         email = None
@@ -198,12 +246,52 @@ def _save_instructor(record: dict, m: dict, v: dict, run_id: int, stats: dict) -
         "removal": removal, "remove_from": _list(v.get("remove_from")),
         "associate": _truthy(v.get("associate")), "page_type": _text(v.get("page_type")),
         "approval_url": _text(v.get("approval_link")), "other_ew": _text(v.get("other_enrollware")),
-        "inactive": (removal or "").lower() == "removed",
+        "status": _status(v, removal),
+    }
+    rclc = (_text(v.get("rclc_email")) or "").lower() or None
+    lat, lng = _number(v.get("latitude")), _number(v.get("longitude"))
+    raw_status = _text(v.get("status"))
+    extra = {
+        "airtable_status": raw_status,
+        "do_not_contact": re.sub(r"[^a-z]", "", (raw_status or "").lower()) == "donotcontact"
+                          or (params["outreach"] or "").lower() == "do not contact",
+        "employment_types": _list(v.get("employment_type")), "rclc_name": _text(v.get("rclc_name")),
+        "rclc_email": rclc if rclc and EMAIL.match(rclc) else None,
+        "business_name": _text(v.get("business_name")), "qb_registered_business_name": _text(v.get("qb_business_name")),
+        "quickbooks_vendor": _text(v.get("qb_vendor")), "quickbooks_prefix": _text(v.get("qb_prefix")),
+        "address_line1": _text(v.get("address1")), "address_line2": _text(v.get("address2")),
+        "additional_emails": _text(v.get("additional_emails")), "additional_phone": _text(v.get("additional_phone")),
+        "website_url": _text(v.get("website")), "lead_source": _text(v.get("lead_source")),
+        "lead_source_detail": _text(v.get("lead_source_detail")), "referral": _text(v.get("referral")),
+        "date_added_on": parse_day(v.get("date_added")),
+        "sms_opt_out": bool(_truthy(v.get("sms_opt_out"))), "email_opt_out": bool(_truthy(v.get("email_opt_out"))),
+        "curriculums": _list(v.get("curriculums")), "certifications": _list(v.get("certifications")),
+        "aha_2025_update_complete": _truthy(v.get("aha_update")), "aha_with_nbc": _truthy(v.get("aha_with_nbc")),
+        "aha_tc_alignment_validated": _truthy(v.get("aha_tc_validated")),
+        "additional_arc_alignments": _text(v.get("arc_alignments")), "certs_per_year": _count(v.get("certs_per_year")),
+        "equipment_aed_trainers": _count(v.get("eq_aed")), "equipment_adult_manikins": _count(v.get("eq_adult")),
+        "equipment_adult_bvms": _count(v.get("eq_adult_bvm")), "equipment_pediatric_manikins": _count(v.get("eq_ped")),
+        "equipment_pediatric_bvms": _count(v.get("eq_ped_bvm")), "equipment_limb_trainers": _count(v.get("eq_limb")),
+        "has_av_equipment": _truthy(v.get("av")), "additional_equipment": _text(v.get("eq_more")),
+        "has_liability_insurance": _truthy(v.get("insurance")), "onboarding_status": _list(v.get("onboarding_status")),
+        "onboarding_on": parse_day(v.get("onboarding_on")), "onboarding_approved_on": parse_day(v.get("onboarding_approved")),
+        "associate_call_on": parse_day(v.get("ap_call")), "handbook_signed_on": parse_day(v.get("handbook_signed")),
+        "onboarding_checks": [label for key, label in CHECKS.items() if _truthy(v.get(key))],
+        "enrollware_username": _text(v.get("enrollware_username")), "max_travel_hours": _text(v.get("travel_hours")),
+        "weekly_hours": json.dumps(_weekly_hours(v)) if _weekly_hours(v) else None,
+        "location_orphan": bool(_truthy(v.get("orphan"))), "desired_monthly_income": _text(v.get("income")),
+        "contact_status_reason": _text(v.get("contact_reason")), "onboarding_goals": _text(v.get("goals")),
+        "teaching_experience": _text(v.get("experience")), "additional_notes": _text(v.get("notes")),
+        "home_latitude": round(lat, 6) if lat is not None and -90 <= lat <= 90 else None,
+        "home_longitude": round(lng, 6) if lng is not None and -180 <= lng <= 180 else None,
     }
     if test_site():
         # The test site never holds an instructor's real email or phone (app/testdata.py: test instructor accounts).
         from ..testdata import instructor_email
         params["email"], params["phone"] = instructor_email(first, last.strip(), record["id"]), None
+        # nor any other way to reach them or where they live (0020)
+        extra.update(rclc_email=None, additional_emails=None, additional_phone=None, address_line1=None,
+                     address_line2=None)
     problem = False
     with db.transaction() as conn:
         _register(conn, record, m["table"], v)
@@ -228,12 +316,12 @@ def _save_instructor(record: dict, m: dict, v: dict, run_id: int, stats: dict) -
                    travel_radius_miles, locations_to_avoid, notice_needed, availability_notes, availability_updated_on,
                    availability_updated_by, outreach_status, last_contact_on, next_follow_up_on, outreach_notes,
                    removal_recommended_on, removal_reason, removal_status, remove_from, associate, page_type,
-                   date_approval_url, other_enrollware_accounts, status, source_synced_at)
+                   date_approval_url, other_enrollware_accounts, status, source_synced_at, {extra_cols})
             VALUES (:rid, :full, :first, :last, :email, :phone, :hub_key, :city, :state, :zip, :ew, :hub, :lead_hub,
                    :addl, :certs_synced, :days, :times, :per_month, :travel, :avoid, :notice, :avail_notes,
                    :avail_updated, :avail_by, :outreach, :last_contact, :follow_up, :outreach_notes, :removal_on,
                    :removal_reason, :removal, :remove_from, :associate, :page_type, :approval_url, :other_ew,
-                   CASE WHEN :inactive THEN 'inactive' ELSE 'active' END, now())
+                   :status, now(), {extra_vals})
             ON CONFLICT (airtable_record_id) DO UPDATE SET
                    full_name = EXCLUDED.full_name, first_name = EXCLUDED.first_name, last_name = EXCLUDED.last_name,
                    email = EXCLUDED.email, phone_e164 = EXCLUDED.phone_e164, hub_key = EXCLUDED.hub_key,
@@ -255,9 +343,11 @@ def _save_instructor(record: dict, m: dict, v: dict, run_id: int, stats: dict) -
                    date_approval_url = EXCLUDED.date_approval_url,
                    other_enrollware_accounts = EXCLUDED.other_enrollware_accounts,
                    status = CASE WHEN instructors.status = 'suspended' THEN 'suspended' ELSE EXCLUDED.status END,
-                   source_synced_at = now(), source_deleted_at = NULL
+                   source_synced_at = now(), source_deleted_at = NULL, {extra_set}
             RETURNING id
-        """), params).scalar_one()
+        """.format(extra_cols=", ".join(extra), extra_vals=", ".join(
+            f"CAST(:{k} AS jsonb)" if k == "weekly_hours" else f":{k}" for k in extra),
+            extra_set=", ".join(f"{k} = EXCLUDED.{k}" for k in extra))), {**params, **extra}).scalar_one()
         # The three r.25 certifications: one row each, as Airtable has it (a cleared date removes it).
         for key, cert_type in CERTS.items():
             expires = parse_day(v.get(key))

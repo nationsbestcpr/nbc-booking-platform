@@ -24,6 +24,7 @@ def q(app):
 @pytest.fixture()
 def demo_loaded(app, monkeypatch):
     monkeypatch.setenv("TEST_INSTRUCTOR_PASSWORD", PASSWORD)
+    monkeypatch.setenv("TEST_INSTRUCTOR_LOGINS", "on")
     with app.app_context():
         uid = testdata.default_admin()
         practice.load(uid, days_back=60, days_ahead=120, per_city=30, again=True)

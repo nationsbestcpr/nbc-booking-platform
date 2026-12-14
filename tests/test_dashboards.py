@@ -414,6 +414,10 @@ def test_bookings_waitlists_locations_instructors(client, sign_in):
     assert "Henrico (Three Chopt)" in page and "Still on Enrollware" in page and "Books here since" in page
     page = text_of(client.get("/admin/instructors"))
     assert "Marcus Hale" in page and "as helper" in page
+    assert "Active and onboarding" in page and "Leads" in page                 # 12/14: status tabs
+    assert "Marcus Hale" not in text_of(client.get("/admin/instructors?tab=lead"))
+    assert "Marcus Hale" in text_of(client.get("/admin/instructors?tab=all&q=hale"))
+    assert "Marcus Hale" not in text_of(client.get("/admin/instructors?q=nobody-by-this-name"))
 
 
 def test_instructor_certifications_and_pay(client, sign_in):

@@ -89,9 +89,14 @@
     accounts open only with View as.</p>{% endif %}
   <p class="small num">{{ instructors.instructors or 0 }} instructors · {{ instructors.accounts or 0 }} with a test account
     {% if instructors.real_emails or instructors.phones %} · <span class="status wait">{{ instructors.real_emails or 0 }} real emails and {{ instructors.phones or 0 }} phones still to replace</span>{% endif %}</p>
+  {% if not logins_on %}<p class="notice small" role="status">Instructor sign-ins are off for now: the booking engine only
+    reads the instructors from Airtable, and no instructor accounts are made (not here, and not when the test site starts).
+    To make test instructor accounts again, set the secret <code>{{ logins_switch }}</code> to <code>on</code> and publish.</p>{% endif %}
   <div class="toolbar">
+    {% if logins_on %}
     <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="instructors">
       <button class="pill red" type="submit">{{ 'Bring the accounts up to date' if instructors.accounts else 'Make test instructor accounts' }} <span class="arrow" aria-hidden="true">→</span></button></form>
+    {% endif %}
     {% if instructors.accounts %}
     <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="instructors_remove">
       <button class="btn-small plain" type="submit">Switch the test instructor accounts off</button></form>

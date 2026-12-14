@@ -87,12 +87,10 @@ step 30 $PY -m flask --app wsgi db label --auto || true
 say "checking the preset admin account"
 step 30 $PY -m flask --app wsgi users ensure-superadmin || fail "the preset admin account (see the message above)"
 
-# The test site only: every instructor has a test account (made-up .test address, the test password), and some
-# test instructors have requested open classes, so bids can be tried at once (app/testdata.py), and practice students
-# are booked on the real schedule (app/practice.py). Never live.
+# The test site only: practice students on the real schedule (app/practice.py), sample bids from the test instructor
+# accounts that already exist, and the demo sign-ins. Never live. No instructor accounts are made here any more
+# (12/14: the engine only reads the instructors from Airtable for now; app/testdata.py load_instructors).
 if [ "${APP_ENV:-local}" = "staging" ]; then
-  say "test site: test instructor accounts and sample bids"
-  step 180 $PY -m flask --app wsgi testdata instructors || say "WARNING: test instructor accounts weren't made (see above)"
   # Practice students on the real schedule, then the demo sign-ins (made-up .test addresses; loaded once, kept after
   # that). In the background,
   # so the web server isn't kept waiting the first time; its lines start with "[practice]" in the Logs tab.

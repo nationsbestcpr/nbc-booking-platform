@@ -751,7 +751,8 @@ def test_data():
                            demo_sign_ins=demo.sign_ins() if not testdata.refused() else [],
                            kinds=testdata.KINDS, instructors=testdata.instructor_accounts(),
                            domain=testdata.INSTRUCTOR_DOMAIN, password_set=bool(testdata.instructor_password()),
-                           password_secret=testdata.PASSWORD_SECRET,
+                           password_secret=testdata.PASSWORD_SECRET, logins_on=testdata.instructor_logins_on(),
+                           logins_switch=testdata.LOGINS_SWITCH,
                            can_manage_users=auth.current_user().has_permission("user.manage"))
 
 

@@ -230,13 +230,30 @@ def locations():
 
 # --- Instructors ---------------------------------------------------------------------
 
+INSTRUCTOR_TABS = [("current", "Active and onboarding", ("active", "onboarding", "suspended")),
+                   ("lead", "Leads", ("lead",)), ("inactive", "Inactive", ("inactive",)), ("all", "All", None)]
+
+
 @bp.get("/instructors")
 @auth.permission_required("instructor.view")
 def instructors():
+    """Instructors as Airtable's live Instructors table has them (read only). Leads (STATUS Lead) and inactive
+    instructors are on their own tabs; the list shows 500 at a time, with a search."""
     user = auth.current_user()
-    rows = db.fetch_all("""
-        SELECT i.id, i.first_name, i.last_name, i.email, i.phone_e164, i.status, i.performance_tier,
-               i.hub_priority, i.user_account_id, hm.name AS home_city, hub.name AS hub_city,
+    tab = request.args.get("tab", "current")
+    if tab not in {t for t, _, _ in INSTRUCTOR_TABS}:
+        tab = "current"
+    statuses = next(st for t, _, st in INSTRUCTOR_TABS if t == tab)
+    q = request.args.get("q", "").strip()[:80]
+    scope = """(user_has_permission(:uid, 'instructor.view', i.home_metro_id)
+                OR user_has_permission(:uid, 'instructor.view', NULL)) AND i.source_deleted_at IS NULL"""
+    counts = {r["status"]: r["n"] for r in db.fetch_all(
+        f"SELECT i.status, count(*) AS n FROM instructors i WHERE {scope} GROUP BY i.status", uid=user.id)}
+    tab_counts = {t: sum(n for st, n in counts.items() if sts is None or st in sts) for t, _, sts in INSTRUCTOR_TABS}
+    rows = db.fetch_all(f"""
+        SELECT i.id, i.first_name, i.last_name, i.email, i.phone_e164, i.status, i.airtable_status, i.performance_tier,
+               i.hub_priority, i.user_account_id, i.employment_types, i.do_not_contact, i.city, i.state,
+               hm.name AS home_city, hub.name AS hub_city,
                (SELECT count(*) FROM instructor_certs c WHERE c.instructor_id = i.id AND c.expires_on >= current_date) AS valid_certs,
                (SELECT min(c.expires_on) FROM instructor_certs c WHERE c.instructor_id = i.id AND c.expires_on >= current_date) AS next_expiry,
                (SELECT count(*) FROM assignments a JOIN sessions s ON s.id = a.session_id
@@ -246,11 +263,16 @@ def instructors():
           FROM instructors i
           LEFT JOIN metros hm ON hm.id = i.home_metro_id
           LEFT JOIN metros hub ON hub.id = i.hub_metro_id
-         WHERE user_has_permission(:uid, 'instructor.view', i.home_metro_id)
-            OR user_has_permission(:uid, 'instructor.view', NULL)
+         WHERE {scope}
+           AND (CAST(:statuses AS text[]) IS NULL OR i.status = ANY(CAST(:statuses AS text[])))
+           AND (:q = '' OR coalesce(i.full_name, i.first_name || ' ' || i.last_name) ILIKE '%' || :q || '%'
+                OR i.email ILIKE '%' || :q || '%' OR i.city ILIKE :q || '%')
          ORDER BY i.last_name, i.first_name
-    """, uid=user.id)
-    return render_template("admin/instructors.html", rows=rows, can_users=user.has_permission("user.manage"), **_ctx())
+         LIMIT 501
+    """, uid=user.id, statuses=list(statuses) if statuses else None, q=q)
+    more = len(rows) > 500
+    return render_template("admin/instructors.html", rows=rows[:500], more=more, tab=tab, status_tabs=INSTRUCTOR_TABS,
+                           tab_counts=tab_counts, q=q, can_users=user.has_permission("user.manage"), **_ctx())
 
 
 # --- Action log ----------------------------------------------------------------------

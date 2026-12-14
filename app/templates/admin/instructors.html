@@ -1,23 +1,34 @@
 {% extends "dash/layout.html" %}
 {% block title %}Instructors{% endblock %}
 {% block heading %}Instructor <span class="accent">Profiles</span>{% endblock %}
-{% block subhead %}<p>Who teaches, where, their certifications and upcoming classes.</p>{% endblock %}
+{% block subhead %}<p>Who teaches, where, their certifications and upcoming classes, read from Airtable's Instructors table every few minutes (change them in Airtable).</p>{% endblock %}
 {% block panel %}
 <section class="panel">
+  <nav class="tabs" aria-label="Instructor status">
+    {% for key, label, _ in status_tabs %}<a href="{{ url_for('admin.instructors', tab=key, q=q or None) }}"{% if key == tab %} aria-current="page" class="active"{% endif %}>{{ label }} <span class="num muted">{{ '{:,}'.format(tab_counts[key]) }}</span></a>{% endfor %}
+  </nav>
+  <form method="get" class="toolbar" role="search">
+    <input type="hidden" name="tab" value="{{ tab }}">
+    <label class="sr-only" for="iq">Search</label>
+    <input type="search" id="iq" name="q" value="{{ q }}" placeholder="Name, email or city">
+    <button class="btn-small" type="submit">Search</button>
+  </form>
   {% if rows %}
   <div class="scroll-x"><table class="table">
-    <thead><tr><th>Instructor</th><th>Home city</th><th>Certifications</th><th>Upcoming classes</th><th>Account</th><th>Status</th></tr></thead>
+    <thead><tr><th>Instructor</th><th>Home city</th><th>Employment</th><th>Certifications</th><th>Upcoming classes</th><th>Account</th><th>Status</th></tr></thead>
     <tbody>{% for i in rows %}
-      <tr><td><strong>{{ i.first_name }} {{ i.last_name }}</strong><br><span class="muted small">{{ i.email }}{% if i.phone_e164 %} · {{ i.phone_e164 }}{% endif %}</span></td>
-        <td>{{ i.home_city or '—' }}{% if i.hub_city %}<br><span class="muted small">{{ i.hub_city }} hub, {{ i.hub_priority }}</span>{% endif %}</td>
+      <tr><td><strong>{{ i.first_name }} {{ i.last_name }}</strong><br><span class="muted small">{{ i.email or 'no email' }}{% if i.phone_e164 %} · {{ i.phone_e164 }}{% endif %}</span></td>
+        <td>{{ i.home_city or ((i.city ~ ', ' ~ i.state) if i.city else '—') }}{% if i.hub_city %}<br><span class="muted small">{{ i.hub_city }} hub, {{ i.hub_priority }}</span>{% endif %}</td>
+        <td>{{ i.employment_types|join(', ') or '—' }}</td>
         <td class="num">{{ i.valid_certs }} valid{% if i.next_expiry %}<br><span class="muted small">next expires {{ i.next_expiry.strftime('%b %-d, %Y') }}</span>{% endif %}</td>
         <td class="num">{{ i.upcoming }}{% if i.upcoming_helper %}<br><span class="muted small">{{ i.upcoming_helper }} as helper</span>{% endif %}</td>
-        <td>{% if i.user_account_id %}{% if can_users %}<a href="{{ url_for('admin.users_detail', uid=i.user_account_id) }}">Linked</a>{% else %}Linked{% endif %}{% else %}<span class="muted">Not invited yet</span>{% endif %}</td>
-        <td><span class="status {{ {'active': 'ok', 'onboarding': 'wait', 'suspended': 'bad'}.get(i.status, 'off') }}">{{ i.status|capitalize }}</span></td></tr>
+        <td>{% if i.user_account_id %}{% if can_users %}<a href="{{ url_for('admin.users_detail', uid=i.user_account_id) }}">Linked</a>{% else %}Linked{% endif %}{% else %}<span class="muted">No account</span>{% endif %}</td>
+        <td><span class="status {{ {'active': 'ok', 'onboarding': 'wait', 'suspended': 'bad', 'lead': 'wait'}.get(i.status, 'off') }}">{{ {'onboarding': 'Onboarding (Working)', 'lead': 'Lead'}.get(i.status, i.status|capitalize) }}</span>{% if i.do_not_contact %}<br><span class="small muted">Do not contact</span>{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table></div>
+  {% if more %}<p class="small muted">Showing the first 500. Search to find someone.</p>{% endif %}
   {% else %}
-  <div class="empty">No instructors yet.</div>
+  <div class="empty">{{ 'No instructors match.' if q else 'No instructors here yet.' }}</div>
   {% endif %}
 </section>
 {% endblock %}

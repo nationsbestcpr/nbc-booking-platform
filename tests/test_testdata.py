@@ -180,6 +180,7 @@ def test_test_instructor_accounts_reach_nobody_and_open_with_view_as(client, sig
     sign in with the test password from the secret, or open with View as."""
     from app.testdata import INSTRUCTOR_DOMAIN
     monkeypatch.delenv("TEST_INSTRUCTOR_PASSWORD", raising=False)
+    monkeypatch.setenv("TEST_INSTRUCTOR_LOGINS", "on")          # off by default since 12/14
     extra = _extra_instructor(client.application)
     sign_in("admin@example.test")
     before = q("SELECT id, email, phone_e164 FROM instructors WHERE email NOT LIKE :d OR phone_e164 IS NOT NULL",
@@ -212,6 +213,7 @@ def test_test_instructor_accounts_reach_nobody_and_open_with_view_as(client, sig
         post(client, "/teach/open-classes", "/admin/view-as/stop", {})
         # With the secret set, pressing again gives every one the test password; an instructor signs in with it.
         monkeypatch.setenv("TEST_INSTRUCTOR_PASSWORD", "'test-only-pass-123'")          # quotes pasted along are dropped
+        monkeypatch.setenv("TEST_INSTRUCTOR_LOGINS", "on")
         sign_in("admin@example.test")
         assert "The test password isn't set" not in text_of(client.get("/admin/test-data"))
         post(client, "/admin/test-data", "/admin/test-data", {"do": "instructors"})
@@ -272,6 +274,7 @@ def test_the_test_site_start_makes_instructor_accounts_and_sample_bids(app, clie
     before = q("SELECT id, email, phone_e164 FROM instructors WHERE email NOT LIKE :d OR phone_e164 IS NOT NULL",
                d="%@" + INSTRUCTOR_DOMAIN)
     monkeypatch.setenv("TEST_INSTRUCTOR_PASSWORD", "test-only-pass-123")
+    monkeypatch.setenv("TEST_INSTRUCTOR_LOGINS", "on")
     runner = app.test_cli_runner()
     try:
         # Classes the test instructors can request: certifications for First Aid, and a free class soon.

@@ -299,3 +299,80 @@ def test_the_test_site_keeps_no_real_instructor_contact_details(base, run_sync, 
     assert lead["city"] == "Norfolk"                                           # everything else as Airtable has it
     run_sync()                                                                 # and the next sync doesn't bring it back
     assert q("SELECT email FROM instructors WHERE airtable_record_id = :r", r=base.lead)[0]["email"] == lead["email"]
+
+
+LIVE_FIELDS = {   # 0020 (12/14): fields of the live Instructors table the engine reads now, and two renames
+    "Instructor Trainer r.25 Expiration": "FA/CPR/AED Instructor Trainer r.25 Expiration",
+    "Outreach Status": "Contact Status",
+}
+NEW_FIELDS = [
+    "STATUS", "First Name", "Last Name", "Employment Type", "RCLC Name", "RCLC Email", "Business Name",
+    "QuickBooks Vendor", "QuickBooks Prefix", "Address Line 1", "Address Line 2 (Suite/Apt)", "Additional Email(s)",
+    "Additional Phone", "Lead Source", "Date Added", "SMS OptOut", "Curriculums", "Certifications",
+    "ARC BLS IT r.25 Expiration", "AHA BLS Instructor Exp.", "Certs Per Year (Processed)", "Equipment: AED Trainers",
+    "Equipment: Adult Manikins", "Equipment: Limb Trainers", "A/V Equipment", "General Liability Insurance",
+    "Onboarding Status", "Onboarding - Approved", "Instructor Handbook Signed", "W9 Validated",
+    "Certifications Verified", "Mon Start", "Mon End", "Tue Start", "Latitude", "Longitude", "Teaching Experience",
+    "Date of Birth", "AHA Instructor #", "PA Keys Registry ID#",
+]
+
+
+def test_the_live_instructors_table_is_read_with_its_new_fields_and_statuses(base, run_sync, q):
+    """12/14: the engine reads the live Instructors table, renamed fields included, and makes no sign-ins."""
+    base.schema["Instructors"] = [LIVE_FIELDS.get(f, f) for f in base.schema["Instructors"]] + NEW_FIELDS
+    later = (date.today() + timedelta(days=400)).isoformat()
+    lead = base.tables["Instructors"][0]["fields"]
+    lead["FA/CPR/AED Instructor Trainer r.25 Expiration"] = later
+    lead["Contact Status"] = lead.pop("Outreach Status")
+    lead.update({
+        "STATUS": "Active", "First Name": "Lena", "Last Name": base.lead_name.split()[1],
+        "Employment Type": ["1099", "Associate"], "RCLC Name": "Lena L", "RCLC Email": "LENA.RC@example.test",
+        "Business Name": "Lena CPR LLC", "QuickBooks Vendor": "Lena CPR", "QuickBooks Prefix": "LCP",
+        "Address Line 1": "1 Main St", "Lead Source": "Referral", "Date Added": "2024-03-01", "SMS OptOut": True,
+        "Curriculums": ["ARC", "AHA"], "Certifications": ["BLS", "FA/CPR/AED Instructor Trainer"],
+        "ARC BLS IT r.25 Expiration": later, "AHA BLS Instructor Exp.": later, "Certs Per Year (Processed)": 320,
+        "Equipment: AED Trainers": 4, "Equipment: Adult Manikins": 6, "Equipment: Limb Trainers": 4,
+        "A/V Equipment": "Yes", "General Liability Insurance": True, "Onboarding Status": ["Complete"],
+        "Onboarding - Approved": "2024-04-01", "Instructor Handbook Signed": "2024-04-02", "W9 Validated": True,
+        "Certifications Verified": True, "Mon Start": "8:00 AM", "Mon End": "5:00 PM", "Tue Start": "NOT AVAILABLE",
+        "Latitude": 36.8508, "Longitude": -76.2859, "Teaching Experience": "Ten years",
+        "Date of Birth": "1980-01-01", "AHA Instructor #": "AHA-123", "PA Keys Registry ID#": "PA-9"})
+    base.tables["Instructors"][1]["fields"]["STATUS"] = "Lead"
+    base.tables["Instructors"][3]["fields"]["STATUS"] = "DoNotContact"
+    accounts_before = q("SELECT count(*) AS n FROM user_accounts")[0]["n"]
+    stats = run_sync()
+    assert stats["status"] in ("succeeded", "partial")
+    row = q("SELECT * FROM instructors WHERE airtable_record_id = :r", r=base.lead)[0]
+    assert row["status"] == "active" and row["airtable_status"] == "Active" and row["outreach_status"] == "Connected"
+    assert row["first_name"] == "Lena" and row["employment_types"] == ["1099", "Associate"]
+    assert row["rclc_email"] == "lena.rc@example.test" and row["quickbooks_vendor"] == "Lena CPR"
+    assert row["sms_opt_out"] and row["curriculums"] == ["ARC", "AHA"] and row["certs_per_year"] == 320
+    assert (row["equipment_adult_manikins"], row["has_av_equipment"], row["has_liability_insurance"]) == (6, True, True)
+    assert set(row["onboarding_checks"]) == {"W9 Validated", "Certifications Verified"}
+    assert row["weekly_hours"] == {"Mon": ["8:00 AM", "5:00 PM"], "Tue": "NOT AVAILABLE"}
+    assert float(row["home_latitude"]) == 36.8508 and row["handbook_signed_on"].isoformat() == "2024-04-02"
+    certs = {r["cert_type"] for r in q("SELECT cert_type FROM instructor_certs WHERE instructor_id = :i", i=row["id"])}
+    assert {"ARC_INSTRUCTOR_TRAINER_R25", "ARC_BLS_INSTRUCTOR_TRAINER_R25", "AHA_BLS_INSTRUCTOR"} <= certs
+    # Personal ID numbers are never asked for.
+    asked = [p for m, u, kw in base.calls if "Instructors" in u for k, p in (kw["params"] or []) if k == "fields[]"]
+    for name in ("Date of Birth", "AHA Instructor #", "PA Keys Registry ID#"):
+        assert name not in asked and base.field_id("Instructors", name) not in asked
+    # STATUS sets the engine's status; a lead isn't an instructor yet.
+    member = q("SELECT status, airtable_status FROM instructors WHERE airtable_record_id = :r", r=base.member)[0]
+    assert member == {"status": "lead", "airtable_status": "Lead"}
+    twin = q("SELECT status, do_not_contact FROM instructors WHERE airtable_record_id = :r", r=base.twin)[0]
+    assert twin == {"status": "inactive", "do_not_contact": True}
+    # Read only: no sign-in accounts made, nothing written to Airtable.
+    assert q("SELECT count(*) AS n FROM user_accounts")[0]["n"] == accounts_before
+    assert all(m == "GET" for m, u, _ in base.calls if u.startswith(airtable.API))
+
+
+def test_test_instructor_sign_ins_are_off(app, monkeypatch):
+    from app import testdata
+    monkeypatch.delenv("TEST_INSTRUCTOR_LOGINS", raising=False)
+    monkeypatch.setitem(app.config, "APP_ENV", "staging")
+    with app.app_context():
+        with pytest.raises(testdata.TestDataError, match="sign-ins are off"):
+            testdata.load_instructors(0)
+    start = open("scripts/replit-start.sh").read()
+    assert "testdata instructors" not in start

@@ -457,3 +457,65 @@ BEGIN
   END IF;
 END $$;
 
+-- 0020: the rest of Airtable's Instructors fields, and the lead status.
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS airtable_status           text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS do_not_contact            boolean NOT NULL DEFAULT false;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS employment_types          text[] NOT NULL DEFAULT '{}';
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS rclc_name                 text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS rclc_email                citext;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS business_name             text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS qb_registered_business_name text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS quickbooks_vendor         text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS quickbooks_prefix         text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS address_line1             text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS address_line2             text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS additional_emails         text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS additional_phone          text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS website_url               text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS lead_source               text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS lead_source_detail        text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS referral                  text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS date_added_on             date;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS sms_opt_out               boolean NOT NULL DEFAULT false;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS email_opt_out             boolean NOT NULL DEFAULT false;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS curriculums               text[] NOT NULL DEFAULT '{}';
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS certifications            text[] NOT NULL DEFAULT '{}';
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS aha_2025_update_complete  boolean;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS aha_with_nbc              boolean;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS aha_tc_alignment_validated boolean;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS additional_arc_alignments text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS certs_per_year            integer CHECK (certs_per_year >= 0);
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS equipment_aed_trainers    integer CHECK (equipment_aed_trainers >= 0);
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS equipment_adult_manikins  integer CHECK (equipment_adult_manikins >= 0);
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS equipment_adult_bvms      integer CHECK (equipment_adult_bvms >= 0);
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS equipment_pediatric_manikins integer CHECK (equipment_pediatric_manikins >= 0);
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS equipment_pediatric_bvms  integer CHECK (equipment_pediatric_bvms >= 0);
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS equipment_limb_trainers   integer CHECK (equipment_limb_trainers >= 0);
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS has_av_equipment          boolean;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS additional_equipment      text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS has_liability_insurance   boolean;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS onboarding_status         text[] NOT NULL DEFAULT '{}';
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS onboarding_on             date;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS onboarding_approved_on    date;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS associate_call_on         date;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS handbook_signed_on        date;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS onboarding_checks         text[] NOT NULL DEFAULT '{}';
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS enrollware_username       text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS max_travel_hours          text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS weekly_hours              jsonb;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS location_orphan           boolean NOT NULL DEFAULT false;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS desired_monthly_income    text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS contact_status_reason     text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS onboarding_goals          text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS teaching_experience       text;
+ALTER TABLE instructors ADD COLUMN IF NOT EXISTS additional_notes          text;
+CREATE INDEX IF NOT EXISTS instructors_status_idx ON instructors (status) WHERE source_deleted_at IS NULL;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'instructors_status_check'
+                AND pg_get_constraintdef(oid) NOT LIKE '%lead%') THEN
+    ALTER TABLE instructors DROP CONSTRAINT instructors_status_check;
+    ALTER TABLE instructors ADD CONSTRAINT instructors_status_check
+      CHECK (status IN ('onboarding', 'active', 'inactive', 'suspended', 'lead'));
+  END IF;
+END $$;
