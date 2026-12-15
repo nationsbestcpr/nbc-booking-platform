@@ -370,6 +370,15 @@ def test_sending_makes_the_account_signs_in_and_the_applicant_uploads_a_fix(clie
     page = client.get("/my/vendor-application").get_data(as_text=True)
     assert "Needs fix" in page and "missing your signature" in page and "Upload the new file" in page
     w9 = next(d for d in docs if d["doc_type"] == "w9")
+    # 12/15: Preview opens the applicant's own file, sandboxed, and only theirs.
+    assert f"/my/vendor-application/documents/{w9['id']}" in page and "Preview" in page
+    r = client.get(f"/my/vendor-application/documents/{w9['id']}")
+    assert r.status_code == 200 and r.data.startswith(b"%PDF") and r.mimetype == "application/pdf"
+    assert "sandbox" in r.headers["Content-Security-Policy"] and r.headers["Cache-Control"] == "private, no-store"
+    other = dbq.fetch_value("""SELECT d.id FROM vendor_application_documents d
+                                WHERE d.vendor_application_id <> :a ORDER BY d.id DESC LIMIT 1""", a=a["id"])
+    if other:
+        assert client.get(f"/my/vendor-application/documents/{other}").status_code == 404
     claude()                                                        # this time the W-9 is fine
     r = client.post(f"/my/vendor-application/documents/{w9['id']}", content_type="multipart/form-data",
                     data={"file": (io.BytesIO(PDF), "w9-signed.pdf"), "csrf_token": _csrf(client)})
@@ -379,6 +388,7 @@ def test_sending_makes_the_account_signs_in_and_the_applicant_uploads_a_fix(clie
     old = dbq.fetch_one("SELECT replaced_at FROM vendor_application_documents WHERE id = :d", d=w9["id"])
     assert old["replaced_at"] is not None
     assert "Verified" in client.get("/my/vendor-application").get_data(as_text=True)
+    assert client.get(f"/my/vendor-application/documents/{w9['id']}").status_code == 404    # replaced: gone
 
     # Signing in again with the password from the form lands on the application while it's in progress
     _sign_out(client)

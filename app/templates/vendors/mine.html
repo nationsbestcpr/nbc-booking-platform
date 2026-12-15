@@ -128,7 +128,8 @@
     <li class="vdoc vdoc-{{ d.check_status }}">
       <div class="vdoc-head">
         <span><strong>{{ doc_labels[d.doc_type] }}</strong>{% if cert_labels.get(d.cert_key) %} · {{ cert_labels[d.cert_key] }}{% endif %}<br>
-          <span class="small muted">{{ d.file_name }}</span></span>
+          <span class="small muted">{{ d.file_name }}</span>
+          <a class="small vdoc-preview" href="{{ url_for('vendors.my_document', doc_id=d.id) }}" target="_blank" rel="noopener">Preview<span class="sr-only">: {{ d.file_name }} (opens in a new tab)</span></a></span>
         <span class="status {{ 'ok' if d.check_status == 'passed' else 'bad' if d.check_status == 'failed' else 'wait' }}">{{ check_labels[d.check_status] }}</span>
       </div>
       {% if d.checklist %}

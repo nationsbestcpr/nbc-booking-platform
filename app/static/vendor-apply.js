@@ -3,6 +3,7 @@
    shows only for those paths). Without this script every step shows at once and the form posts as usual. */
 (function () {
   "use strict";
+  var SCRIPT_SRC = (document.currentScript || {}).src || "";
   var form = document.getElementById("vendor-form");
   if (!form) return;
   var steps = Array.prototype.slice.call(form.querySelectorAll(".vstep"));
@@ -287,15 +288,128 @@
       var li = document.createElement("li");
       var name = document.createElement("span"); name.className = "name"; name.textContent = f.name;
       var size = document.createElement("span"); size.className = "size"; size.textContent = fmtSize(f.size);
+      var look = document.createElement("button"); look.type = "button"; look.textContent = "Preview";
+      look.className = "preview-file"; look.setAttribute("aria-label", "Preview " + f.name);
+      look.addEventListener("click", function () { previewFile(f, look); });
       var rm = document.createElement("button"); rm.type = "button"; rm.textContent = "Remove";
       rm.setAttribute("aria-label", "Remove " + f.name);
       rm.addEventListener("click", function () { removeFile(input, i); });
-      li.appendChild(name); li.appendChild(size); li.appendChild(rm); list.appendChild(li);
+      li.appendChild(name); li.appendChild(size); li.appendChild(look); li.appendChild(rm); list.appendChild(li);
     });
     wrap.classList.toggle("has-files", input.files.length > 0);
     var again = wrap.querySelector(".reattach"); if (again) again.hidden = input.files.length > 0;
     if (input.name === "doc_equipment_photo") preview(input);
     postHeight();
+  }
+  /* "Preview": the chosen file, shown from this device (nothing is uploaded until the form is sent). */
+  var viewer = null, viewerUrl = null;
+  function closeViewer() {
+    if (!viewer) return;
+    if (viewer.open) viewer.close();
+  }
+  function previewFile(file, opener) {
+    if (!viewer) {
+      viewer = document.createElement("dialog");
+      viewer.className = "file-viewer";
+      viewer.setAttribute("aria-labelledby", "file-viewer-title");
+      viewer.innerHTML = '<div class="file-viewer-head"><strong id="file-viewer-title"></strong>' +
+        '<a class="file-viewer-tab" target="_blank" rel="noopener">Open in a new tab<span class="sr-only"> (opens in a new tab)</span></a>' +
+        '<button type="button" class="file-viewer-close">Close</button></div><div class="file-viewer-body"></div>';
+      viewer.querySelector(".file-viewer-close").addEventListener("click", closeViewer);
+      viewer.addEventListener("click", function (e) { if (e.target === viewer) closeViewer(); });
+      viewer.addEventListener("close", function () {
+        viewer.querySelector(".file-viewer-body").innerHTML = "";
+        if (viewerUrl) { URL.revokeObjectURL(viewerUrl); viewerUrl = null; }
+        if (viewer._opener && document.contains(viewer._opener)) viewer._opener.focus();
+      });
+      document.body.appendChild(viewer);
+    }
+    if (viewerUrl) URL.revokeObjectURL(viewerUrl);
+    viewerUrl = URL.createObjectURL(file);
+    viewer._opener = opener;
+    viewer.querySelector("#file-viewer-title").textContent = file.name;
+    var tab = viewer.querySelector(".file-viewer-tab"), body = viewer.querySelector(".file-viewer-body");
+    body.innerHTML = "";
+    var isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+    var isImage = /^image\/(jpeg|png|webp|gif)$/.test(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name);
+    if (isPdf) {
+      showPdf(file, body, viewerUrl);
+    } else if (isImage) {
+      var img = document.createElement("img"); img.alt = "Preview of " + file.name; img.src = viewerUrl;
+      body.appendChild(img);
+    } else {
+      var note = document.createElement("p"); note.className = "file-viewer-note";
+      note.textContent = "This browser can't show " + file.name + " (HEIC photos only open on some phones). " +
+                         "It will still be sent with your application.";
+      body.appendChild(note);
+    }
+    tab.href = viewerUrl; tab.hidden = !(isPdf || isImage);
+    if (window.parent !== window) {        /* embedded on nationsbestcpr.com: the frame is as tall as the form, */
+      var top = opener.getBoundingClientRect().top + window.pageYOffset;   /* so open it next to the file  */
+      viewer.style.top = Math.max(8, top - 120) + "px";
+      viewer.classList.add("in-frame");
+    }
+    if (viewer.showModal) viewer.showModal(); else viewer.setAttribute("open", "");
+  }
+  /* PDFs are drawn page by page with PDF.js (app/static/pdfjs-4.10.38, from this site), because phones
+     like Android show nothing for a PDF inside the page; if it can't load, the browser's own viewer is used. */
+  var pdfjs = null, MAX_PAGES = 10;
+  function loadPdfjs() {
+    if (pdfjs) return pdfjs;
+    var base = SCRIPT_SRC.replace(/vendor-apply\.js.*$/, "pdfjs-4.10.38/");
+    pdfjs = import(base + "pdf.min.js").then(function (lib) {
+      lib = lib.getDocument ? lib : window.pdfjsLib;
+      lib.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.js";
+      return lib;
+    });
+    pdfjs.catch(function () { pdfjs = null; });
+    return pdfjs;
+  }
+  function showPdf(file, body, url) {
+    var note = document.createElement("p"); note.className = "file-viewer-note"; note.textContent = "Opening " + file.name + "…";
+    body.appendChild(note);
+    var fallback = function () {
+      if (url !== viewerUrl) return;
+      body.innerHTML = "";
+      var frame = document.createElement("iframe"); frame.title = "Preview of " + file.name; frame.src = url;
+      body.appendChild(frame);
+    };
+    if (!SCRIPT_SRC) { fallback(); return; }
+    Promise.all([loadPdfjs(), file.arrayBuffer()]).then(function (got) {
+      var lib = got[0];
+      return lib.getDocument({ data: new Uint8Array(got[1]), isEvalSupported: false }).promise.then(function (pdf) {
+        if (url !== viewerUrl) return;              /* closed, or another file opened meanwhile */
+        body.innerHTML = "";
+        var pages = document.createElement("div"); pages.className = "file-viewer-pages"; body.appendChild(pages);
+        var width = Math.max(280, Math.min(body.clientWidth || 880, 880) - 32);
+        var count = Math.min(pdf.numPages, MAX_PAGES), chain = Promise.resolve();
+        for (var n = 1; n <= count; n++) {
+          (function (n) {
+            chain = chain.then(function () {
+              if (url !== viewerUrl) return;
+              return pdf.getPage(n).then(function (page) {
+                var base = page.getViewport({ scale: 1 }), ratio = window.devicePixelRatio || 1;
+                var vp = page.getViewport({ scale: (width / base.width) * ratio });
+                var canvas = document.createElement("canvas");
+                canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
+                canvas.style.width = width + "px";
+                canvas.setAttribute("role", "img");
+                canvas.setAttribute("aria-label", "Page " + n + " of " + pdf.numPages + " of " + file.name);
+                pages.appendChild(canvas);
+                return page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+              });
+            });
+          })(n);
+        }
+        return chain.then(function () {
+          if (pdf.numPages > count && url === viewerUrl) {
+            var more = document.createElement("p"); more.className = "file-viewer-more";
+            more.textContent = "Showing the first " + count + " of " + pdf.numPages + " pages. Open it in a new tab to see them all.";
+            pages.appendChild(more);
+          }
+        });
+      });
+    }).catch(fallback);
   }
   function removeFile(input, index) {
     if (window.DataTransfer) {

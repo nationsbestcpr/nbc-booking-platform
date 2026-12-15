@@ -11,6 +11,7 @@ Public (no account needed):
 
 The applicant, signed in (their account follows the application):
   GET  /my/vendor-application                         status, what to do next, each document's result
+  GET  /my/vendor-application/documents/<doc>         open one of the applicant's own files (Preview)
   POST /my/vendor-application/documents/<doc>         upload a new file for a document that needs fixing
   POST /my/vendor-application/certificate             add a Red Cross instructor certificate (Bridge course)
   POST /my/vendor-application/agreement               upload the signed Professional Responsibilities Agreement
@@ -521,6 +522,32 @@ def _one_upload(field: str, label: str, images_only: bool = False) -> tuple[str,
         flash(errors.get(field) or "Choose a file to upload.", "error")
         abort(redirect(url_for("vendors.my_application")))
     return files[0]
+
+
+def _file_response(d: dict) -> Response:
+    """An uploaded file, inline (or ?download=1). Sandboxed and never sniffed as HTML: it's applicant content."""
+    safe_name = re.sub(r'[^\w.\- ]', "_", d["file_name"]) or "document"
+    disposition = "attachment" if request.args.get("download") == "1" else "inline"
+    return Response(bytes(d["data"]), mimetype=d["content_type"], headers={
+        "Content-Disposition": f'{disposition}; filename="{safe_name}"',
+        "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
+
+
+@bp.get("/my/vendor-application/documents/<int:doc_id>")
+@auth.login_required
+def my_document(doc_id: int):
+    """The applicant's own uploaded file, to check what they sent (Preview on their Documents tab)."""
+    a = va.for_account(auth.current_user())
+    if a is None:
+        abort(404)
+    d = db.fetch_one("""
+        SELECT file_name, content_type, data FROM vendor_application_documents
+         WHERE id = :d AND vendor_application_id = :a AND replaced_at IS NULL
+    """, d=doc_id, a=a["id"])
+    if d is None:
+        abort(404)
+    return _file_response(d)
 
 
 @bp.post("/my/vendor-application/documents/<int:doc_id>")
@@ -1387,10 +1414,5 @@ def document(app_id: int, doc_id: int):
     with db.transaction() as conn:
         audit.record(conn, "vendor_application.document_open", "vendor_application", app_id,
                      after={"document_id": doc_id, "doc_type": d["doc_type"]})
-    safe_name = re.sub(r'[^\w.\- ]', "_", d["file_name"]) or "document"
-    disposition = "attachment" if request.args.get("download") == "1" else "inline"
-    return Response(bytes(d["data"]), mimetype=d["content_type"], headers={
-        "Content-Disposition": f'{disposition}; filename="{safe_name}"',
-        "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
-        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
+    return _file_response(d)
 

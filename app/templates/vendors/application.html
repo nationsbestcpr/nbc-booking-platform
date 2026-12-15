@@ -111,6 +111,7 @@
         <div class="vdoc-main">
           <strong>{{ doc_labels[d.doc_type] }}</strong>{% if cert_labels.get(d.cert_key) %} · {{ cert_labels[d.cert_key] }}{% endif %}
           <br><a href="{{ href }}" target="_blank" rel="noopener">{{ d.file_name }}</a> <span class="small muted num">{{ (d.size_bytes / 1024)|round|int }} KB</span>
+          <a class="small vdoc-preview" href="{{ href }}" target="_blank" rel="noopener">Preview<span class="sr-only">: {{ d.file_name }} (opens in a new tab)</span></a>
           {% if d.source == 'resubmission' %}<span class="small muted"> · uploaded again {{ d.created_at|office_time }}</span>{% endif %}
           {% if d.replaced_at %}<span class="small muted"> · replaced {{ d.replaced_at|office_time }}</span>{% endif %}
           {% if d.expires_on or d.stated_expires_on %}<br><span class="small">Expires {% if d.expires_on %}<span class="num">{{ d.expires_on.strftime('%b %-d, %Y') }}</span> (read){% endif %}{% if d.expires_on and d.stated_expires_on %} · {% endif %}{% if d.stated_expires_on %}<span class="num">{{ d.stated_expires_on.strftime('%b %-d, %Y') }}</span> (stated){% endif %}</span>{% endif %}

@@ -319,3 +319,11 @@ def test_the_live_site_has_no_fill_buttons(app, client):
         assert client.get("/become-a-vendor/demo-files/09_Step7_W-9.pdf").status_code == 404
     finally:
         app.config["APP_ENV"] = "local"
+
+
+def test_every_chosen_file_has_a_preview_beside_remove(client):
+    """12/15: each file in an upload box (test files from "Fill with test data" too) can be previewed before sending."""
+    js = client.get("/static/vendor-apply.js").get_data(as_text=True)
+    assert 'look.textContent = "Preview"' in js and "previewFile(f, look)" in js
+    assert js.index("li.appendChild(look)") < js.index("li.appendChild(rm)")          # Preview, then Remove
+    assert "URL.createObjectURL(file)" in js and "URL.revokeObjectURL(viewerUrl)" in js  # shown from the device only
