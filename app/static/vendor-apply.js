@@ -467,7 +467,8 @@
       rows: function () {
         return Array.prototype.map.call(certBox.querySelectorAll(".cert-row-edit"), function (r) {
           var g = function (k) { return r.querySelector("[data-k=" + k + "]").value; };
-          return { title: g("title"), org: g("org"), level: g("level"), expires: g("expires"), discipline: g("discipline") };
+          return { title: g("title"), org: g("org"), level: g("level"), expires: g("expires"), discipline: g("discipline"),
+                   name: g("name"), issued: g("issued"), version: g("version"), number: g("number") };
         });
       },
       current: function (r) { return (r.level === "instructor" || r.level === "instructor_trainer") && r.expires >= today; },
@@ -484,9 +485,22 @@
         rclc.hidden = !arc || valuesOf("instructor_stage")[0] === "not_certified";
         Array.prototype.forEach.call(rclc.querySelectorAll("input"), function (i) { i.disabled = rclc.hidden; });
       }
+      Array.prototype.forEach.call(certBox.querySelectorAll(".cert-row-edit"), nameCheck);
       var filled = rows.filter(function (r) { return r.title && r.expires; });
       certs.gate.hidden = path === "associate" || !filled.length || filled.some(certs.redCross) || !filled.some(certs.current);
       postHeight();
+    };
+    /* The name printed on a certificate should be the applicant's own (step 3): say so before they send, so a
+       typo or a married name is sorted out now rather than failing the check later. */
+    var squash = function (v) { return (v || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z]/g, ""); };
+    var nameCheck = function (node) {
+      var warn = node.querySelector(".cert-warn"), typed = node.querySelector("[data-k=name]").value;
+      var first = form.elements.first_name ? form.elements.first_name.value : "", last = form.elements.last_name ? form.elements.last_name.value : "";
+      var a = squash(typed), f = squash(first), l = squash(last);
+      var ok = !a || !f || !l || (a.indexOf(f) >= 0 && a.indexOf(l) >= 0) || a === squash(first + last);
+      warn.textContent = ok ? "" : "The name on this certificate (" + typed + ") doesn't match the name on your application (" +
+        (first + " " + last).trim() + "). Fix it here if it was read wrong; if your name has changed, contact Vendor Relations.";
+      warn.hidden = ok;
     };
     var flagFor = function (c) {
       if (c.level === "provider") return "This is a participant certificate: it doesn't count as an instructor certificate.";
@@ -504,6 +518,8 @@
       });
       var set = function (k, v) { var el = node.querySelector("[data-k=" + k + "]"); if (v) el.value = v; };
       set("title", c.title); set("expires", (c.expiration_date || "").slice(0, 10)); set("discipline", c.discipline);
+      set("name", c.person_name); set("issued", (c.issue_date || "").slice(0, 10)); set("version", c.version);
+      set("number", c.certificate_number);
       var org = node.querySelector("[data-k=org]");
       org.value = ["ARC", "AHA", "HSI"].indexOf(c.organization) >= 0 ? c.organization : (c.organization ? "other" : "ARC");
       var level = node.querySelector("[data-k=level]");
@@ -511,6 +527,7 @@
       var flag = flagFor(c), fp = node.querySelector(".cert-flag");
       if (flag) { fp.textContent = flag; fp.hidden = false; }
       node.querySelector("[data-cert-remove]").addEventListener("click", function () { node.remove(); refresh(); });
+      node.querySelector("[data-k=name]").addEventListener("input", function () { nameCheck(node); });
       Array.prototype.forEach.call(node.querySelectorAll("input, select"), function (el) {
         el.addEventListener("change", function () { el.removeAttribute("aria-invalid"); refresh(); });
       });
@@ -617,11 +634,8 @@
       Array.prototype.forEach.call(step.querySelectorAll("input, select, textarea"), function (el) {
         if (el.disabled || el.type === "hidden" || el.type === "password" || el.name === "website" || !el.name ||
             el.name === "handbook_read") return;
-        var row = el.closest(".cert-row");
-        if (row) {                                   // certificate slots: only the ones filled in
-          var file = row.querySelector("input[type=file]"), date = row.querySelector("input[type=date]");
-          if (!file.files.length && !date.value) return;
-        }
+        if (el.closest(".cert-spot")) return;        // certificates: one line each, below
+        if (el.name === "documents_consent") { if (el.checked) rows["How we handle your documents"] = ["Agreed"]; return; }
         var key = fieldTitle(el), value = null;
         if (el.type === "file") value = Array.prototype.map.call(el.files, function (f) { return f.name; }).join(", ");
         else if (el.type === "radio" || el.type === "checkbox") { if (el.checked) value = label(el); else { rows[key] = rows[key] || []; return; } }
@@ -629,6 +643,24 @@
         rows[key] = rows[key] || [];
         if (value) rows[key].push(value);
       });
+      if (certs && step.contains(certBox)) {
+        var orgName = function (v) { return { ARC: "Red Cross", AHA: "American Heart", HSI: "HSI" }[v] || "Other"; };
+        var levelName = function (v) { return { instructor: "Instructor", instructor_trainer: "Instructor Trainer",
+                                                provider: "Participant", unknown: "Level not shown" }[v] || v; };
+        var fmt = function (d) { return d ? new Date(d + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : ""; };
+        certs.rows().filter(function (r) { return r.title || r.expires; }).forEach(function (r, i) {
+          var bits = [orgName(r.org), levelName(r.level)];
+          if (r.version) bits.push(r.version);
+          if (r.name) bits.push("Name: " + r.name);
+          if (r.issued) bits.push("Issued " + fmt(r.issued));
+          if (r.expires) bits.push("Expires " + fmt(r.expires));
+          if (r.number) bits.push("ID " + r.number);
+          rows["Certificate " + (i + 1) + ": " + (r.title || "untitled")] = [bits.join(" · ")];
+        });
+        var files = certs.spots.map(function (sp) { return sp.querySelector("input[type=file]"); })
+          .filter(function (f) { return f.files.length; }).map(function (f) { return f.files[0].name; });
+        if (files.length) rows["Certificate files"] = [files.join(", ")];
+      }
       Object.keys(rows).forEach(function (k) {
         var dt = document.createElement("dt"), dd = document.createElement("dd");
         dt.textContent = k;
@@ -640,10 +672,6 @@
     });
   }
   function fieldTitle(el) {
-    if (/_expires$/.test(el.name)) {
-      var up0 = el.closest(".cert-row").querySelector("[data-upload] .label");
-      return up0.childNodes[0].textContent.trim() + " · expires";
-    }
     var fs = el.closest("fieldset"); if (fs && fs.querySelector("legend")) return fs.querySelector("legend").textContent.trim();
     var up = el.closest("[data-upload]"); if (up) return up.querySelector(".label").childNodes[0].textContent.trim();
     var l = form.querySelector("label[for='" + el.id + "']");

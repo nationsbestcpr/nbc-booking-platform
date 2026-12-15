@@ -107,11 +107,17 @@ def stated_certificates(form, spot: int) -> list[dict]:
     titles = form.getlist(f"cert_{spot}_title")
     orgs, levels = form.getlist(f"cert_{spot}_org"), form.getlist(f"cert_{spot}_level")
     expires, disc = form.getlist(f"cert_{spot}_expires"), form.getlist(f"cert_{spot}_discipline")
+    names, issued = form.getlist(f"cert_{spot}_name"), form.getlist(f"cert_{spot}_issued")
+    versions, numbers = form.getlist(f"cert_{spot}_version"), form.getlist(f"cert_{spot}_number")
     for i, title in enumerate(titles[:12]):
         pick = lambda lst, default=None: (lst[i] if i < len(lst) else default)
+        clean = lambda lst, n: re.sub(r"\s+", " ", (pick(lst, "") or "")).strip()[:n]
         row = {"title": (title or "").strip()[:200], "organization": pick(orgs, "other"),
                "level": pick(levels, "unknown"), "expires": (pick(expires, "") or "").strip()[:10],
-               "discipline": pick(disc, "other")}
+               "discipline": pick(disc, "other"),
+               # 12/15: what else the certificate shows (filled in from the reading; editable)
+               "name": clean(names, 120), "issued": clean(issued, 10), "version": clean(versions, 20),
+               "number": clean(numbers, 60)}
         if row["organization"] not in {o for o, _ in CERT_ORGS}:
             row["organization"] = "other"
         if row["level"] not in {l for l, _ in CERT_LEVELS}:
@@ -357,6 +363,10 @@ def check(form, files, today: date, *, password_needed: bool = True, min_passwor
                     e.setdefault(name, "Enter the name of each certificate (for example BLS Instructor).")
                 elif exp is None:
                     e.setdefault(name, f"Enter the expiration date of {row['title']}.")
+                elif row["issued"] and _date(row["issued"]) is None:
+                    e.setdefault(name, f"Enter the issue date of {row['title']} as a date, or leave it empty.")
+                elif row["issued"] and (_date(row["issued"]) > today or _date(row["issued"]) > exp):
+                    e.setdefault(name, f"Check the issue date of {row['title']}: it's after today or after it expires.")
             dates = [d for d in (_date(r["expires"]) for r in rows) if d]
             for fname, kind, data in got:
                 c.uploads.append(Upload(name, "instructor_cert", fname, kind, data, None,

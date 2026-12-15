@@ -57,6 +57,8 @@ def answers(**overrides):
         "cert_1_title": ["First Aid/CPR/AED Instructor r.25", "Basic Life Support Instructor r.25"],
         "cert_1_org": ["ARC", "ARC"], "cert_1_level": ["instructor", "instructor"],
         "cert_1_expires": [FUTURE, FUTURE], "cert_1_discipline": ["fa_cpr_aed", "bls"],
+        "cert_1_name": ["Morgan Hale", "Morgan  Hale "], "cert_1_issued": ["2025-01-10", ""],
+        "cert_1_version": ["r.25", "r.25"], "cert_1_number": ["GRW7AB12", ""],
         "handbook_read": "yes",
         # Associate Partner only asks the organizations and courses instead (no uploads on that path)
         "certifying_orgs": ["ARC", "AHA"], "courses": ["FA/CPR/AED", "BLS"],
@@ -143,6 +145,9 @@ def test_a_complete_application_is_saved_with_each_upload_in_its_slot(client, db
                                                              "Basic Life Support Instructor r.25"]
     assert first["stated_details"][0]["organization"] == "ARC" and first["content_type"] == "application/pdf"
     assert first["stated_expires_on"].isoformat() == FUTURE
+    one, two = first["stated_details"]                      # 12/15: name, issue date, version and ID kept too
+    assert (one["name"], one["issued"], one["version"], one["number"]) == ("Morgan Hale", "2025-01-10", "r.25", "GRW7AB12")
+    assert (two["name"], two["issued"], two["number"]) == ("Morgan Hale", "", "")
     assert a["signature_name"] == "Morgan Hale" and a["signed_at"] and a["responsibilities_signed_at"]
     assert a["documents_consent_at"] and a["handbook_read_at"] and a["terms_version"].startswith("pra:")
     assert partner["signature_name"] == "Morgan Hale" and partner["red_cross_instructor"] == "yes"
@@ -327,3 +332,20 @@ def test_every_chosen_file_has_a_preview_beside_remove(client):
     assert 'look.textContent = "Preview"' in js and "previewFile(f, look)" in js
     assert js.index("li.appendChild(look)") < js.index("li.appendChild(rm)")          # Preview, then Remove
     assert "URL.createObjectURL(file)" in js and "URL.revokeObjectURL(viewerUrl)" in js  # shown from the device only
+
+
+
+def test_a_certificate_issue_date_must_be_a_real_past_date(client, dbq):
+    r = send(client, answers(cert_1_issued=["2099-01-01", ""]), files())
+    assert r.status_code == 400 and "issue date" in r.get_data(as_text=True)
+
+
+def test_every_certificate_row_has_name_issued_version_and_id_and_the_review_lists_them(client):
+    page = client.get("/become-a-vendor").get_data(as_text=True)
+    row = page.split('<template id="cert-row">', 1)[1].split("</template>", 1)[0]
+    for k, label in (("name", "Name on certificate"), ("issued", "Issued"), ("version", "Version"),
+                     ("number", "Certificate ID")):
+        assert f'data-k="{k}"' in row and label in row
+    js = client.get("/static/vendor-apply.js").get_data(as_text=True)
+    assert 'set("name", c.person_name)' in js and 'set("number", c.certificate_number)' in js
+    assert '"Certificate " + (i + 1)' in js and ".cert-row\")" not in js and 'closest(".cert-row")' not in js

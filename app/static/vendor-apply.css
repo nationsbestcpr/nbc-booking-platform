@@ -378,6 +378,7 @@ html.js .vstep.skipped { display: none !important; }
 .cert-row-edit input, .cert-row-edit select { width: 100%; }
 .cert-row-edit [aria-invalid="true"] { border-color: var(--red); }
 .cert-flag { grid-column: 1 / -1; margin: 0; color: var(--red); }
+.cert-warn { grid-column: 1 / -1; margin: 0; padding: 6px 10px; border-radius: 8px; background: #fff4e0; color: #7a4b00; }
 .link-button { background: none; border: 0; color: var(--navy); text-decoration: underline; cursor: pointer; padding: 6px 0; }
 .cert-more { align-self: flex-start; }
 @media (max-width: 720px) { .cert-row-edit { grid-template-columns: 1fr 1fr; } .cert-row-edit .grow { grid-column: 1 / -1; } }

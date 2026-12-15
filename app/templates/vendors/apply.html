@@ -272,7 +272,12 @@
               <div class="field"><label>Expires</label><input type="date" data-k="expires" required></div>
               <input type="hidden" data-k="discipline" value="other">
               <button type="button" class="link-button small" data-cert-remove>Remove</button>
+              <div class="field"><label>Name on certificate</label><input type="text" data-k="name" maxlength="120" autocomplete="off" placeholder="As printed"></div>
+              <div class="field"><label>Issued</label><input type="date" data-k="issued" max="{{ today }}"></div>
+              <div class="field"><label>Version <span class="opt">optional</span></label><input type="text" data-k="version" maxlength="20" placeholder="e.g. r.25"></div>
+              <div class="field"><label>Certificate ID <span class="opt">optional</span></label><input type="text" data-k="number" maxlength="60" autocomplete="off" placeholder="As printed"></div>
               <p class="cert-flag small" hidden></p>
+              <p class="cert-warn small" hidden></p>
             </fieldset>
           </template>
           <div class="notice warn bridge-gate" role="alert" hidden>

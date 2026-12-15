@@ -36,7 +36,7 @@ def cert(title="First Aid/CPR/AED Instructor r.25", **fields):
     """One certificate in a reading of a certificate file (a file can hold several)."""
     base = {"title": title, "organization": "ARC", "organization_name": "American Red Cross", "level": "instructor",
             "discipline": "fa_cpr_aed", "version": "r.25", "person_name": "Morgan Hale", "issue_date": "2025-01-10",
-            "expiration_date": FUTURE}
+            "expiration_date": FUTURE, "certificate_number": "GRW7AB12"}
     return {**base, **fields}
 
 

@@ -134,9 +134,14 @@ SPECS: dict[str, dict] = {
                         "person_name": {"type": ["string", "null"], "description": "The name printed on it."},
                         "issue_date": _DATE,
                         "expiration_date": _DATE,
+                        "certificate_number": {
+                            "type": ["string", "null"],
+                            "description": "The certificate's own ID as printed, used to verify it (e.g. the Red "
+                                           "Cross 'Certificate ID' or an AHA eCard code). Null if none is printed. "
+                                           "Never an SSN, tax ID, driver's license or other personal ID number."},
                     },
                     "required": ["title", "organization", "organization_name", "level", "discipline", "version",
-                                 "person_name", "issue_date", "expiration_date"],
+                                 "person_name", "issue_date", "expiration_date", "certificate_number"],
                 },
             },
         },
@@ -400,6 +405,11 @@ def corrections(read: list[dict], stated: list[dict] | None) -> list[str]:
             notes.append(f"{title}: organization changed from {r.get('organization')} to {s_.get('organization')}")
         if s_.get("level") and s_.get("level") != r.get("level"):
             notes.append(f"{title}: level changed from {r.get('level')} to {s_.get('level')}")
+        norm = lambda v: re.sub(r"[^a-z0-9]", "", (v or "").lower())
+        if s_.get("name") and r.get("person_name") and norm(s_["name"]) != norm(r["person_name"]):
+            notes.append(f"{title}: name changed from {r['person_name']} to {s_['name']}")
+        if s_.get("number") and r.get("certificate_number") and norm(s_["number"]) != norm(r["certificate_number"]):
+            notes.append(f"{title}: certificate ID changed from {r['certificate_number']} to {s_['number']}")
         se, re_ = _parse_date(s_.get("expires")), _parse_date(r.get("expiration_date"))
         if se and (re_ is None or se > re_):
             notes.append(f"{title}: expiry changed from {re_ or 'not found'} to {se}")
@@ -706,6 +716,16 @@ class TooManyReadings(Exception):
 READINGS_PER_HOUR = 20                 # new files read per address per hour (cached files don't count)
 
 
+CERT_FIELDS = ("title", "organization", "organization_name", "level", "discipline", "version", "person_name",
+               "issue_date", "expiration_date", "certificate_number")
+
+
+def _before_certificate_ids(details: dict | None) -> bool:
+    """A cached reading from before the reader returned certificate IDs (12/15)."""
+    certs = certificates_of(details)
+    return bool(certs) and any("certificate_number" not in c for c in certs)
+
+
 def read_upload(data: bytes, content_type: str, *, client_ip: str | None, email: str | None) -> dict | None:
     """Read a certificate file the moment the applicant chooses it on the form, so the form can fill in what it
     shows for them to confirm or correct. Cached by the file's hash (the check after sending reuses it).
@@ -714,6 +734,8 @@ def read_upload(data: bytes, content_type: str, *, client_ip: str | None, email:
     import hashlib
     digest = hashlib.sha256(data).hexdigest()
     row = db.fetch_one("SELECT details FROM certificate_readings WHERE sha256 = :h", h=digest)
+    if row is not None and anthropic.configured() and _before_certificate_ids(row["details"]):
+        row = None                     # read before 12/15 (no certificate ID): read it once more, then cached again
     if row is None:
         if not anthropic.configured():
             return None
@@ -733,14 +755,14 @@ def read_upload(data: bytes, content_type: str, *, client_ip: str | None, email:
             conn.execute(text("""
                 INSERT INTO certificate_readings (sha256, details, usage, client_ip, email, bridge_needed)
                 VALUES (:h, CAST(:d AS jsonb), CAST(:u AS jsonb), CAST(:ip AS inet), :e, :b)
-                ON CONFLICT (sha256) DO NOTHING
+                ON CONFLICT (sha256) DO UPDATE SET details = EXCLUDED.details, usage = EXCLUDED.usage,
+                                                   bridge_needed = EXCLUDED.bridge_needed
             """), {"h": digest, "d": json.dumps(fields), "u": json.dumps(usage), "ip": client_ip,
                    "e": (email or "")[:200] or None, "b": bridge})
         details, cached = fields, False
     else:
         details, cached = dict(row["details"]), True
-    certs = [{k: c.get(k) for k in ("title", "organization", "organization_name", "level", "discipline", "version",
-                                    "person_name", "expiration_date")} for c in certificates_of(details)]
+    certs = [{k: c.get(k) for k in CERT_FIELDS} for c in certificates_of(details)]
     return {"certificates": certs, "readable": bool(details.get("readable")),
             "document_kind": details.get("document_kind"), "confidence": details.get("confidence"),
             "marked_sample": bool(details.get("marked_sample")), "cached": cached, "sha256": digest}

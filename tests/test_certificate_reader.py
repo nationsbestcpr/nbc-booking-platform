@@ -39,6 +39,8 @@ def test_every_certificate_in_the_file_comes_back_for_the_applicant_to_check(cli
     assert body["ok"] and not body["manual"] and len(body["certificates"]) == 3
     first, second, third = body["certificates"]
     assert first["title"] == "First Aid/CPR/AED Instructor r.25" and first["expiration_date"] == FUTURE
+    assert (first["person_name"], first["issue_date"], first["version"], first["certificate_number"]) == \
+        ("Morgan Hale", "2025-01-10", "r.25", "GRW7AB12")                        # 12/15: for the form's new fields
     assert first["red_cross"] and first["counts"] and not second["red_cross"] and second["counts"]
     assert not third["counts"]
     row = dbq.fetch_one("SELECT details, client_ip, email, bridge_needed FROM certificate_readings WHERE sha256 = :h",
@@ -80,3 +82,26 @@ def test_the_applicant_sees_one_line_per_certificate_on_their_page(client, app, 
     page = client.get("/my/vendor-application").get_data(as_text=True)
     assert "Red Cross First Aid/CPR/AED Instructor r.25: valid until" in page
     assert "Red Cross Basic Life Support Instructor r.25: valid until" in page
+
+
+
+def test_a_reading_from_before_certificate_ids_is_read_once_more(client, app, dbq, claude):
+    _clear(app)
+    old = cert()
+    old.pop("certificate_number")
+    fake = claude({"Instructor certificate": reading(certificates=[old])})
+    assert _read(client).get_json()["certificates"][0]["certificate_number"] is None
+    calls = len(fake.calls)
+    fake2 = claude({"Instructor certificate": reading(certificates=[cert()])})
+    assert _read(client).get_json()["certificates"][0]["certificate_number"] == "GRW7AB12"
+    assert len(fake2.calls) == 1
+    assert _read(client).get_json()["certificates"][0]["certificate_number"] == "GRW7AB12"
+    assert len(fake2.calls) == 1                                                   # cached again after that
+
+
+def test_name_and_id_edits_are_noted_for_staff():
+    from app import vendor_checks as vc
+    notes = vc.corrections([cert()], [{"title": "FA", "organization": "ARC", "level": "instructor",
+                                       "expires": FUTURE, "name": "Morgan Hale-Smith", "number": "XYZ"}])
+    assert any("name changed from Morgan Hale to Morgan Hale-Smith" in n for n in notes)
+    assert any("certificate ID changed from GRW7AB12 to XYZ" in n for n in notes)

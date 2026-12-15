@@ -123,7 +123,7 @@
       </div>
       {% if d.check_reason %}<p class="vdoc-reason{% if d.check_status != 'failed' %} review{% endif %}">{{ d.check_reason }}</p>{% endif %}
       {% if d.summary %}<p class="small reading-line"><strong>Read:</strong> {{ d.summary }}</p>{% endif %}
-      {% if d.stated_details %}<p class="small reading-line"><strong>The applicant confirmed:</strong> {% for c in d.stated_details %}{{ c.title }} · {{ c.organization }} · {{ c.level|replace('_', ' ') }} · expires {{ c.expires }}{{ ' | ' if not loop.last }}{% endfor %}</p>{% endif %}
+      {% if d.stated_details %}<p class="small reading-line"><strong>The applicant confirmed:</strong> {% for c in d.stated_details %}{{ c.title }} · {{ c.organization }} · {{ c.level|replace('_', ' ') }}{% if c.version %} · {{ c.version }}{% endif %}{% if c.name %} · name: {{ c.name }}{% endif %}{% if c.issued %} · issued {{ c.issued }}{% endif %} · expires {{ c.expires }}{% if c.number %} · ID {{ c.number }}{% endif %}{{ ' | ' if not loop.last }}{% endfor %}</p>{% endif %}
       {% if f %}
       <details class="reading"{% if d.check_status != 'passed' and not d.replaced_at %} open{% endif %}><summary class="small">Everything Claude read{% if f.confidence is not none %} ({{ (f.confidence * 100)|round|int }}% sure){% endif %}</summary>
         <p class="small ai-verdict">
