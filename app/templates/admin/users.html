@@ -1,7 +1,8 @@
 {% extends "dash/layout.html" %}
 {% block title %}Users{% endblock %}
 {% block heading %}People and <span class="accent">Their Roles</span>{% endblock %}
-{% block subhead %}<p>New accounts start as users; a paid seat makes them students. Instructor and staff roles are given here.</p>{% endblock %}
+{% block subhead %}<p>New accounts start as users; a paid seat makes them students. Instructor and staff roles are given here.</p>
+{% if 'user.manage' in current_user.permissions %}<p><a class="pill small-pill" href="{{ url_for('admin.users_new') }}">Add a person <span class="arrow" aria-hidden="true">→</span></a></p>{% endif %}{% endblock %}
 {% block panel %}
 <section class="panel">
   <form class="toolbar" method="get" action="{{ url_for('admin.users') }}" role="search">

@@ -339,12 +339,21 @@ def test_sidebar_sections_follow_permissions(client, sign_in):
     for hidden in (">Find a student</a>", ">Refunds</a>", ">Classes</a>", ">Integrations</a>", ">Users</a>",
                    ">Action log</a>", ">Business settings</a>"):
         assert hidden not in nav
-    sign_in("admin@example.test")           # the Superadmin: user management only
-    nav = sidebar(client.get("/admin").get_data(as_text=True))
-    for shown in (">Overview</a>", ">Users</a>", ">Add a person</a>", ">Roles &amp; permissions</a>", ">API keys</a>"):
-        assert shown in nav
-    for hidden in (">Find a student</a>", ">Classes</a>", ">Integrations</a>", ">Test data</a>"):
-        assert hidden not in nav
+    sign_in("admin@example.test")           # the Superadmin: people, recruiting, what Airtable sends, the system (12/15)
+    page = client.get("/admin").get_data(as_text=True)
+    nav = sidebar(page)
+    for shown in (">Overview</a>", ">Users</a>", ">Roles &amp; permissions</a>", ">API keys</a>", ">Classes</a>",
+                  ">Instructors</a>", ">Locations</a>", ">Integrations</a>", ">Business settings</a>",
+                  ">Action log</a>", ">Cutover and import</a>", ">Test data</a>", ">Vendor applications</a>"):
+        assert shown in nav, shown
+    for hidden in (">Find a student</a>", ">Bookings</a>", ">Refunds</a>", ">Add a person</a>",
+                   ">Application statuses</a>", "Leaving Enrollware"):
+        assert hidden not in nav, hidden
+    assert nav.index(">Instructors</a>") < nav.index(">Integrations</a>")
+    assert "Add a person" in client.get("/admin/users").get_data(as_text=True)     # a button on Users instead
+    assert ">Find a student</a>" in page                                         # the desk's pages: on the Overview
+    nav = sidebar(client.get("/vendor-applications/statuses").get_data(as_text=True))
+    assert 'href="/vendor-applications" aria-current="page"' in nav
     sign_in("marcus.hale@example.test")
     nav = sidebar(client.get("/teach").get_data(as_text=True))
     assert ">Certifications</a>" in nav and ">Pay</a>" in nav and ">Classes</a>" not in nav

@@ -14,9 +14,12 @@ A sidebar item with permissions shows only to accounts holding at least one
 of them, and a section with no visible items is left out.
 
 The old desk and admin pages stay as a fallback until the Ops Hub's screens
-are live: off every sidebar and open only to a Superadmin (FALLBACK_OPEN_TO;
-the tests open them to staff to keep testing them). Superadmin → Overview
-lists them.
+are live, open only to a Superadmin (FALLBACK_OPEN_TO; the tests open them to
+staff to keep testing them). The ones a Superadmin uses day to day (classes,
+instructors and locations read from Airtable; integrations, settings, the
+action log, test data) are in the Superadmin's sidebar (12/15); the desk's
+own pages (FALLBACK) stay off every sidebar and Superadmin → Overview lists
+them.
 
 Detail pages light up their list's item: an endpoint 'admin.users_detail'
 belongs to the 'admin.users' item.
@@ -32,6 +35,8 @@ Item = tuple[str, str, tuple[str, ...]]          # (endpoint, label, any of thes
 # Not a permission: shown to an account that has a vendor or Associate Partner application (both tabs show, so
 # either track can be started from the other).
 VENDOR_APPLICANT = "@vendor_applicant"
+# Not a permission: the Superadmin only (the fallback pages they use day to day; never staff, whatever the config).
+SUPERADMIN = "@superadmin"
 
 # area -> (title, home endpoint, [(section label, [items])])
 _MY_ACCOUNT: tuple[str, list[Item]] = ("My account", [
@@ -45,23 +50,30 @@ _RECRUITING: tuple[str, list[Item]] = ("Recruiting", [
     ("associates.applications", "Associate Partner applications", ("associate_application.view",)),
     ("vendors.tracker", "Applicant tracker", ("vendor_application.view",)),
     ("vendors.ai_report", "AI check report", ("vendor_application.view",)),
-    ("vendors.status_list", "Application statuses", ("vendor_application.statuses",)),
     ("vendors.recruiting_settings", "Recruiting settings", ("settings.manage",)),
 ])
 AREAS: dict[str, tuple[str, str, list[tuple[str, list[Item]]]]] = {
     "admin": ("Superadmin", "admin.home", [
-        ("User management", [
+        ("People", [
             ("admin.home", "Overview", ()),
-            ("admin.users", "Users", ("user.manage",)),
-            ("admin.users_new", "Add a person", ("user.manage",)),
+            ("admin.users", "Users", ("user.manage",)),                  # "Add a person" is a button there
             ("admin.instructor_accounts_page", "Instructor accounts", ("user.manage",)),
             ("admin.roles", "Roles & permissions", ("user.manage", "role.manage")),
             ("admin.api_keys", "API keys", ("api_key.manage",)),
         ]),
-        ("Leaving Enrollware", [
-            ("admin.cutover", "Cutover and import", ("system.cutover",)),
-        ]),
         _RECRUITING,
+        ("Schedule and instructors", [                                 # read from Airtable
+            ("admin.classes", "Classes", (SUPERADMIN,)),
+            ("admin.instructors", "Instructors", (SUPERADMIN,)),
+            ("admin.locations", "Locations", (SUPERADMIN,)),
+        ]),
+        ("System", [
+            ("admin.integrations", "Integrations", (SUPERADMIN,)),
+            ("admin.settings", "Business settings", (SUPERADMIN,)),
+            ("admin.log", "Action log", (SUPERADMIN,)),
+            ("admin.cutover", "Cutover and import", ("system.cutover",)),
+            ("admin.test_data", "Test data", (SUPERADMIN,)),
+        ]),
         _MY_ACCOUNT,
     ]),
     "console": ("Staff", "console.home", [
@@ -109,17 +121,17 @@ KEPT = {
     "admin.cutover", "admin.cutover_retire", "admin.cutover_import", "admin.cutover_import_detail",
 }
 
-# The fallback pages (until the Ops Hub's screens are live), as the Superadmin's overview lists them.
+# The desk's fallback pages (until the Ops Hub's screens are live), as the Superadmin's overview lists them. The
+# fallback pages a Superadmin uses day to day are in their sidebar instead (AREAS["admin"]).
 FALLBACK = [
     ("Desk", [("console.desk_today", "Today at the desk"), ("console.find", "Find a student"),
               ("console.new_booking", "Book by phone or invoice"), ("console.refunds_list", "Refunds"),
               ("console.approvals", "Refund approvals")]),
-    ("Classes", [("admin.classes", "Classes"), ("admin.bookings", "Bookings"), ("admin.waitlists", "Waiting lists"),
-                 ("admin.locations", "Locations"), ("admin.instructors", "Instructors")]),
-    ("Set-up and system", [("admin.questions", "Booking questions"), ("admin.addons", "Add-ons"),
-                           ("admin.integrations", "Integrations"), ("admin.settings", "Business settings"),
-                           ("admin.log", "Action log"), ("admin.test_data", "Test data")]),
+    ("Seats", [("admin.bookings", "Bookings"), ("admin.waitlists", "Waiting lists")]),
+    ("Checkout set-up", [("admin.questions", "Booking questions"), ("admin.addons", "Add-ons")]),
 ]
+# Pages reached from another page light up that page's item.
+ALSO_UNDER = {"vendors.status_list": "vendors.applications", "vendors.status_edit": "vendors.applications"}
 
 
 def fallback_open(user: auth.CurrentUser) -> bool:
@@ -144,6 +156,7 @@ def home_endpoint(user: auth.CurrentUser) -> str:
 
 
 def _is_current(endpoint: str, current: str) -> bool:
+    current = ALSO_UNDER.get(current, current)
     return current == endpoint or current.startswith(endpoint + "_")
 
 
@@ -162,6 +175,8 @@ def nav_for(user: auth.CurrentUser) -> list[dict]:
 
 
 def _holds(user: auth.CurrentUser, perm: str) -> bool:
+    if perm == SUPERADMIN:
+        return user.is_admin and not auth.viewing_as()
     if perm == VENDOR_APPLICANT:
         from . import associate_applications, vendor_applications
         return vendor_applications.application_stage(user) is not None or associate_applications.has_application(user)
