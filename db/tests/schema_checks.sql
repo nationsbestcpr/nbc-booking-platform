@@ -1019,5 +1019,87 @@ SELECT pg_temp.expect_error($q$INSERT INTO instructors (first_name, last_name, s
 SELECT pg_temp.expect_error($q$UPDATE instructors SET equipment_adult_manikins = -1 WHERE last_name = 'Lead'$q$,
   '23514', 'equipment counts are not negative');
 
+-- 0021: certified helpers on Instructor Training classes, and no double booking.
+SELECT pg_temp.check((SELECT count(*) = 3 FROM app_settings WHERE key LIKE 'certified\_helper\_%'),
+  'the three certified helper settings exist');
+-- An Instructor Training class in the small room, an FA class at the same time in the big room, another IT class later.
+INSERT INTO sessions (metro_id, site_id, room_id, course_family_id, delivery_mode, starts_at, ends_at, time_zone, slug,
+                      is_published, one_instructor_max, room_max_student_count, capacity, location_type, waitlist_limit)
+SELECT m.id, si.id, r.id, cf.id, 'blended', d.st, d.st + interval '8 hours', 'America/New_York', d.slug,
+       true, cf.one_instructor_max, r.max_student_count, cf.one_instructor_max, 'one_instructor', 0
+FROM metros m, sites si, rooms r, course_families cf,
+     (VALUES ('Small', 'IT', now() + interval '50 days', 'ch-it'), ('Big', 'FA_CPR_AED', now() + interval '50 days', 'ch-fa'),
+             ('Small', 'IT', now() + interval '52 days', 'ch-it2'), ('Big', 'FA_CPR_AED', now() + interval '52 days', 'ch-fa2'))
+       AS d (room, fam, st, slug)
+WHERE m.slug = 'richmond-va' AND si.slug = 'henrico' AND r.site_id = si.id AND r.name = d.room AND cf.code = d.fam;
+INSERT INTO instructors (first_name, last_name, full_name, home_metro_id)
+SELECT 'Helper', x, 'Helper ' || x, (SELECT id FROM metros WHERE slug = 'richmond-va')
+FROM unnest(ARRAY['Ann', 'Ben', 'Cal', 'Dee', 'None']) AS x;
+INSERT INTO instructor_certs (instructor_id, cert_type, expires_on)
+SELECT i.id, c.t, c.exp FROM instructors i JOIN (VALUES
+  ('Helper Ann', 'ARC_FA_CPR_AED_INSTRUCTOR_R25', current_date + 400), ('Helper Ben', 'ARC_BLS_INSTRUCTOR_R25', current_date + 400),
+  ('Helper Cal', 'ARC_INSTRUCTOR_TRAINER_R25', current_date + 400), ('Helper Dee', 'ARC_FA_CPR_AED_INSTRUCTOR_R25', current_date + 10))
+  AS c (n, t, exp) ON c.n = i.full_name;
+CREATE TEMP TABLE h21 AS
+SELECT (SELECT id FROM sessions WHERE slug = 'ch-it') AS it, (SELECT id FROM sessions WHERE slug = 'ch-fa') AS fa,
+       (SELECT id FROM sessions WHERE slug = 'ch-it2') AS it2, (SELECT id FROM sessions WHERE slug = 'ch-fa2') AS fa2,
+       (SELECT id FROM instructors WHERE full_name = 'Helper Ann') AS ann, (SELECT id FROM instructors WHERE full_name = 'Helper Ben') AS ben,
+       (SELECT id FROM instructors WHERE full_name = 'Helper Cal') AS cal, (SELECT id FROM instructors WHERE full_name = 'Helper Dee') AS dee,
+       (SELECT id FROM instructors WHERE full_name = 'Helper None') AS nocert,
+       (SELECT id FROM user_accounts WHERE email = 'ops@example.test') AS ops,
+       (SELECT id FROM user_accounts WHERE email = 'cs@example.test') AS cs;
+SELECT pg_temp.expect_error($q$INSERT INTO assignments (session_id, instructor_id, role, source, awarded_by_user_id)
+                               SELECT fa, ann, 'certified_helper', 'console', ops FROM h21$q$,
+  '23514', 'a certified helper is only for Instructor Training classes');
+SELECT pg_temp.expect_error($q$INSERT INTO assignments (session_id, instructor_id, role, source, awarded_by_user_id)
+                               SELECT it, nocert, 'certified_helper', 'console', ops FROM h21$q$,
+  '23514', 'a certified helper needs a certification');
+SELECT pg_temp.expect_error($q$INSERT INTO assignments (session_id, instructor_id, role, source, awarded_by_user_id)
+                               SELECT it, dee, 'certified_helper', 'console', ops FROM h21$q$,
+  '23514', 'a certified helper''s certification must be current on the class date');
+SELECT pg_temp.expect_error($q$INSERT INTO assignments (session_id, instructor_id, role, source, awarded_by_user_id)
+                               SELECT it, ann, 'certified_helper', 'console', cs FROM h21$q$,
+  '42501', 'only someone who adds helpers in the city may add a certified helper');
+INSERT INTO assignments (session_id, instructor_id, role, source, awarded_by_user_id) SELECT it, ann, 'certified_helper', 'console', ops FROM h21;
+SELECT pg_temp.check((SELECT rate_cents = 5000 FROM assignments, h21 WHERE session_id = it AND instructor_id = ann),
+  'a certified helper''s pay is taken from the setting ($50)');
+INSERT INTO assignments (session_id, instructor_id, role, source, awarded_by_user_id) SELECT it, ben, 'certified_helper', 'console', ops FROM h21;
+SELECT pg_temp.check((SELECT count(*) = 2 FROM assignments, h21 WHERE session_id = it AND role = 'certified_helper' AND status = 'assigned'),
+  'a class can have two certified helpers (the one-per-role rule is for the lead and the helper instructor)');
+SELECT pg_temp.expect_error($q$INSERT INTO assignments (session_id, instructor_id, role, source, awarded_by_user_id)
+                               SELECT it, cal, 'certified_helper', 'console', ops FROM h21$q$,
+  '23514', 'no more certified helpers than certified_helper_max');
+SELECT pg_temp.expect_error($q$INSERT INTO assignments (session_id, instructor_id, role, source)
+                               SELECT fa, ann, 'lead', 'airtable' FROM h21$q$,
+  '23P01', 'a certified helper can''t also teach another class at the same time (double booking)');
+-- Cal leads the class (its Instructor Trainer). Ben steps down, so there's room for one more helper, but not Cal.
+INSERT INTO assignments (session_id, instructor_id, role, source) SELECT it, cal, 'lead', 'airtable' FROM h21;
+UPDATE assignments SET status = 'removed', released_at = now(), released_by = 'ops' FROM h21
+ WHERE session_id = it AND instructor_id = ben;
+SELECT pg_temp.expect_error($q$INSERT INTO assignments (session_id, instructor_id, role, source, awarded_by_user_id)
+                               SELECT it, cal, 'certified_helper', 'console', ops FROM h21$q$,
+  '23P01', 'the class''s Instructor Trainer can''t also be one of its certified helpers');
+INSERT INTO time_off (instructor_id, during) SELECT ben, tstzrange(starts_at, ends_at) FROM h21, sessions WHERE id = it2;
+SELECT pg_temp.expect_error($q$INSERT INTO assignments (session_id, instructor_id, role, source, awarded_by_user_id)
+                               SELECT it2, ben, 'certified_helper', 'console', ops FROM h21$q$,
+  '23514', 'a certified helper can''t be added while away (time off)');
+INSERT INTO pay_records (assignment_id, instructor_id, session_id, role, amount_cents)
+SELECT a.id, a.instructor_id, a.session_id, a.role, a.rate_cents FROM assignments a, h21 WHERE a.session_id = it AND a.instructor_id = ann;
+SELECT pg_temp.check(true, 'a certified helper gets a pay record like an instructor');
+-- Choosing: someone already chosen (waiting for Airtable) for another class at that time can't be chosen again.
+INSERT INTO instructor_certs (instructor_id, cert_type, expires_on) SELECT dee, 'ARC_FA_CPR_AED_INSTRUCTOR_R25', current_date + 400 FROM h21;
+UPDATE instructors SET status = 'active' FROM h21 WHERE id = dee;
+INSERT INTO class_offers (session_id, role, rate_cents) SELECT fa2, 'lead', 9000 FROM h21;
+INSERT INTO class_offers (session_id, role, rate_cents) SELECT it2, 'lead', 9000 FROM h21;
+INSERT INTO instructor_certs (instructor_id, cert_type, expires_on) SELECT dee, 'ARC_INSTRUCTOR_TRAINER_R25', current_date + 400 FROM h21;
+INSERT INTO class_offer_requests (class_offer_id, instructor_id) SELECT o.id, dee FROM class_offers o, h21 WHERE o.session_id IN (fa2, it2);
+UPDATE class_offers o SET status = 'chosen', chosen_request_id = r.id, chosen_by_user_id = ops, chosen_at = now()
+  FROM class_offer_requests r, h21 WHERE o.session_id = fa2 AND r.class_offer_id = o.id AND r.instructor_id = dee;
+SELECT pg_temp.expect_error($q$UPDATE class_offers o SET status = 'chosen', chosen_request_id = r.id, chosen_by_user_id = ops,
+                                                     chosen_at = now()
+                                 FROM class_offer_requests r, h21 WHERE o.session_id = it2 AND r.class_offer_id = o.id
+                                  AND r.instructor_id = dee$q$,
+  '23514', 'an instructor already chosen for another class at that time can''t be chosen (double booking)');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

@@ -88,6 +88,14 @@ def cert_label(cert_type: str) -> str:
     return out[:1].upper() + out[1:]
 
 
+TEACHING_ROLES = {"lead": "Lead instructor", "co": "Helper instructor", "certified_helper": "Certified helper"}
+
+
+def teaching_role(role: str) -> str:
+    """An assignment's role in the words staff and instructors use ('co' -> 'Helper instructor')."""
+    return TEACHING_ROLES.get(role, role)
+
+
 def dict_without(d: dict, *keys: str) -> dict:
     """A copy of a dict without some keys (for links that drop a filter)."""
     return {k: v for k, v in d.items() if k not in keys}
@@ -100,6 +108,7 @@ def init_app(app: Flask) -> None:
     app.add_template_filter(office_time)
     app.add_template_filter(plain)
     app.add_template_filter(setting_label)
+    app.add_template_filter(teaching_role)
     app.add_template_global(local_dt)
     app.add_template_global(class_date)
     app.add_template_global(class_time)

@@ -85,6 +85,16 @@ the student area. Inside the admin area each tab needs its own permission.
   class (`assignments.role`). Both get the same `instructor` role and the
   same view of that class; the differences are in how they are assigned, the
   seats a helper adds, and the pay rate.
+- **Certified helper** (0021) is a third job in a class (`assignments.role =
+  'certified_helper'`), only on Instructor Training classes. The database
+  checks the class, a certification current on the class date, clashes, time
+  off and the most helpers a class may have (`trg_certified_helper_rules`). A
+  certified helper sees the class in the portal but not its class list,
+  attendance or export, and is paid a flat amount per class.
+- **No double booking.** `assignments_no_instructor_clash` refuses two
+  overlapping assigned classes for one person in any job;
+  `bid_block_reason()` also refuses requests and choices that would clash,
+  including someone already chosen for another class at that time.
 - **History.** Revoking a role sets `revoked_at` (kept for history) and takes
   effect immediately. Suspending an account removes all its permissions. The
   audit log records the role each action was taken from.

@@ -756,7 +756,8 @@ def _portal_link() -> str:
 def class_line(c: dict) -> str:
     """'Sat, Jan 16 · 9 am-1 pm · First Aid / CPR / AED · Henrico (Three Chopt), Richmond · Lead instructor'"""
     from ..filters import class_date, class_time
-    role = {"lead": "Lead instructor", "co": "Helper instructor"}.get(c["role"], c["role"])
+    from ..filters import teaching_role
+    role = teaching_role(c["role"])
     day = class_date(c["starts_at"], c["time_zone"]).rsplit(",", 1)[0]
     return " · ".join([day, class_time(c["starts_at"], c["ends_at"], c["time_zone"]), c["course_name"],
                        f"{c['site_name']}, {c['city_name']}", role])

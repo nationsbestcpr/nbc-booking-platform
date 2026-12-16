@@ -248,6 +248,13 @@ BEGIN
               WHERE a.instructor_id = i.id AND a.status = 'assigned' AND a.session_range && s.time_range) THEN
     RETURN 'You already teach another class at that time.';
   END IF;
+  IF p_for_choice AND EXISTS (SELECT 1 FROM class_offers o2
+                                JOIN class_offer_requests r2 ON r2.id = o2.chosen_request_id
+                                JOIN sessions s2 ON s2.id = o2.session_id
+                               WHERE o2.id <> o.id AND o2.status = 'chosen' AND r2.instructor_id = i.id
+                                 AND s2.status = 'scheduled' AND s2.time_range && s.time_range) THEN
+    RETURN 'Already chosen for another class at that time (waiting for Airtable).';
+  END IF;
   IF EXISTS (SELECT 1 FROM time_off t WHERE t.instructor_id = i.id AND t.during && s.time_range) THEN
     RETURN 'You''re away (time off) at that time.';
   END IF;
@@ -519,3 +526,73 @@ BEGIN
       CHECK (status IN ('onboarding', 'active', 'inactive', 'suspended', 'lead'));
   END IF;
 END $$;
+
+-- 0021: certified helpers, and the one-lead / one-helper-instructor index that leaves them out.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'assignments_role_check'
+                AND pg_get_constraintdef(oid) NOT LIKE '%certified_helper%') THEN
+    ALTER TABLE assignments DROP CONSTRAINT assignments_role_check;
+    ALTER TABLE assignments ADD CONSTRAINT assignments_role_check CHECK (role IN ('lead', 'co', 'certified_helper'));
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pay_records_role_check'
+                AND pg_get_constraintdef(oid) NOT LIKE '%certified_helper%') THEN
+    ALTER TABLE pay_records DROP CONSTRAINT pay_records_role_check;
+    ALTER TABLE pay_records ADD CONSTRAINT pay_records_role_check CHECK (role IN ('lead', 'co', 'certified_helper'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'assignments_one_per_role'
+                    AND indexdef LIKE '%role = ANY%') THEN
+    DROP INDEX IF EXISTS assignments_one_per_role;
+    CREATE UNIQUE INDEX assignments_one_per_role ON assignments (session_id, role)
+      WHERE status = 'assigned' AND role IN ('lead', 'co');
+  END IF;
+END $$;
+CREATE OR REPLACE FUNCTION trg_certified_helper_rules() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  s sessions%ROWTYPE;
+  i instructors%ROWTYPE;
+  family text;
+  types text[];
+  most integer;
+  others integer;
+BEGIN
+  SELECT * INTO s FROM sessions WHERE id = NEW.session_id;
+  SELECT code INTO family FROM course_families WHERE id = s.course_family_id;
+  IF family IS DISTINCT FROM 'IT' THEN
+    RAISE EXCEPTION 'A certified helper is only for Instructor Training classes.' USING ERRCODE = 'check_violation';
+  END IF;
+  IF (TG_OP = 'INSERT' OR OLD.status <> 'assigned') AND (s.status <> 'scheduled' OR s.starts_at <= now()) THEN
+    RAISE EXCEPTION 'This class has started or is no longer on.' USING ERRCODE = 'check_violation';
+  END IF;
+  SELECT * INTO i FROM instructors WHERE id = NEW.instructor_id;
+  IF i.status = 'suspended' OR i.source_deleted_at IS NOT NULL OR coalesce(i.removal_status, '') = 'Removed' THEN
+    RAISE EXCEPTION 'This person''s instructor record is suspended or removed.' USING ERRCODE = 'check_violation';
+  END IF;
+  SELECT coalesce(array_agg(t), '{}') INTO types
+    FROM app_settings, jsonb_array_elements_text(value) AS t WHERE key = 'certified_helper_cert_types';
+  IF NOT EXISTS (SELECT 1 FROM instructor_certs c
+                  WHERE c.instructor_id = i.id AND c.cert_type = ANY (types) AND c.expires_on >= s.local_date) THEN
+    RAISE EXCEPTION 'A certified helper needs a certification (Adult CPR/AED or higher) that is current on the class date.'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF EXISTS (SELECT 1 FROM time_off t WHERE t.instructor_id = i.id AND t.during && s.time_range) THEN
+    RAISE EXCEPTION 'This person is away (time off) at that time.' USING ERRCODE = 'check_violation';
+  END IF;
+  SELECT coalesce((SELECT (value #>> '{}')::integer FROM app_settings WHERE key = 'certified_helper_max'), 2) INTO most;
+  SELECT count(*) INTO others FROM assignments
+   WHERE session_id = NEW.session_id AND role = 'certified_helper' AND status = 'assigned' AND id IS DISTINCT FROM NEW.id;
+  IF others >= most THEN
+    RAISE EXCEPTION 'This class already has % certified helper(s), the most it can have.', others
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.source = 'console' AND NOT user_has_permission(NEW.awarded_by_user_id, 'teaching.helper_assign', s.metro_id) THEN
+    RAISE EXCEPTION 'You can''t add certified helpers to classes in this city.' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  NEW.rate_cents := coalesce(NEW.rate_cents,
+                             (SELECT (value #>> '{}')::integer FROM app_settings WHERE key = 'certified_helper_pay_cents'));
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS assignments_certified_helper_rules ON assignments;
+CREATE TRIGGER assignments_certified_helper_rules BEFORE INSERT OR UPDATE OF role, status, session_id, instructor_id
+  ON assignments FOR EACH ROW WHEN (NEW.role = 'certified_helper' AND NEW.status = 'assigned')
+  EXECUTE FUNCTION trg_certified_helper_rules();

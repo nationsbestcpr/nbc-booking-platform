@@ -1322,7 +1322,7 @@ CREATE TABLE instructor_certs (
   CHECK (issued_on IS NULL OR expires_on > issued_on)
 );
 CREATE INDEX instructor_certs_lookup_idx ON instructor_certs (instructor_id, cert_type, expires_on);
-COMMENT ON TABLE instructor_certs IS '[OWNED] ARC certifications. A lead or co-instructor needs one valid on the class date.';
+COMMENT ON TABLE instructor_certs IS '[OWNED] ARC certifications. A lead or co-instructor needs one valid on the class date; so does a certified helper (any type in the certified_helper_cert_types setting).';
 
 -- Which certification qualifies someone to teach which course family.
 CREATE TABLE cert_type_course_families (
@@ -1543,7 +1543,7 @@ CREATE TABLE assignments (
   id                       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   session_id               bigint NOT NULL REFERENCES sessions (id),
   instructor_id            bigint NOT NULL REFERENCES instructors (id),
-  role                     text NOT NULL CHECK (role IN ('lead', 'co')),
+  role                     text NOT NULL CHECK (role IN ('lead', 'co', 'certified_helper')),  -- 0021: certified helper
   status                   text NOT NULL DEFAULT 'assigned'
                              CHECK (status IN ('assigned', 'released', 'removed', 'completed')),
   source                   text NOT NULL CHECK (source IN ('airtable', 'portal', 'console')),
@@ -1566,17 +1566,19 @@ CREATE TABLE assignments (
   CONSTRAINT assignments_no_instructor_clash
     EXCLUDE USING gist (instructor_id WITH =, session_range WITH &&) WHERE (status = 'assigned')
 );
--- One lead and at most one co-instructor per class.
-CREATE UNIQUE INDEX assignments_one_per_role ON assignments (session_id, role) WHERE status = 'assigned';
+-- One lead and at most one co-instructor (helper instructor) per class; certified helpers have their own limit
+-- (the certified_helper_max setting, trg_certified_helper_rules).
+CREATE UNIQUE INDEX assignments_one_per_role ON assignments (session_id, role)
+  WHERE status = 'assigned' AND role IN ('lead', 'co');
 CREATE INDEX assignments_instructor_idx ON assignments (instructor_id, status);
-COMMENT ON TABLE assignments IS '[OWNED from portal launch; MIRROR: Airtable before] Who teaches a class, as lead or co-instructor. Written back to Airtable.';
+COMMENT ON TABLE assignments IS '[OWNED from portal launch; MIRROR: Airtable before] Who teaches a class, as lead or co-instructor, and the certified helpers on an Instructor Training class. Written back to Airtable.';
 
 CREATE TABLE pay_records (
   id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   assignment_id   bigint NOT NULL UNIQUE REFERENCES assignments (id),
   instructor_id   bigint NOT NULL REFERENCES instructors (id),
   session_id      bigint NOT NULL REFERENCES sessions (id),
-  role            text NOT NULL CHECK (role IN ('lead', 'co')),
+  role            text NOT NULL CHECK (role IN ('lead', 'co', 'certified_helper')),
   amount_cents    integer NOT NULL CHECK (amount_cents >= 0),
   status          text NOT NULL DEFAULT 'pending'
                     CHECK (status IN ('pending', 'approved', 'exported', 'paid', 'void')),
@@ -2714,6 +2716,57 @@ CREATE TRIGGER assignments_co_room BEFORE INSERT OR UPDATE OF role, status ON as
   FOR EACH ROW WHEN (NEW.role = 'co' AND NEW.status = 'assigned')
   EXECUTE FUNCTION trg_co_instructor_room_check();
 
+-- 0021: certified helpers. Who may be a certified helper on a class (the database decides; the Ops Hub and the API only ask).
+CREATE FUNCTION trg_certified_helper_rules() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  s sessions%ROWTYPE;
+  i instructors%ROWTYPE;
+  family text;
+  types text[];
+  most integer;
+  others integer;
+BEGIN
+  SELECT * INTO s FROM sessions WHERE id = NEW.session_id;
+  SELECT code INTO family FROM course_families WHERE id = s.course_family_id;
+  IF family IS DISTINCT FROM 'IT' THEN
+    RAISE EXCEPTION 'A certified helper is only for Instructor Training classes.' USING ERRCODE = 'check_violation';
+  END IF;
+  IF (TG_OP = 'INSERT' OR OLD.status <> 'assigned') AND (s.status <> 'scheduled' OR s.starts_at <= now()) THEN
+    RAISE EXCEPTION 'This class has started or is no longer on.' USING ERRCODE = 'check_violation';
+  END IF;
+  SELECT * INTO i FROM instructors WHERE id = NEW.instructor_id;
+  IF i.status = 'suspended' OR i.source_deleted_at IS NOT NULL OR coalesce(i.removal_status, '') = 'Removed' THEN
+    RAISE EXCEPTION 'This person''s instructor record is suspended or removed.' USING ERRCODE = 'check_violation';
+  END IF;
+  SELECT coalesce(array_agg(t), '{}') INTO types
+    FROM app_settings, jsonb_array_elements_text(value) AS t WHERE key = 'certified_helper_cert_types';
+  IF NOT EXISTS (SELECT 1 FROM instructor_certs c
+                  WHERE c.instructor_id = i.id AND c.cert_type = ANY (types) AND c.expires_on >= s.local_date) THEN
+    RAISE EXCEPTION 'A certified helper needs a certification (Adult CPR/AED or higher) that is current on the class date.'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF EXISTS (SELECT 1 FROM time_off t WHERE t.instructor_id = i.id AND t.during && s.time_range) THEN
+    RAISE EXCEPTION 'This person is away (time off) at that time.' USING ERRCODE = 'check_violation';
+  END IF;
+  SELECT coalesce((SELECT (value #>> '{}')::integer FROM app_settings WHERE key = 'certified_helper_max'), 2) INTO most;
+  SELECT count(*) INTO others FROM assignments
+   WHERE session_id = NEW.session_id AND role = 'certified_helper' AND status = 'assigned' AND id IS DISTINCT FROM NEW.id;
+  IF others >= most THEN
+    RAISE EXCEPTION 'This class already has % certified helper(s), the most it can have.', others
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.source = 'console' AND NOT user_has_permission(NEW.awarded_by_user_id, 'teaching.helper_assign', s.metro_id) THEN
+    RAISE EXCEPTION 'You can''t add certified helpers to classes in this city.' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  NEW.rate_cents := coalesce(NEW.rate_cents,
+                             (SELECT (value #>> '{}')::integer FROM app_settings WHERE key = 'certified_helper_pay_cents'));
+  RETURN NEW;
+END $$;
+CREATE TRIGGER assignments_certified_helper_rules BEFORE INSERT OR UPDATE OF role, status, session_id, instructor_id
+  ON assignments FOR EACH ROW WHEN (NEW.role = 'certified_helper' AND NEW.status = 'assigned')
+  EXECUTE FUNCTION trg_certified_helper_rules();
+
+
 -- Keep assignment time ranges in step with the class (clash checks stay true
 -- after a reschedule; a reschedule that creates a clash fails and is flagged).
 CREATE FUNCTION trg_assignment_range_default() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -2733,7 +2786,8 @@ CREATE TRIGGER sessions_time_to_assignments AFTER UPDATE OF starts_at, ends_at O
   FOR EACH ROW EXECUTE FUNCTION trg_session_time_to_assignments();
 
 -- 0013: instructor bids --------------------------------------------------------------------------------------
--- Who may request a class, and who may still be chosen for it ------------------------------------------------
+-- Who may request a class, and who may still be chosen for it (0021: not someone already chosen for another class
+-- at the same time) ------------------------------------------------
 -- NULL = allowed; otherwise the reason, in the words the instructor sees. p_for_choice: checking a request NBC
 -- is about to choose (the offer may already be 'chosen', and the HUB first-dibs window no longer matters).
 CREATE FUNCTION bid_block_reason(p_instructor_id bigint, p_offer_id bigint, p_for_choice boolean DEFAULT false)
@@ -2777,6 +2831,13 @@ BEGIN
   IF EXISTS (SELECT 1 FROM assignments a
               WHERE a.instructor_id = i.id AND a.status = 'assigned' AND a.session_range && s.time_range) THEN
     RETURN 'You already teach another class at that time.';
+  END IF;
+  IF p_for_choice AND EXISTS (SELECT 1 FROM class_offers o2
+                                JOIN class_offer_requests r2 ON r2.id = o2.chosen_request_id
+                                JOIN sessions s2 ON s2.id = o2.session_id
+                               WHERE o2.id <> o.id AND o2.status = 'chosen' AND r2.instructor_id = i.id
+                                 AND s2.status = 'scheduled' AND s2.time_range && s.time_range) THEN
+    RETURN 'Already chosen for another class at that time (waiting for Airtable).';
   END IF;
   IF EXISTS (SELECT 1 FROM time_off t WHERE t.instructor_id = i.id AND t.during && s.time_range) THEN
     RETURN 'You''re away (time off) at that time.';

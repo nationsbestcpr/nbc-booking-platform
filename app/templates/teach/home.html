@@ -13,7 +13,9 @@
 <div class="stats">
   <div class="stat"><strong class="num">{{ classes|length }}</strong><span>Upcoming classes</span></div>
   <div class="stat"><strong class="num">{{ leads|length }}</strong><span>As lead instructor</span></div>
-  <div class="stat"><strong class="num">{{ classes|length - leads|length }}</strong><span>As helper instructor</span></div>
+  <div class="stat"><strong class="num">{{ classes|selectattr('role', 'equalto', 'co')|list|length }}</strong><span>As helper instructor</span></div>
+  {% set certified = classes|selectattr('role', 'equalto', 'certified_helper')|list %}
+  {% if certified %}<div class="stat"><strong class="num">{{ certified|length }}</strong><span>As certified helper</span></div>{% endif %}
   {% set expiring = certs|selectattr('days_left', 'lt', 60)|list %}
   <div class="stat{{ ' alert-stat' if expiring }}"><strong class="num">{{ expiring|length }}</strong><span>Certifications expiring within 60 days</span></div>
 </div>
@@ -53,7 +55,7 @@
           <span class="meta num">{{ class_date(c.starts_at, c.time_zone) }} · {{ class_time(c.starts_at, c.ends_at, c.time_zone) }}</span><br>
           <span class="meta">{{ c.site_name }}, {{ c.city_name }} · <span class="num">{{ c.sold_seats }} of {{ c.seat_limit }} seats sold</span>{% if c.waitlist_count %} · <span class="num">{{ c.waitlist_count }}</span> waiting{% endif %}</span></span>
         <span class="stack" style="align-items:flex-end;gap:4px">
-          <span class="status {{ 'ok' if c.role == 'lead' else 'wait' }}">{{ 'Lead instructor' if c.role == 'lead' else 'Helper instructor' }}</span>
+          <span class="status {{ 'ok' if c.role == 'lead' else 'wait' }}">{{ c.role|teaching_role }}</span>
           {% if c.notice %}<span class="status bad">You told NBC you can't</span>
           {% elif c.confirmed_at %}<span class="status ok">Confirmed</span>{% endif %}
         </span>

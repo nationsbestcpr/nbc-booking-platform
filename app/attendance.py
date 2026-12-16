@@ -71,11 +71,13 @@ def access(s: dict) -> dict:
     days = int(days) if isinstance(days, (int, float)) else 7
     class_day = s["local_date"] <= today
     instructor_window = class_day and today <= s["local_date"] + timedelta(days=days) and s["status"] == "scheduled"
-    can_mark = s["status"] != "cancelled" and class_day and (office or (assignment is not None and instructor_window))
+    # 0021: a certified helper sees the class but isn't one of its instructors: no class list, attendance or export.
+    teaches = assignment is not None and assignment["role"] in ("lead", "co")
+    can_mark = s["status"] != "cancelled" and class_day and (office or (teaches and instructor_window))
     return {"office": office, "assignment": assignment, "class_day": class_day, "can_mark": can_mark,
-            "can_finish": can_mark and s["status"] == "scheduled",
+            "teaches": teaches or office, "can_finish": can_mark and s["status"] == "scheduled",
             "can_export": user.can("class.roster_export", s["metro_id"]) or
-            (assignment is not None and user.has_permission("own.roster_export")),
+            (teaches and user.has_permission("own.roster_export")),
             "contacts": user.can("student.view", s["metro_id"]), "opens_on": s["local_date"]}
 
 

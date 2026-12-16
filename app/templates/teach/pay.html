@@ -15,7 +15,7 @@
     <thead><tr><th>Class</th><th>Your job</th><th>Amount</th><th>Status</th></tr></thead>
     <tbody>{% for r in rows %}
       <tr><td><strong>{{ r.course_name }}</strong><br><span class="muted small num">{{ class_date(r.starts_at, r.time_zone) }} · {{ r.site_name }}</span></td>
-        <td>{{ 'Lead instructor' if r.role == 'lead' else 'Helper instructor' }}</td><td class="num">{{ r.amount_cents|money }}</td>
+        <td>{{ r.role|teaching_role }}</td><td class="num">{{ r.amount_cents|money }}</td>
         <td><span class="status {{ labels[r.status][0] }}">{{ labels[r.status][1] }}</span></td></tr>
     {% endfor %}</tbody>
   </table></div>

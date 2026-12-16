@@ -3,7 +3,7 @@
 {% block title %}{{ s.course_name }} · {{ class_date(s.starts_at, s.time_zone) }}{% endblock %}
 {% block heading %}{{ s.course_name }} <span class="accent">{{ class_date(s.starts_at, s.time_zone) }}</span>{% endblock %}
 {% block subhead %}<p><span class="num">{{ class_time(s.starts_at, s.ends_at, s.time_zone) }}</span> · {{ s.site_name }}, {{ s.address_line1 }}, {{ s.site_city }} ·
-  {% if can.assignment.role == 'co' %}<span class="status wait">Helper instructor</span>{% else %}<span class="status ok">Lead instructor</span>{% endif %}
+  <span class="status {{ 'ok' if can.assignment.role == 'lead' else 'wait' }}">{{ can.assignment.role|teaching_role }}</span>
   {% if s.status == 'completed' %} · <span class="status ok">Finished</span>{% endif %}</p>{% endblock %}
 {% block panel %}
 <p class="small"><a href="{{ url_for('teach.home') }}">← My classes</a></p>
@@ -48,6 +48,7 @@
 </section>
 {% endif %}
 
+{% if can.teaches %}
 {{ rl.roster(s, students, can, 'teach.class_mark') }}
 
 <section class="panel" aria-labelledby="fin-title">
@@ -66,4 +67,11 @@
   {% if can.can_export %}<p class="small"><a href="{{ url_for('teach.class_export', public_id=s.public_id) }}">Download the Red Cross class list (CSV)</a> for the Red Cross Learning Center.</p>{% endif %}
   <p class="muted small">Need a student moved, or details fixed? Customer service makes changes to bookings.</p>
 </section>
+{% else %}
+<section class="panel" aria-labelledby="helper-title">
+  <h2 id="helper-title">You're the certified helper</h2>
+  <p class="small">You help the candidates practise during the graded teaching assignments, for about an hour. The Instructor Trainer runs the class, its class list and attendance.</p>
+  {% if s.status == 'completed' %}<p class="small">Finished. Thank you! Your pay record is under <a href="{{ url_for('teach.pay') }}">Pay</a>.</p>{% endif %}
+</section>
+{% endif %}
 {% endblock %}

@@ -86,13 +86,14 @@ def pay():
 
 # --- Class day ---------------------------------------------------------------------------
 
-def _my_class(public_id: str) -> tuple[dict, dict]:
-    """The class, if this instructor teaches it (lead or helper)."""
+def _my_class(public_id: str, teaching: bool = False) -> tuple[dict, dict]:
+    """The class, if this instructor is on it (lead, helper instructor or certified helper). teaching: the page is
+    for the class's instructors only (the class list, attendance, finishing, the export), not a certified helper."""
     s = attendance.session_by_public_id(public_id)
     if not s:
         abort(404)
     can = attendance.access(s)
-    if can["assignment"] is None:
+    if can["assignment"] is None or (teaching and not can["teaches"]):
         abort(404)
     return s, can
 
@@ -101,7 +102,7 @@ def _my_class(public_id: str) -> tuple[dict, dict]:
 @auth.permission_required("own.classes_view")
 def class_day(public_id: str):
     s, can = _my_class(public_id)
-    students = attendance.roster(s["id"])
+    students = attendance.roster(s["id"]) if can["teaches"] else []     # a certified helper sees no class list
     signed = portal.signatures(s["id"])
     for r in students:
         r["signed"] = signed.get(r["id"])
@@ -234,7 +235,7 @@ def availability():
 @auth.permission_required("own.attendance")
 def class_sign_sheet(public_id: str):
     """The sign-in sheet: students tap their name and sign on the instructor's phone or tablet."""
-    s, can = _my_class(public_id)
+    s, can = _my_class(public_id, teaching=True)
     students = [r for r in attendance.roster(s["id"]) if r["status"] in ("confirmed", "awaiting_payment", "completed")]
     signed = portal.signatures(s["id"])
     return render_template("teach/sign.html", s=s, can=can, students=students, signed=signed,
@@ -244,7 +245,7 @@ def class_sign_sheet(public_id: str):
 @bp.post("/classes/<public_id>/sign")
 @auth.permission_required("own.attendance")
 def class_sign(public_id: str):
-    s, _ = _my_class(public_id)
+    s, _ = _my_class(public_id, teaching=True)
     try:
         portal.sign(s, request.form.get("seat", ""), request.form.get("signed_name", ""),
                     request.form.get("signature", ""), request.remote_addr, request.user_agent.string)
@@ -258,7 +259,7 @@ def class_sign(public_id: str):
 @auth.permission_required("own.classes_view")
 def class_signed_roster(public_id: str):
     """The signed roster, ready to print or save as PDF."""
-    s, can = _my_class(public_id)
+    s, can = _my_class(public_id, teaching=True)
     students = attendance.roster(s["id"])
     signed = portal.signatures(s["id"])
     return render_template("teach/signed_roster.html", s=s, students=students, signed=signed)
@@ -267,7 +268,7 @@ def class_signed_roster(public_id: str):
 @bp.post("/classes/<public_id>/attendance")
 @auth.permission_required("own.attendance")
 def class_mark(public_id: str):
-    s, _ = _my_class(public_id)
+    s, _ = _my_class(public_id, teaching=True)
     try:
         attendance.mark(s, request.form.get("seat", ""), request.form.get("mark", ""))
     except attendance.AttendanceError as exc:
@@ -278,7 +279,7 @@ def class_mark(public_id: str):
 @bp.post("/classes/<public_id>/finish")
 @auth.permission_required("own.attendance")
 def class_finish(public_id: str):
-    s, _ = _my_class(public_id)
+    s, _ = _my_class(public_id, teaching=True)
     try:
         done = attendance.finish(s)
         flash("Class finished. Thank you!" + (" Your pay record is under Pay." if done["pay_records"] else
@@ -292,7 +293,7 @@ def class_finish(public_id: str):
 @bp.get("/classes/<public_id>/class-list.csv")
 @auth.permission_required("own.roster_export")
 def class_export(public_id: str):
-    s, _ = _my_class(public_id)
+    s, _ = _my_class(public_id, teaching=True)
     try:
         body = attendance.export_csv(s)
     except attendance.AttendanceError:

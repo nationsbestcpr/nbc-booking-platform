@@ -31,7 +31,7 @@ from flask import Blueprint, Response, abort, g, jsonify, request
 from sqlalchemy import text
 from werkzeug.exceptions import HTTPException
 
-from .. import apikeys, attendance, audit, auth, bidding, db, desk, instructor_portal, refunds, waitlist
+from .. import apikeys, attendance, audit, auth, bidding, certified_helpers, db, desk, instructor_portal, refunds, waitlist
 from . import console
 
 bp = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -980,6 +980,44 @@ def class_offer_open(public_id: str):
         return ok(bidding.open_by_hand(public_id, str(body().get("role") or "")), status=201)
     except bidding.BidError as exc:
         return refuse(400, str(exc))
+
+
+# --- Certified helpers on Instructor Training classes (0021) ------------------------------------------------
+
+@bp.get("/classes/<public_id>/certified-helpers")
+@needs("teaching.coverage_view")
+def certified_helper_list(public_id: str):
+    """The certified helpers on a class, current and removed."""
+    try:
+        rows = certified_helpers.listing(public_id)
+    except certified_helpers.HelperError as exc:
+        return refuse(exc.status, str(exc))
+    return ok(rows, count=len(rows))
+
+
+@bp.post("/classes/<public_id>/certified-helpers")
+@needs("teaching.helper_assign")
+def certified_helper_add(public_id: str):
+    """Add a certified helper to an Instructor Training class: {"instructor_id": "<uuid>"} or
+    {"airtable_record_id": "rec…"}, and an optional "note". The database checks the class, the person's
+    certification on the class date, clashes, time off and the most helpers a class may have."""
+    b = body()
+    try:
+        return ok(certified_helpers.add(public_id, instructor_id=str(b.get("instructor_id") or ""),
+                                        airtable_record_id=str(b.get("airtable_record_id") or ""),
+                                        note=str(b.get("note") or "")), status=201)
+    except certified_helpers.HelperError as exc:
+        return refuse(exc.status, str(exc))
+
+
+@bp.post("/certified-helpers/<int:assignment_id>/remove")
+@needs("teaching.helper_assign")
+def certified_helper_remove(assignment_id: int):
+    """Take a certified helper off a class: {"reason": "…"} (optional)."""
+    try:
+        return ok(certified_helpers.remove(assignment_id, str(body().get("reason") or "")))
+    except certified_helpers.HelperError as exc:
+        return refuse(exc.status, str(exc))
 
 
 @bp.get("/log")

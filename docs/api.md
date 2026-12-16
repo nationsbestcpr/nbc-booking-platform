@@ -151,6 +151,30 @@ open classes, and the class they got.
 | POST | `/api/v1/class-offers/<id>/close` | teaching.post_offer | `{"reason": "…"}` (optional). Its requests close; it isn't opened again by itself |
 | POST | `/api/v1/classes/<id>/offers` | teaching.post_offer | `{"role": "lead" \| "co"}`: open a class for requests by hand (one closed earlier, or a helper slot before it's full) |
 
+**Double booking.** One instructor can't be on two classes at the same time, in any role: the database refuses a
+second overlapping assignment (lead, helper instructor or certified helper), refuses a request or a choice for a class
+at a time they already teach, and refuses choosing someone already chosen for another class at that time (still
+waiting for Airtable). When Airtable names a lead who already teaches at that time, the sync leaves that class out of
+their portal and lists it on the Integrations page ("double-booked"). Classes that only touch (one ends at 12:00, the
+next starts at 12:00) are allowed.
+
+### Certified helpers (Instructor Training)
+
+The Red Cross needs certified helpers on an Instructor Training class with fewer than 3 candidates. The Ops Hub's
+Certified Helpers desk records them here. In `/classes` and the feeds an instructor's `role` is `lead`, `helper`
+(helper instructor) or `certified_helper`. The database decides who may be one: an Instructor Training class that
+hasn't started; a certification listed in the `certified_helper_cert_types` setting (Adult CPR/AED or higher; today
+any Red Cross instructor or Instructor Trainer certificate) that is current on the class date; no other class at that
+time (so never the class's own Instructor Trainer); no time off; at most `certified_helper_max` (2) on the class.
+The pay (`certified_helper_pay_cents`, $50) is kept on the assignment and becomes a pay record when the class is
+finished. A certified helper sees the class in the portal but not its class list, attendance or export.
+
+| Method | Path | Needs | What it does |
+|---|---|---|---|
+| GET | `/api/v1/classes/<id>/certified-helpers` | teaching.coverage_view | The class's certified helpers, current and removed |
+| POST | `/api/v1/classes/<id>/certified-helpers` | teaching.helper_assign | `{"instructor_id": "<id>"}` or `{"airtable_record_id": "rec…"}`, optional `"note"`. 201 with the assignment, or 400 with the reason it's refused |
+| POST | `/api/v1/certified-helpers/<assignment id>/remove` | teaching.helper_assign | `{"reason": "…"}` (optional). The helper is marked removed |
+
 ### Replacing Enrollware for the Ops Hub (test site only for now)
 
 What the Ops Hub still read from or wrote to Enrollware (migration 0014, 12/2). **Switched on on the test site and
