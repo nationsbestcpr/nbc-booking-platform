@@ -105,6 +105,51 @@
 </section>
 {% endif %}
 
+{% if not refused %}
+<section class="panel" aria-labelledby="db-title">
+  <h2 id="db-title">Double booking</h2>
+  <p class="muted small">Practice classes around one test instructor, to see that nobody can be on two classes at the
+    same time: one class they teach, an open class at the same time (they can't see or request it), one that starts as
+    theirs ends (they can), and two at the same time the next day (chosen for one, so NBC can't choose them for the
+    other). They're at a site from the schedule, in two practice rooms of their own, and nothing is sent to anyone.
+    Making a new set removes the old one.</p>
+  <form method="post" action="{{ url_for('admin.test_data_post') }}" class="toolbar">{{ csrf_input() }}
+    <input type="hidden" name="do" value="double_booking">
+    <label for="db-who" class="small">Test instructor</label>
+    <input id="db-who" name="who" type="text" required minlength="3" maxlength="120" placeholder="Name or sign-in email"
+           value="{{ double_booking.who.name if double_booking and double_booking.who else '' }}">
+    <button class="pill red" type="submit">{{ 'Make a new set' if double_booking else 'Make the double-booking set' }} <span class="arrow" aria-hidden="true">→</span></button>
+  </form>
+  {% if double_booking %}
+  <p class="small">For <strong>{{ double_booking.who.name }}</strong> (<code>{{ double_booking.who.email }}</code>).
+    Open them with <a href="{{ url_for('admin.users', q=double_booking.who.email) }}">View as</a> on Users, then look at
+    <strong>My classes</strong> and <strong>Open classes</strong>.</p>
+  <div class="scroll-x"><table class="table">
+    <thead><tr><th>Class</th><th>When and where</th><th>Now</th><th>What it shows</th></tr></thead>
+    <tbody>{% for c in double_booking.classes %}
+      <tr><td><strong>{{ c.key }}</strong></td>
+        <td class="small num">{{ class_date(c.starts_at, c.time_zone) }} · {{ class_time(c.starts_at, c.ends_at, c.time_zone) }}<br>
+          <span class="muted">{{ c.course_name }} · {{ c.site_name }}, {{ c.city_name }} · {{ c.room }}</span></td>
+        <td class="small">{% if c.teacher %}<span class="status ok">Taught by {{ c.teacher }}</span>
+          {% elif c.offer_status == 'chosen' %}<span class="status wait">Chosen, waiting for Airtable</span>
+          {% elif c.offer_status == 'open' %}<span class="status">Open for requests</span>{% endif %}</td>
+        <td class="small">{{ c.says }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <p class="small">Ask the database to double-book them (nothing is kept, whatever it answers):</p>
+  <div class="toolbar">
+    {% for what, label in [('assign_b', 'Give them class B'), ('request_b', 'Request class B for them'), ('choose_f', 'Choose them for class F')] %}
+    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}
+      <input type="hidden" name="do" value="double_booking_try"><input type="hidden" name="what" value="{{ what }}">
+      <button class="btn-small" type="submit">{{ label }}</button></form>
+    {% endfor %}
+    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="double_booking_remove">
+      <button class="btn-small plain" type="submit">Remove the set</button></form>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
 {% if classes %}
 <section class="panel" aria-labelledby="list-title">
   <h2 id="list-title">What to try in each</h2>

@@ -102,7 +102,7 @@ def load(user_id: int, *, days_back: int = 45, days_ahead: int = 60, per_city: i
             FROM sessions s
             JOIN metros m ON m.id = s.metro_id
             JOIN session_availability av ON av.session_id = s.id
-           WHERE s.slug NOT LIKE :p AND m.is_active
+           WHERE s.slug NOT LIKE :p AND s.slug NOT LIKE 'nbc-dbl-%' AND m.is_active
              AND s.starts_at >= now() - make_interval(days => :back)
              AND s.starts_at < now() + make_interval(days => :ahead)
              AND EXISTS (SELECT 1 FROM session_products sp WHERE sp.session_id = s.id AND sp.is_offered)) x

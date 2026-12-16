@@ -746,7 +746,9 @@ def integrations():
 @auth.permission_required("system.health_view")
 def test_data():
     from .. import demo, practice, testdata
+    from .. import double_booking_practice
     return render_template("admin/test_data.html", refused=testdata.refused(), classes=testdata.classes(),
+                           double_booking=double_booking_practice.summary() if not testdata.refused() else None,
                            practice=practice.summary(), practice_domain=practice.DOMAIN,
                            demo_sign_ins=demo.sign_ins() if not testdata.refused() else [],
                            kinds=testdata.KINDS, instructors=testdata.instructor_accounts(),
@@ -803,6 +805,19 @@ def test_data_post():
                 r = testdata.remove_instructors(user.id)
                 flash(f"Switched off {r['accounts']} test instructor accounts." if r["accounts"]
                       else "There were no test instructor accounts to switch off.", "ok")
+        elif do in ("double_booking", "double_booking_remove", "double_booking_try"):
+            from .. import double_booking_practice as dbp
+            if do == "double_booking":
+                r = dbp.load(user.id, request.form.get("who", ""))
+                flash(f"Double-booking set made for {r['instructor']}: {r['classes']} practice classes on "
+                      f"{r['day']:%a %b %-d} and the day after, {r['course']} at {r['site']}, {r['city']}.", "ok")
+            elif do == "double_booking_remove":
+                n = dbp.remove(user.id)
+                flash(f"Removed the {n} double-booking practice classes." if n else "There was no double-booking set.", "ok")
+            else:
+                blocked, said = dbp.try_it(request.form.get("what", ""))
+                flash(("Refused by the database (nothing was kept): " if blocked else "") + said,
+                      "ok" if blocked else "error")
         elif do == "remove":
             r = testdata.remove(user.id)
             flash(f"Removed {r['classes']} test classes and everything booked in them." if r["classes"]

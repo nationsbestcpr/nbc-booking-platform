@@ -226,7 +226,7 @@ def _book_student(user_id: int) -> int:
         SELECT s.id, s.public_id, s.starts_at, s.ends_at, s.status, s.delivery_mode, s.course_family_id, s.metro_id,
                m.name AS city, m.state_code, m.booking_system, av.seat_limit, av.seats_left
           FROM sessions s JOIN metros m ON m.id = s.metro_id JOIN session_availability av ON av.session_id = s.id
-         WHERE s.slug NOT LIKE 'nbc-test-%' AND s.status = 'scheduled'
+         WHERE s.slug NOT LIKE 'nbc-test-%' AND s.slug NOT LIKE 'nbc-dbl-%' AND s.status = 'scheduled'
            AND EXISTS (SELECT 1 FROM session_products sp WHERE sp.session_id = s.id AND sp.is_offered)"""
     upcoming = db.fetch_one(base + """ AND s.is_published AND m.booking_system = 'engine' AND av.seats_left > 0
            AND s.starts_at BETWEEN now() + interval '10 days' AND now() + interval '45 days'

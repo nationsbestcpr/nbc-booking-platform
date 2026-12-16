@@ -171,6 +171,7 @@ def _template(conn: Connection) -> dict:
           JOIN sites si ON si.id = s.site_id
           JOIN course_families cf ON cf.id = s.course_family_id
          WHERE m.booking_system = 'engine' AND s.status = 'scheduled' AND s.slug NOT LIKE :p
+           AND s.slug NOT LIKE 'nbc-dbl-%'
            AND s.room_id IS NOT NULL
            AND EXISTS (SELECT 1 FROM session_products sp WHERE sp.session_id = s.id AND sp.is_offered)
          ORDER BY (SELECT count(*) FROM session_products sp WHERE sp.session_id = s.id AND sp.is_offered) >= 2 DESC,
@@ -700,7 +701,7 @@ def seed_bids(max_offers: int = 80, per_offer: int = 4, days: int = 56) -> dict:
                 "withdrawn": 0}
     offers = db.fetch_all("""
         SELECT o.id, o.role FROM class_offers o JOIN sessions s ON s.id = o.session_id
-         WHERE o.status = 'open' AND s.starts_at > now() + interval '1 day'
+         WHERE o.status = 'open' AND s.starts_at > now() + interval '1 day' AND s.slug NOT LIKE 'nbc-dbl-%'
            AND NOT EXISTS (SELECT 1 FROM class_offer_requests r WHERE r.class_offer_id = o.id)
          ORDER BY s.starts_at < now() + make_interval(days => :days) DESC, (o.role = 'co') DESC,
                   md5(CAST(o.id AS text)) LIMIT :n
