@@ -62,7 +62,7 @@ def test_admin_sees_the_app_as_a_student_and_comes_back(client, sign_in, uid, q)
 
 def test_viewing_as_acts_with_their_access_logged_as_the_admin(client, sign_in, uid, q):
     sign_in("admin@example.test")
-    admin, cs = uid("admin@example.test"), uid("cs@example.test")
+    admin, cs = uid("admin@example.test"), uid("ops@example.test")
     view_as(client, cs)
     reg = q("SELECT id, public_id FROM registrations WHERE attendee_email = 'alder1@example.test' LIMIT 1")[0]
     path = f"/console/bookings/{reg['public_id']}"

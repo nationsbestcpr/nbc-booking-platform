@@ -319,3 +319,27 @@ At any time either party may submit a 30 day notice to the other party to termin
 
 Current certification rate is $9.50. This rate may decrease but will not increase prior to January 2027.$t$::text),
    'Associate Partner terms the applicant reads and signs on the application (the ARC Associate Agreement form''s terms, word for word, without staff names). Changing the text changes the version recorded with new signatures.');
+
+-- Four roles, one per account (0022): Superadmin, Customer service, Instructor, Student. The retired roles stay for
+-- the history but grant nothing; Customer service takes their office permissions and Student takes User's.
+INSERT INTO role_permissions (role_code, permission_code)
+SELECT DISTINCT 'customer_service', permission_code FROM role_permissions
+ WHERE role_code IN ('manager', 'operations', 'helper_recruiting', 'location_approver', 'viewer')
+ON CONFLICT DO NOTHING;
+INSERT INTO role_permissions (role_code, permission_code)
+SELECT 'student', permission_code FROM role_permissions WHERE role_code = 'user'
+ON CONFLICT DO NOTHING;
+DELETE FROM role_permissions
+ WHERE role_code IN ('manager', 'operations', 'helper_recruiting', 'location_approver', 'viewer', 'user');
+UPDATE roles SET is_retired = true,
+       description = 'Retired 12/17: its people and permissions moved to ' ||
+                     CASE code WHEN 'user' THEN 'Student.' ELSE 'Customer service.' END
+ WHERE code IN ('manager', 'operations', 'helper_recruiting', 'location_approver', 'viewer', 'user');
+UPDATE roles SET description = 'All office work: students and bookings, refunds and their approval, extra seats, '
+                               'classes, instructors and teaching, recruiting, pay, alerts and reports. People, '
+                               'roles, API keys and settings stay with the Superadmin.'
+ WHERE code = 'customer_service';
+UPDATE roles SET description = 'Every customer account: book classes, see their bookings, receipts and '
+                               'certificates. Given when the account is made. Instructor and staff accounts '
+                               'never hold it: they book with a separate student account.'
+ WHERE code = 'student';

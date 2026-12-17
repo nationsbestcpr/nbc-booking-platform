@@ -31,6 +31,39 @@ def database_url() -> str:
     return url
 
 
+# Since 12/17 the only roles are Superadmin, Customer service, Instructor and Student, and Customer service has
+# all office work. So that the permission checks themselves keep being tested, cs@example.test holds a test-only
+# role with the desk's old, narrower permissions (in policy, no approvals) and viewer@example.test one that only
+# looks. The real Customer service role is held by manager@example.test, ops@example.test and the other demo staff.
+LIMITED_DESK = ["booking.cancel", "booking.create_invoice", "booking.create_phone", "booking.transfer",
+                "booking.transfer_bulk", "class.view", "payment.charge_saved_card", "payment.view", "refund.issue",
+                "shipping.manage", "student.edit", "student.note", "student.view", "waitlist.manage", "waitlist.view"]
+LOOK_ONLY = ["class.view", "report.view", "teaching.coverage_view", "waitlist.view"]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def limited_test_roles(database_url):
+    from sqlalchemy import create_engine, text
+    engine = create_engine(database_url.replace("postgresql://", "postgresql+psycopg://", 1))
+    with engine.begin() as conn:
+        for code, name, perms, email in (("test_desk_limited", "Desk, limited (test)", LIMITED_DESK, "cs@example.test"),
+                                         ("test_look_only", "Look only (test)", LOOK_ONLY, "viewer@example.test")):
+            conn.execute(text("""
+                INSERT INTO roles (code, name, description, dashboard_key, sign_in_method, is_staff, is_scopable,
+                                   sort_order)
+                VALUES (:c, :n, 'test role', 'customer_service', 'microsoft', true, true, 90)
+                ON CONFLICT (code) DO NOTHING"""), {"c": code, "n": name})
+            conn.execute(text("""INSERT INTO role_permissions (role_code, permission_code)
+                                 SELECT :c, unnest(CAST(:p AS text[])) ON CONFLICT DO NOTHING"""),
+                         {"c": code, "p": perms})
+            conn.execute(text("""
+                INSERT INTO user_roles (user_account_id, role_code)
+                SELECT a.id, :c FROM user_accounts a WHERE a.email = :e
+                   AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_account_id = a.id AND ur.role_code = :c
+                                      AND ur.revoked_at IS NULL)"""), {"c": code, "e": email})
+    engine.dispose()
+
+
 @pytest.fixture()
 def app(database_url):
     # The old desk and admin pages are a Superadmin-only fallback now (app/areas.py); the tests

@@ -452,3 +452,18 @@ def test_db_label_auto_only_fixes_an_unlabelled_test_database(app, setting, q):
         assert q("SELECT value FROM app_settings WHERE key = 'environment'")[0]["value"] == "staging"
     finally:
         app.config["APP_ENV"] = "local"
+
+
+# --- One role per account: only student accounts book (12/17) ------------------------------------
+
+def test_only_student_accounts_book(fake, on_sale, client, sign_in):
+    path = f"/book/{on_sale['public_id']}"
+    for email in ("marcus.hale@example.test", "ops@example.test", "admin@example.test", "jamie.ortiz@example.test"):
+        sign_in(email)
+        res = client.get(path)
+        assert res.status_code == 403 and "Use a student account to book" in text_of(res), email
+        assert "separate student account" in text_of(res) or "student account" in text_of(res)
+        token = csrf_from(client, "/")
+        assert client.post(path, data={"csrf_token": token, "seats": "1"}).status_code == 403, email
+    sign_in("riley.brooks@example.test")
+    assert client.get(path).status_code == 200

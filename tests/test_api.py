@@ -219,9 +219,9 @@ def test_the_superadmin_adds_a_person_with_their_role(client, sign_in, q):
     roles = {r["role_code"]: r["granted_by"] for r in q("""
         SELECT ur.role_code, g.email AS granted_by FROM user_roles ur JOIN user_accounts a ON a.id = ur.user_account_id
           LEFT JOIN user_accounts g ON g.id = ur.granted_by_user_id WHERE a.email = :e""", e=email)}
-    assert roles == {"user": None, "customer_service": "admin@example.test"}
+    assert roles == {"customer_service": "admin@example.test"}                      # one role, no extra 'user'
     res = client.post(page, data={"csrf_token": csrf_from(client, page), "first_name": "Nia", "last_name": "Staff",
-                                  "email": email, "role_code": "manager"})
+                                  "email": email, "role_code": "admin"})
     assert res.status_code == 302 and "/admin/users/" in res.headers["Location"]       # already there: open them
     assert "Added the account" in text_of(client.get("/admin"))
 

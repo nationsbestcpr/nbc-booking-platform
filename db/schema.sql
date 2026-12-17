@@ -58,15 +58,18 @@ $$;
 -- Everyone who signs in has one user account: customers, instructors and
 -- office staff alike. There is one sign-in page; the account's roles decide
 -- what the person sees, so nobody picks a role when signing in.
---   * A new account starts as a regular user (role 'user').
---   * Buying a seat makes them a student (role 'student', granted automatically
---     when a registration under their email is confirmed).
---   * Instructor and staff roles are only ever granted by an admin. Someone who
---     signs up "as an instructor" stays a regular user until ops verifies them.
+--   * Four roles, one per account (0022): Superadmin (admin), Customer service,
+--     Instructor and Student. Older roles are kept only as retired history.
+--   * A customer account is a student from the start (role 'student'); a paid
+--     seat under their email also makes a roleless account a student.
+--   * Instructor and staff roles are only ever granted by an admin, and replace
+--     whatever role the account held. Instructor and staff accounts never
+--     become students: they book with a separate student account. Someone who
+--     signs up or applies "as an instructor" holds no role until ops verifies them.
 -- Booking online needs an account (orders.buyer_user_id); staff can still book
 -- for someone without one (phone / invoice orders).
--- Lead / helper (co-) instructor is NOT a role: it is the job an instructor
--- holds in one class (assignments.role).
+-- Lead / helper (co-) instructor and certified helper are NOT roles: they are
+-- the job an instructor holds in one class (assignments.role), for that class only.
 
 CREATE TABLE user_accounts (
   id                bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -119,7 +122,8 @@ CREATE TABLE roles (
   is_self_service   boolean NOT NULL DEFAULT false,   -- granted automatically (user, student)
   grants_all        boolean NOT NULL DEFAULT false,   -- admin: every permission, including future ones
   is_scopable       boolean NOT NULL DEFAULT false,   -- may be limited to one city area
-  sort_order        integer NOT NULL DEFAULT 0
+  sort_order        integer NOT NULL DEFAULT 0,
+  is_retired        boolean NOT NULL DEFAULT false    -- kept for history only: grants nothing, can't be given (0022)
 );
 COMMENT ON TABLE roles IS '[OWNED] The roles people can hold, each with its own dashboard.';
 
@@ -195,6 +199,9 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     v_actor := NEW.granted_by_user_id;
   ELSIF OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL THEN
+    IF current_setting('nbc.role_swap', true) = 'on' THEN
+      RETURN NEW;                       -- revoked by a role swap: the grant itself was checked
+    END IF;
     v_actor := NEW.revoked_by_user_id;
   ELSE
     RETURN NEW;
@@ -224,6 +231,32 @@ BEGIN
 END $$;
 CREATE TRIGGER user_roles_guard BEFORE INSERT OR UPDATE OF revoked_at ON user_roles
   FOR EACH ROW EXECUTE FUNCTION trg_user_roles_guard();
+
+-- One role per account, enforced on every grant: a retired role can't be given; Student is never added to an
+-- account that already holds another role (instructors and staff book with a separate student account); any
+-- other grant replaces the account's current role. The same role in another city is allowed.
+CREATE FUNCTION trg_user_roles_one_role() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE v_role roles%ROWTYPE;
+BEGIN
+  SELECT * INTO v_role FROM roles WHERE code = NEW.role_code;
+  IF v_role.is_retired THEN
+    RAISE EXCEPTION 'role % is retired', NEW.role_code USING ERRCODE = 'check_violation';
+  END IF;
+  IF EXISTS (SELECT 1 FROM user_roles WHERE user_account_id = NEW.user_account_id AND revoked_at IS NULL
+                AND role_code <> NEW.role_code) THEN
+    IF v_role.is_self_service THEN
+      RETURN NULL;
+    END IF;
+    PERFORM set_config('nbc.role_swap', 'on', true);
+    UPDATE user_roles SET revoked_at = now(),
+           revoked_by_user_id = coalesce(NEW.granted_by_user_id, NEW.user_account_id)
+     WHERE user_account_id = NEW.user_account_id AND revoked_at IS NULL AND role_code <> NEW.role_code;
+    PERFORM set_config('nbc.role_swap', 'off', true);
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER user_roles_one_role BEFORE INSERT ON user_roles
+  FOR EACH ROW EXECUTE FUNCTION trg_user_roles_one_role();
 
 -- One key per calling tool. Only a hash of the secret part is stored; the key
 -- is shown once when it is made. A call also names the staff member it is for

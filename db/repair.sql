@@ -596,3 +596,18 @@ DROP TRIGGER IF EXISTS assignments_certified_helper_rules ON assignments;
 CREATE TRIGGER assignments_certified_helper_rules BEFORE INSERT OR UPDATE OF role, status, session_id, instructor_id
   ON assignments FOR EACH ROW WHEN (NEW.role = 'certified_helper' AND NEW.status = 'assigned')
   EXECUTE FUNCTION trg_certified_helper_rules();
+
+-- 0022: four roles, one per account. If the publish step dropped roles.is_retired, add it back and re-mark the
+-- retired roles (they already grant nothing).
+ALTER TABLE roles ADD COLUMN IF NOT EXISTS is_retired boolean NOT NULL DEFAULT false;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'trg_user_roles_one_role')
+     AND NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'user_roles_one_role') THEN
+    CREATE TRIGGER user_roles_one_role BEFORE INSERT ON user_roles
+      FOR EACH ROW EXECUTE FUNCTION trg_user_roles_one_role();
+  END IF;
+END $$;
+UPDATE roles SET is_retired = true
+ WHERE code IN ('manager', 'operations', 'helper_recruiting', 'location_approver', 'viewer', 'user') AND NOT is_retired
+   AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'user_roles_one_role');

@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+import psycopg
 from flask import current_app, has_request_context
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
@@ -487,7 +488,7 @@ def _remove(conn: Connection) -> dict:
             with conn.connection.dbapi_connection.cursor() as cur:
                 cur.execute(_REMOVE.format(p=PREFIX))
         return {"classes": count, "how": "deleted"}
-    except DBAPIError:
+    except (DBAPIError, psycopg.Error):     # a raw cursor raises psycopg's own errors
         pass
     conn.execute(text("""
         UPDATE registrations SET status = 'cancelled', cancelled_at = now(), cancel_reason_code = 'admin'
@@ -611,7 +612,6 @@ def load_instructors(user_id: int) -> dict:
                 uid = conn.execute(text("""INSERT INTO user_accounts (email, display_name, status)
                                            VALUES (:e, :n, 'active') RETURNING id"""),
                                    {"e": p["email"], "n": p["name"]}).scalar_one()
-                conn.execute(text("INSERT INTO user_roles (user_account_id, role_code) VALUES (:u, 'user')"), {"u": uid})
                 made += 1
             else:
                 uid = acct["id"]

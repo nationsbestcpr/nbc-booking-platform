@@ -268,7 +268,7 @@ def _restore(client, before):
 
 
 def test_the_test_site_start_makes_instructor_accounts_and_sample_bids(app, client, q, monkeypatch):
-    """What scripts/replit-start.sh runs on the test site: accounts for every instructor, then some requests."""
+    """The test-site loaders (by hand since 12/17): accounts for every instructor, then some requests."""
     from app.testdata import INSTRUCTOR_DOMAIN
     _extra_instructor(app)
     before = q("SELECT id, email, phone_e164 FROM instructors WHERE email NOT LIKE :d OR phone_e164 IS NOT NULL",
@@ -313,3 +313,39 @@ def test_the_test_site_start_makes_instructor_accounts_and_sample_bids(app, clie
                               "AND created_at > now() - interval '10 minutes'"))
             conn.execute(text("UPDATE app_settings SET value = 'null' WHERE key = 'bids_notice_last_on'"))
         _restore(client, before)
+
+
+def test_the_clean_up_removes_every_test_data_set(app, client, q, monkeypatch):
+    """12/17: the test site stops loading test data and clears every set once (app/test_cleanup.py)."""
+    from app import demo, practice, test_cleanup, testdata
+    from app.testdata import INSTRUCTOR_DOMAIN
+    _extra_instructor(app)
+    before = q("SELECT id, email, phone_e164 FROM instructors WHERE email NOT LIKE :d OR phone_e164 IS NOT NULL",
+               d="%@" + INSTRUCTOR_DOMAIN)
+    monkeypatch.setenv("TEST_INSTRUCTOR_PASSWORD", "test-only-pass-123")
+    monkeypatch.setenv("TEST_INSTRUCTOR_LOGINS", "on")
+    try:
+        with app.app_context():
+            uid = testdata.default_admin()
+            testdata.load(uid)
+            testdata.load_instructors(uid)
+            testdata.seed_bids(10, 2, 56)
+            practice.load(uid, days_back=30, days_ahead=60, per_city=5, again=True)
+            demo.load(uid)
+            result = test_cleanup.clear_all(uid)
+        assert result["test_classes"] > 0 and result["instructor_accounts"] > 0, result
+        assert not q("SELECT 1 FROM sessions WHERE slug LIKE 'nbc-test-%' AND slug NOT LIKE 'nbc-test-retired-%'")
+        assert not q("SELECT 1 FROM sessions WHERE slug LIKE 'nbc-dbl-%'")
+        assert not q("SELECT 1 FROM registrations WHERE attendee_email LIKE :d", d="%@" + practice.DOMAIN)
+        assert not q("""SELECT 1 FROM class_offer_requests r JOIN instructors i ON i.id = r.instructor_id
+                         JOIN user_accounts a ON a.id = i.user_account_id WHERE a.email LIKE :d""",
+                     d="%@" + INSTRUCTOR_DOMAIN)
+        assert not q("SELECT 1 FROM user_accounts WHERE status = 'active' AND (email LIKE :s OR email LIKE :i)",
+                     s="%@" + demo.STAFF_DOMAIN, i="%@" + INSTRUCTOR_DOMAIN)
+        assert not q("SELECT 1 FROM pay_records WHERE qbo_reference = :m", m=practice.PAY_MARK)
+        res = app.test_cli_runner().invoke(args=["testdata", "clear", "--once"])   # what the start script runs
+        assert res.exit_code == 0 and "already cleared" in res.output, res.output
+    finally:
+        _restore(client, before)
+    assert "testdata practice" not in open("scripts/replit-start.sh").read()
+    assert "testdata clear --once" in open("scripts/replit-start.sh").read()

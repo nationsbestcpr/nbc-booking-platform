@@ -1,6 +1,6 @@
 """Demo sign-ins for the test site: one account for each kind of user, each with something to see.
 
-  * staff (admin, manager, customer service, operations, viewer, helper recruiting, location approver):
+  * staff (Superadmin and Customer service, the two staff roles since 12/17):
     made-up @staff.example.test accounts with that one role; they see the practice bookings (app/practice.py);
   * a student: demo.student@students.example.test, booked on an upcoming class (with a kit), a finished class
     and a waiting list;
@@ -26,13 +26,11 @@ from .testdata import INSTRUCTOR_DOMAIN, TestDataError, _audit, instructor_passw
 STAFF_DOMAIN = "staff.example.test"
 STAFF = [  # role, email, name, what to show
     ("admin", f"demo.admin@{STAFF_DOMAIN}", "Demo Admin", "Everything: users, setup, refunds, test data"),
-    ("manager", f"demo.manager@{STAFF_DOMAIN}", "Demo Manager", "Bookings, large refunds, approvals, reports"),
-    ("customer_service", f"demo.cs@{STAFF_DOMAIN}", "Demo Customer Service", "Bookings, moves, waiting lists, kits"),
-    ("operations", f"demo.ops@{STAFF_DOMAIN}", "Demo Operations", "Classes, instructors, bids, Red Cross numbers"),
-    ("viewer", f"demo.viewer@{STAFF_DOMAIN}", "Demo Viewer", "Look only: classes and bookings"),
-    ("helper_recruiting", f"demo.recruiting@{STAFF_DOMAIN}", "Demo Helper Recruiting", "Helper instructors"),
-    ("location_approver", f"demo.locations@{STAFF_DOMAIN}", "Demo Location Approver", "Locations to approve"),
+    ("customer_service", f"demo.cs@{STAFF_DOMAIN}", "Demo Customer Service",
+     "All office work: bookings, moves, refunds, classes, instructors, applications, reports"),
 ]
+# Demo sign-ins for the roles retired on 12/17; "Remove" still switches them off.
+RETIRED_STAFF = [f"demo.{n}@{STAFF_DOMAIN}" for n in ("manager", "ops", "viewer", "recruiting", "locations")]
 STUDENT = f"demo.student@{DOMAIN}"
 
 
@@ -44,12 +42,12 @@ def _account(conn, email: str, name: str, role: str | None, by: int, hashed: str
     else:
         conn.execute(text("UPDATE user_accounts SET status = 'active', display_name = :n WHERE id = :u"),
                      {"u": uid, "n": name})
-    for code in ("user",) + ((role,) if role else ()):
-        conn.execute(text("""
-            INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
-            SELECT :u, :r, CASE WHEN :r = 'user' THEN NULL ELSE CAST(:by AS bigint) END
-             WHERE NOT EXISTS (SELECT 1 FROM user_roles WHERE user_account_id = :u AND role_code = :r AND revoked_at IS NULL)
-        """), {"u": uid, "r": code, "by": by})
+    # One role each: the staff role, or Student (given by the system, as for any customer).
+    conn.execute(text("""
+        INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
+        SELECT :u, :r, CASE WHEN :r = 'student' THEN NULL ELSE CAST(:by AS bigint) END
+         WHERE NOT EXISTS (SELECT 1 FROM user_roles WHERE user_account_id = :u AND role_code = :r AND revoked_at IS NULL)
+    """), {"u": uid, "r": role or "student", "by": by})
     if hashed:
         conn.execute(text("""
             INSERT INTO user_identities (user_account_id, provider, subject, password_hash, password_changed_at)
@@ -281,13 +279,13 @@ def remove(user_id: int) -> dict:
     why = refused()
     if why:
         raise TestDataError(why)
-    emails = [e for _, e, _, _ in STAFF] + [STUDENT]
+    emails = [e for _, e, _, _ in STAFF] + RETIRED_STAFF + [STUDENT]
     with db.transaction() as conn:
         ids = conn.execute(text("SELECT id FROM user_accounts WHERE email = ANY(:e)"), {"e": emails}).scalars().all()
         if ids:
             conn.execute(text("""UPDATE user_roles SET revoked_at = now(), revoked_by_user_id = :by
                                   WHERE user_account_id = ANY(:ids) AND revoked_at IS NULL
-                                    AND role_code NOT IN ('user', 'student')"""), {"ids": ids, "by": user_id})
+                                    AND role_code <> 'student'"""), {"ids": ids, "by": user_id})
             conn.execute(text("DELETE FROM user_identities WHERE user_account_id = ANY(:ids)"), {"ids": ids})
             conn.execute(text("UPDATE user_accounts SET status = 'deactivated' WHERE id = ANY(:ids)"), {"ids": ids})
         _audit(conn, "test_data.demo_remove", {"accounts": len(ids)})

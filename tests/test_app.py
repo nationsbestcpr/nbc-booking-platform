@@ -73,22 +73,22 @@ def test_forms_without_the_csrf_token_are_refused(client):
     assert res.status_code == 400
 
 
-def test_new_account_starts_as_a_regular_user_and_is_signed_in(client, post_form):
+def test_new_account_starts_as_a_student_and_is_signed_in(client, post_form):
     res = post_form("/create-account", {"first_name": "Casey", "last_name": "New", "email": unique_email(),
                                         "password": "long-enough-1", "intent": "student"})
     assert res.status_code == 302 and res.headers["Location"].endswith("/?welcome=1")
     html = client.get("/?welcome=1").get_data(as_text=True)
     assert "Welcome, Casey!" in html
-    assert 'class="role-badge ">User</span>' in html
-    assert "Pick a class below to book your first seat." in html
+    assert 'class="role-badge ">Student</span>' in html
+    assert "Pick a class below to book a seat." in html
 
 
 def test_signing_up_as_instructor_grants_nothing_yet(client, post_form):
     post_form("/create-account", {"first_name": "Terry", "last_name": "Teach", "email": unique_email(),
                                   "password": "long-enough-1", "intent": "instructor"})
     html = client.get("/").get_data(as_text=True)
-    assert ">User</span>" in html
-    assert "confirm your certification" in html
+    assert ">Account</span>" in html                                  # no role until an admin gives one
+    assert "confirm your certification" in html and "separate student account" in html
 
 
 def test_guest_who_booked_is_a_student_on_sign_up(client, post_form):
@@ -126,10 +126,11 @@ def test_short_password_is_explained(post_form):
 # --- Signing in: the role is worked out automatically -------------------------------
 
 @pytest.mark.parametrize("email, role", [
-    ("riley.brooks@example.test", "User"),
+    ("riley.brooks@example.test", "Student"),
+    ("jamie.ortiz@example.test", "Account"),
     ("alder1@example.test", "Student"),
     ("marcus.hale@example.test", "Instructor"),
-    ("cs@example.test", "Customer service"),
+    ("ops@example.test", "Customer service"),
     ("admin@example.test", "Superadmin"),
 ])
 def test_sign_in_detects_the_role(client, sign_in, email, role):

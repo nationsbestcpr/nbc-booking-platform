@@ -51,12 +51,18 @@ wsgi.py              entry point for flask / gunicorn
 One sign-in page for everyone; nobody picks a role. People sign in with
 **email and password**, **Google** or **Microsoft** (work, school or
 personal), whichever they like; the buttons show once their secrets are set
-(see Integrations below). Every new account is a regular **user**. Paying for
-a seat makes them a **student** automatically. Choosing "Instructor" at
-sign-up is recorded for the team to verify; the **instructor** and staff
-roles are only ever granted by an admin.
+(see Integrations below). Since 12/17 there are four roles and each account
+has one: **Superadmin**, **Customer service**, **Instructor** and **Student**.
+Every new customer account is a **student** from the start. Choosing
+"Instructor" at sign-up is recorded for the team to verify and gives no role;
+the **instructor** and staff roles are only ever granted by an admin, and
+giving one replaces the account's old role. An instructor or staff member who
+wants to take a class books it with a separate student account (another
+email): their own account can't book. Helper (co-) instructor is not an
+account role: it is set per class on the class's teaching assignment, so it
+lasts only for that class.
 
-**Staff land where their role works.** Customer service and managers open
+**Staff land where their role works.** Customer service opens
 the **booking console** (`/console`): search by name, email, phone or booking
 number, today's classes, what needs a look, and each booking's full page
 (seats, payments with a link to Stripe, refunds, moves, GHL, notes). Admins
@@ -64,11 +70,12 @@ keep the admin dashboard, with a link to the console. Which dashboard a role
 opens is `roles.dashboard_key` (`CONSOLE_DASHBOARDS` in `app/auth.py`), and
 every list only shows the cities the person's role covers.
 
-**Refunds.** From a booking, Refund: customer service asks, and the refund
-waits under Refunds → Waiting for a manager (and Refund approvals) until a
-manager approves or turns it down; managers' own refunds go straight
-through. Once Business settings → large refund threshold is set, refunds up
-to it skip the manager. Approved refunds go to the card through Stripe (the
+**Refunds.** From a booking, Refund. Since 12/17 Customer service holds
+`refund.approve_large`, so any customer service rep's refund goes straight
+through and they approve or turn down waiting ones (a role without that
+permission would still ask and wait under Refunds → Waiting for approval).
+Once Business settings → large refund threshold is set, refunds up to it never
+wait. Approved refunds go to the card through Stripe (the
 outbox, so an outage only delays them); a seat never gets back more than it
 paid. Logic in `app/refunds.py`.
 
@@ -80,14 +87,13 @@ Roles & permissions if that's ever needed.
 **View as and roles.** On Admin → Users, each row has **View as** and
 **Roles**; a user's page has both too. An admin can give or remove roles and
 press **View as** to use the app as that account, with its access (for
-example, ask for a refund as customer service, then approve it as a
-manager). Everything done meanwhile is logged as the admin "while viewing
+example, check what an instructor's portal shows). Everything done meanwhile is logged as the admin "while viewing
 as" that person; their password, profile and sign-in can't be changed. It
 ends by itself after an hour, can't be used on another admin, and its start
 and end are in the action log. Admins also have every booking console page
 in their own sidebar. It needs the `user.impersonate` permission (migration 0005),
-which only the admin role has. User and Student are kept by the system and
-can't be removed by hand.
+which only the admin role has. Student is given by the system and can't be
+given by hand.
 
 **Booking needs an account.** Pressing Book while signed out opens the
 sign-in page with the class shown beside it; signing in, or creating an
@@ -239,6 +245,12 @@ waiting, an open class with card, group and invoice bookings and a refund waitin
 later class to move to, a class running today (attendance) and a cancelled class to move. Attendees
 have `@example.test` addresses. "Load a fresh set" replaces them; "Remove" deletes them and every
 booking in them. From the Shell: `.venv/bin/python -m flask --app wsgi testdata load` (or `remove`).
+
+Since 12/17 nothing is loaded when the test site starts. The start script runs
+`testdata clear --once` instead: the first time, it removes every test set
+(demo sign-ins, practice bookings, double-booking practice, test classes, sample
+bids and test instructor accounts; `app/test_cleanup.py`), and after that it does
+nothing, so a set loaded by hand stays until someone removes it.
 
 ## Updating a Replit project from GitHub
 

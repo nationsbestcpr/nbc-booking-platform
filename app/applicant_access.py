@@ -38,7 +38,7 @@ def state(user) -> dict | None:
     if hasattr(g, "_applicant_state"):
         return g._applicant_state
     g._applicant_state = None
-    if any(r["code"] != "user" for r in user.roles):
+    if user.roles:
         return None                                   # a student, instructor or staff account: full access
     row = db.fetch_one("""
         SELECT

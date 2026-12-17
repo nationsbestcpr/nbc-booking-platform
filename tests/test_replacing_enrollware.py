@@ -128,7 +128,7 @@ def test_a_kit_asks_where_to_send_it_and_the_hub_marks_it_shipped(fake, on_sale,
     shipping = [a["shipping"] for r in regs for a in (r["addons"] or []) if a.get("shipping")
                 and a["shipping"]["shipment_id"] == sh["id"]]
     assert shipping and shipping[0]["tracking_number"].startswith("9400") and shipping[0]["address_line1"] == "200 Oak Ave"
-    assert api("POST", f"/shipments/{sh['id']}/shipped", key, who="ops@example.test",
+    assert api("POST", f"/shipments/{sh['id']}/shipped", key, who="viewer@example.test",
                json={"tracking_number": "x"}).status_code == 403
 
 
@@ -197,7 +197,7 @@ def test_checkout_saves_the_card_and_staff_charge_a_price_difference(fake, on_sa
     card = api("GET", f"/bookings/{reg['public_id']}/saved-card", key, who="cs@example.test").json["data"]
     assert card["card"]["last4"] == "4242" and card["can_pay"] == [{"order": diff, "what": "price_difference",
                                                                     "due_cents": 2000}]
-    assert api("POST", f"/bookings/{reg['public_id']}/charge-saved-card", key, who="ops@example.test",
+    assert api("POST", f"/bookings/{reg['public_id']}/charge-saved-card", key, who="viewer@example.test",
                json={}).status_code == 403
     res = api("POST", f"/bookings/{reg['public_id']}/charge-saved-card", key, who="cs@example.test", json={})
     assert res.status_code == 201, res.json

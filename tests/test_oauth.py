@@ -125,7 +125,7 @@ def test_google_makes_a_confirmed_account_and_returns_to_next(client, providers,
     assert res.status_code == 302 and res.headers["Location"] == "/my"
     a = account(app, email)
     assert a["ways"] == ["google"] and a["email_verified_at"] and a["display_name"] == "Gia Google"
-    assert a["roles"] == ["user"]                                  # never a role chosen at sign-in
+    assert a["roles"] == ["student"]                               # a customer; never a role chosen at sign-in
     assert "Gia" in text_of(client.get("/my"))
     method, url, data = providers["posted"][-1]
     assert method == "POST" and url == "https://oauth2.googleapis.com/token"

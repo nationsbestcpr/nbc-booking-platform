@@ -127,6 +127,7 @@ def home():
           FROM roles r
           LEFT JOIN user_roles ur ON ur.role_code = r.code AND ur.revoked_at IS NULL
           LEFT JOIN user_accounts a ON a.id = ur.user_account_id
+         WHERE NOT r.is_retired
          GROUP BY r.code ORDER BY r.sort_order
     """)
     stats = db.fetch_one("""
@@ -187,7 +188,7 @@ def users():
          ORDER BY a.display_name
          LIMIT 201
     """, q=q, role=role, status=status)
-    roles = db.fetch_all("SELECT code, name FROM roles ORDER BY sort_order")
+    roles = db.fetch_all("SELECT code, name FROM roles WHERE NOT is_retired ORDER BY sort_order")
     me = auth.current_user()
     for u in rows:     # same rules as start_view_as (which checks them again)
         u["can_view_as"] = ("user.impersonate" in me.permissions and u["id"] != me.id
@@ -202,7 +203,7 @@ def users_new():
     """Add a staff member or instructor: the account, and the role it needs. They sign in with Microsoft or
     Google using this email (nothing to send: the email is the invitation)."""
     roles = db.fetch_all("SELECT code, name, description, is_scopable, grants_all FROM roles "
-                         "WHERE NOT is_self_service ORDER BY sort_order")
+                         "WHERE NOT is_self_service AND NOT is_retired ORDER BY sort_order")
     cities = db.fetch_all("SELECT id, name, state_code FROM metros WHERE is_active ORDER BY name")
     form = {k: request.form.get(k, "").strip() for k in ("first_name", "last_name", "email", "role_code", "city_id")}
     error = None
@@ -227,8 +228,6 @@ def users_new():
                     uid = conn.execute(text("""
                         INSERT INTO user_accounts (email, display_name, status) VALUES (:e, :n, 'active') RETURNING id
                     """), {"e": email, "n": f"{form['first_name']} {form['last_name']}"}).scalar_one()
-                    conn.execute(text("INSERT INTO user_roles (user_account_id, role_code) VALUES (:u, 'user')"),
-                                 {"u": uid})
                     conn.execute(text("""
                         INSERT INTO user_roles (user_account_id, role_code, scope_metro_id, granted_by_user_id)
                         VALUES (:u, :r, :c, :by)
@@ -278,7 +277,7 @@ def users_detail(uid: int):
     held = {g["role_code"] for g in grants}
     grantable = [r for r in db.fetch_all("""
         SELECT code, name, description, is_scopable, grants_all FROM roles
-         WHERE NOT is_self_service ORDER BY sort_order
+         WHERE NOT is_self_service AND NOT is_retired ORDER BY sort_order
     """) if r["code"] not in held or r["is_scopable"]]
     cities = db.fetch_all("SELECT id, name, state_code FROM metros WHERE is_active ORDER BY name")
     history = db.fetch_all("""
@@ -396,7 +395,7 @@ def instructor_accounts_grant():
 @auth.permission_required("user.manage")
 def users_grant(uid: int):
     account = _load_account(uid)
-    role = db.fetch_one("SELECT code, name, is_scopable FROM roles WHERE code = :c",
+    role = db.fetch_one("SELECT code, name, is_scopable FROM roles WHERE code = :c AND NOT is_retired",
                         c=request.form.get("role_code", ""))
     city_id = request.form.get("city_id") or None
     if not role:
@@ -407,11 +406,17 @@ def users_grant(uid: int):
         return redirect(url_for("admin.users_detail", uid=uid))
     try:
         with db.transaction() as conn:
+            # One role per person: the database replaces any other role they hold (recorded here as well).
+            replaced = conn.execute(text("""
+                SELECT r.code, r.name FROM user_roles ur JOIN roles r ON r.code = ur.role_code
+                 WHERE ur.user_account_id = :uid AND ur.revoked_at IS NULL AND ur.role_code <> :role
+            """), {"uid": uid, "role": role["code"]}).mappings().all()
             gid = conn.execute(text("""
                 INSERT INTO user_roles (user_account_id, role_code, scope_metro_id, granted_by_user_id)
                 VALUES (:uid, :role, :city, :by) RETURNING id
             """), {"uid": uid, "role": role["code"], "city": city_id, "by": auth.current_user().id}).scalar_one()
             audit.record(conn, "user.role_grant", "user_account", uid,
+                         before={"roles": [r["code"] for r in replaced]} if replaced else None,
                          after={"role": role["code"], "city_id": city_id, "grant_id": gid})
             linked = instructor_accounts.link(conn, uid) if role["code"] == "instructor" else 0
             emailed = password_setup.queue(conn, uid) if role["code"] == "instructor" else False
@@ -421,7 +426,8 @@ def users_grant(uid: int):
             raise
         flash(message, "error")
         return redirect(url_for("admin.users_detail", uid=uid))
-    flash(f"{account['display_name']} now has the {role['name']} role." + (
+    flash(f"{account['display_name']} now has the {role['name']} role."
+          + (f" It replaces {', '.join(r['name'] for r in replaced)} (one role per person)." if replaced else "") + (
         " Their instructor record from Airtable is linked, so the portal shows their classes." if linked else
         " No instructor record in Airtable has this email yet; it links on the next sync once one does."
         if role["code"] == "instructor" else "")
@@ -533,7 +539,7 @@ def roles():
                  WHERE ur.role_code = r.code AND ur.revoked_at IS NULL AND a.status = 'active') AS holders,
                CASE WHEN r.grants_all THEN (SELECT count(*) FROM permissions)
                     ELSE (SELECT count(*) FROM role_permissions rp WHERE rp.role_code = r.code) END AS perms
-          FROM roles r ORDER BY r.sort_order
+          FROM roles r WHERE NOT r.is_retired ORDER BY r.sort_order
     """)
     return render_template("admin/roles.html", rows=rows, tabs=areas.tabs_for(auth.current_user()))
 
@@ -543,7 +549,7 @@ def roles():
 def roles_detail(code: str):
     user = auth.current_user()
     role = db.fetch_one("SELECT * FROM roles WHERE code = :c", c=code)
-    if not role:
+    if not role or role["is_retired"]:          # retired 12/17: nobody holds them and they grant nothing
         abort(404)
     perms = db.fetch_all("""
         SELECT p.code, p.area, p.description, p.own_records_only,

@@ -98,7 +98,7 @@ def test_an_instructor_who_already_signs_in_gets_no_link(app, client, sign_in, q
     with app.app_context(), db.transaction() as conn:
         uid = conn.execute(text("INSERT INTO user_accounts (email, display_name, status) VALUES (:e, 'Has Way', 'active') "
                                 "RETURNING id"), {"e": email}).scalar_one()
-        conn.execute(text("INSERT INTO user_roles (user_account_id, role_code) VALUES (:u, 'user')"), {"u": uid})
+        conn.execute(text("INSERT INTO user_roles (user_account_id, role_code) VALUES (:u, 'student')"), {"u": uid})
         conn.execute(text("""INSERT INTO user_identities (user_account_id, provider, subject)
                              VALUES (:u, 'google', :s)"""), {"u": uid, "s": re.sub(r"\W", "", email)})
     sign_in("admin@example.test")

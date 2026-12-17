@@ -50,7 +50,7 @@ def test_the_demo_student_has_bookings_and_the_student_role(demo_loaded, q):
     assert regs and {"confirmed"} <= {r["status"] for r in regs}, regs
     roles = q("""SELECT r.role_code FROM user_roles r JOIN user_accounts a ON a.id = r.user_account_id
                   WHERE a.email = :e AND r.revoked_at IS NULL""", e=demo.STUDENT)
-    assert {"user", "student"} <= {r["role_code"] for r in roles}
+    assert [r["role_code"] for r in roles] == ["student"]              # one role
 
 
 def test_demo_staff_sign_in_with_the_test_password(demo_loaded, client, sign_in):
@@ -79,7 +79,7 @@ def test_missing_pay_lines_are_added_later(app, demo_loaded, q):
 def test_the_test_data_page_lists_the_demo_sign_ins(demo_loaded, client, sign_in):
     sign_in("admin@example.test")
     page = client.get("/admin/test-data").get_data(as_text=True)
-    assert "Demo sign-ins" in page and f"demo.ops@{demo.STAFF_DOMAIN}" in page and demo.STUDENT in page
+    assert "Demo sign-ins" in page and f"demo.cs@{demo.STAFF_DOMAIN}" in page and demo.STUDENT in page
 
 
 def test_instructors_have_requests_for_the_ops_hub(demo_loaded, q, client, app):

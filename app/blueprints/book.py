@@ -17,6 +17,11 @@ to the class they picked. The order is saved to that account
 (orders.buyer_user_id), so it shows on their dashboard; the confirmation goes
 to the account's email. Only public class details are shown (never access
 codes or contacts).
+
+Only student accounts book. Each account has one role, so an instructor or
+staff member who wants to take a class books it with a separate student
+account (another email); an account still waiting for an admin to give it a
+role can't book either.
 """
 
 from __future__ import annotations
@@ -27,6 +32,20 @@ from .. import auth, booking_setup, db
 from ..integrations import checkout
 
 bp = Blueprint("book", __name__, url_prefix="/book")
+
+
+def _not_a_student(user):
+    """The page to show instead of booking, for a signed-in account that isn't a student account (None if it is)."""
+    if user is None or ("self.book" in user.permissions and not user.is_staff and not user.has_role("instructor")):
+        return None
+    if user.is_staff or user.has_role("instructor"):
+        message = ("Your account is for your work, so it can't book classes. To take a class yourself, sign out and "
+                   "book with a separate student account, using another email address.")
+    else:
+        message = ("Your account can't book classes yet. To take a class, sign out and book with a student "
+                   "account, using another email address.")
+    return render_template("errors/error.html", code=403, title="Use a student account to book",
+                           message=message), 403
 
 
 def _base_url() -> str:
@@ -89,6 +108,9 @@ def form(public_id: str):
     online = checkout.online_booking()
     if user is None and s["on_sale"] and s["seats_left"] > 0 and online:
         return _sign_in_first()                  # a full or closed class is shown to anyone
+    refused = _not_a_student(user)
+    if refused:
+        return refused
     seats = _seats_arg(request.args.get("seats"), s["seats_left"])
     return _render(s, seats=seats, form={}, buyer=_buyer(user) if user else {}, error=None,
                    product_id=request.args.get("product", type=int))
@@ -114,6 +136,9 @@ def submit(public_id: str):
     user = auth.current_user()
     if user is None:
         return _sign_in_first()
+    refused = _not_a_student(user)
+    if refused:
+        return refused
     f = request.form
     extras = _extras(s)
     seats = _seats_arg(f.get("seats"), checkout.MAX_SEATS_PER_ORDER)
@@ -196,6 +221,9 @@ def friend(public_id: str):
     user = auth.current_user()
     if user is None:
         return redirect(url_for("account.sign_in", next=request.full_path.rstrip("?")))
+    refused = _not_a_student(user)
+    if refused:
+        return refused
     order_id = request.values.get("order", "")
     parent = _parent_order(order_id, s)
     if parent is None:

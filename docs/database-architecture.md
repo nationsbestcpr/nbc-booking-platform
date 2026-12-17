@@ -73,7 +73,7 @@ the student area. Inside the admin area each tab needs its own permission.
     provider's own id. Emailed one-time links come later.
   - One person can have several sign-in methods.
 - **City-area limits.** A role grant can be limited to one city area
-  (`user_roles.scope_metro_id`), e.g. a manager for Houston only. A limited
+  (`user_roles.scope_metro_id`), e.g. customer service for Houston only. A limited
   grant never satisfies a check for another area or for all areas.
 - **Permissions** are named actions (`booking.transfer`,
   `refund.approve_large`, ...). `user_has_permission(user, permission,
@@ -102,18 +102,22 @@ the student area. Inside the admin area each tab needs its own permission.
   `role.manage` (added in migration 0003). The Admin role always has every
   permission, so it has nothing to tick.
 
+Since 12/17 (migration 0022) there are four roles, and an account holds one
+(trigger `user_roles_one_role` replaces the old role when a new one is given;
+roles marked `is_retired` can't be given and grant nothing). A helper
+(co-) instructor is not an account role: it is per class, as
+`assignments.role` = `co` or `certified_helper`.
+
 | Role | Dashboard for | Signs in with | Can do |
 |---|---|---|---|
-| Admin | Owner / system admin | Microsoft | Everything, including people, roles, settings and pay approval |
-| Manager | CS leads | Microsoft | Everything customer service can, plus large refunds, extra seats over the limit, private class details, attendance on any class, audit log, reports, resolving data problems, approving page wording |
-| Customer service | CS team | Microsoft | Find classes and students; phone and invoice bookings; transfer (single and whole class); cancel; refund within policy; edit details; notes; waiting lists; unsynced list |
-| Operations | Teaching operations | Microsoft | Post classes to instructors, approve who teaches, add/remove helpers, manage instructors, coverage board and alerts, private class details, export class lists, sync now, page wording, data problems, see all pay |
-| Helper instructor recruiting | Helper search team | Microsoft | Gets helper-demand alerts; sees classes, waiting lists, instructors, coverage |
-| Second-class approver | Location approvals | Microsoft | Gets second-class alerts; sees classes and waiting lists |
-| Viewer | Read-only overview | Microsoft | Sees classes, waiting lists, coverage, reports and system health |
-| Instructor | Teachers (lead or helper) | Email + password | Own classes only: request and release classes, class list and private details, check-in and marks, export class list, availability, certifications, pay |
-| Student | Customers who have booked (automatic) | Email + password | Their bookings, receipts and certificates; book more; manage their profile |
-| User | Every account (automatic) | Email + password | Book classes; manage their profile |
+| Superadmin (`admin`) | Owner / system admin | Microsoft | Everything, including people, roles, API keys, settings and pay approval |
+| Customer service | The office team | Microsoft | All office work: bookings, moves, cancellations, refunds of any size, extra seats, classes, instructors, bids, helpers, applications, pay, reports, page wording. Not people, roles, API keys, settings or system tools (Superadmin only) |
+| Instructor | Teachers (lead or helper) | Email + password | Own classes only: request and release classes, class list and private details, check-in and marks, export class list, availability, certifications, pay. Can't book: they use a separate student account |
+| Student | Customers | Email + password | Book classes; their bookings, receipts and certificates; manage their profile |
+
+Retired 12/17 (kept for history; their people moved to Customer service, or
+to Student for 'User'): Manager, Operations, Helper instructor recruiting,
+Second-class approver, Viewer, User.
 
 The full permission list (50) and the role grants are in `db/seed.sql`, so
 changing who can do what is a data change, not a code change.

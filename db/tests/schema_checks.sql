@@ -41,9 +41,18 @@ END $$;
 INSERT INTO user_accounts (email, display_name, status) VALUES
   ('cs@example.test', 'CS Agent', 'active'),
   ('mgr@example.test', 'Manager', 'active');
+-- A test-only role with the pre-0022 customer service permissions (within policy, no approvals), beside the real
+-- Customer service role, which has all office work since 0022.
+INSERT INTO roles (code, name, description, dashboard_key, sign_in_method, is_staff, is_scopable, sort_order)
+VALUES ('test_cs_limited', 'Limited CS (test)', 'test role', 'customer_service', 'microsoft', true, true, 31);
+INSERT INTO role_permissions (role_code, permission_code)
+SELECT 'test_cs_limited', unnest(ARRAY[
+  'class.view', 'student.view', 'student.edit', 'student.note',
+  'booking.create_phone', 'booking.create_invoice', 'booking.transfer', 'booking.transfer_bulk', 'booking.cancel',
+  'payment.view', 'refund.issue', 'waitlist.view', 'waitlist.manage', 'shipping.manage', 'payment.charge_saved_card']);
 INSERT INTO user_roles (user_account_id, role_code)
-SELECT id, 'customer_service' FROM user_accounts WHERE email = 'cs@example.test'
-UNION ALL SELECT id, 'manager' FROM user_accounts WHERE email = 'mgr@example.test';
+SELECT id, 'test_cs_limited' FROM user_accounts WHERE email = 'cs@example.test'
+UNION ALL SELECT id, 'customer_service' FROM user_accounts WHERE email = 'mgr@example.test';
 
 INSERT INTO metros (slug, name, state_code, market_code, time_zone, is_hub, booking_system, cutover_at)
 VALUES ('richmond-va', 'Richmond', 'VA', 'RVA', 'America/New_York', true, 'engine', now());
@@ -157,7 +166,7 @@ SELECT pg_temp.expect_error(format('UPDATE sessions SET capacity = 21 WHERE id =
 
 SELECT pg_temp.expect_error(format(
   $q$INSERT INTO seat_overrides (session_id, seats, reason, approved_by_user_id) VALUES (%s, 1, 'VIP', %s)$q$, s1, cs),
-  '42501', 'customer service cannot approve a capacity override') FROM ids;
+  '42501', 'a role without the permission cannot approve a capacity override') FROM ids;
 
 INSERT INTO seat_overrides (session_id, seats, reason, approved_by_user_id)
 SELECT s1, 1, 'Employer group of 8 needs one more', mgr FROM ids;
@@ -244,7 +253,7 @@ SELECT pg_temp.expect_error(format(
 SELECT pg_temp.expect_error(format(
   $q$INSERT INTO refunds (order_id, amount_cents, reason, requires_manager_approval, status, requested_by_user_id, approved_by_user_id)
      SELECT id, 10800, 'goodwill', true, 'approved', %s, %s FROM orders LIMIT 1$q$, cs, cs),
-  '42501', 'customer service cannot approve a large refund') FROM ids;
+  '42501', 'a role without the permission cannot approve a large refund') FROM ids;
 
 SELECT pg_temp.expect_error(format(
   $q$INSERT INTO refunds (order_id, amount_cents, reason, requires_manager_approval, status, requested_by_user_id)
@@ -360,7 +369,7 @@ INSERT INTO user_accounts (email, display_name, status) VALUES
   ('admin@example.test',   'Admin',           'active'),
   ('teach@example.test',   'Instructor',      'active');
 INSERT INTO user_roles (user_account_id, role_code, scope_metro_id)
-SELECT id, 'manager', (SELECT id FROM metros WHERE slug = 'houston-tx') FROM user_accounts WHERE email = 'hou-mgr@example.test'
+SELECT id, 'customer_service', (SELECT id FROM metros WHERE slug = 'houston-tx') FROM user_accounts WHERE email = 'hou-mgr@example.test'
 UNION ALL SELECT id, 'admin', NULL FROM user_accounts WHERE email = 'admin@example.test'
 UNION ALL SELECT id, 'instructor', NULL FROM user_accounts WHERE email = 'teach@example.test';
 
@@ -388,7 +397,7 @@ SELECT pg_temp.check(
 SELECT pg_temp.check(
   (SELECT count(*) FROM user_effective_permissions WHERE user_account_id = (SELECT mgr FROM ids))
   > (SELECT count(*) FROM user_effective_permissions WHERE user_account_id = (SELECT cs FROM ids)),
-  'manager includes everything customer service has, plus more');
+  'customer service (all office work) has more than the limited test role');
 
 UPDATE user_roles SET revoked_at = now(), revoked_by_user_id = (SELECT id FROM user_accounts WHERE email = 'admin@example.test')
 WHERE user_account_id = (SELECT cs FROM ids);
@@ -411,11 +420,11 @@ INSERT INTO user_accounts (email, display_name, status) VALUES
   ('admin2@example.test',  'Second Admin', 'active');
 SELECT pg_temp.expect_error(
   $q$INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
-     SELECT (SELECT id FROM user_accounts WHERE email = 'newhire@example.test'), 'viewer',
+     SELECT (SELECT id FROM user_accounts WHERE email = 'newhire@example.test'), 'customer_service',
             (SELECT id FROM user_accounts WHERE email = 'teach@example.test')$q$,
   '42501', 'someone without user.manage cannot grant a role');
 INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
-SELECT (SELECT id FROM user_accounts WHERE email = 'newhire@example.test'), 'viewer',
+SELECT (SELECT id FROM user_accounts WHERE email = 'newhire@example.test'), 'customer_service',
        (SELECT id FROM user_accounts WHERE email = 'admin@example.test');
 SELECT pg_temp.check(true, 'an admin can grant a staff role');
 SELECT pg_temp.expect_error(
@@ -429,9 +438,9 @@ INSERT INTO role_permissions VALUES ('people_admin', 'user.manage');
 INSERT INTO user_roles (user_account_id, role_code)
 SELECT id, 'people_admin' FROM user_accounts WHERE email = 'people@example.test';
 INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
-SELECT (SELECT id FROM user_accounts WHERE email = 'newhire@example.test'), 'operations',
+SELECT (SELECT id FROM user_accounts WHERE email = 'newhire@example.test'), 'instructor',
        (SELECT id FROM user_accounts WHERE email = 'people@example.test');
-SELECT pg_temp.check(true, 'anyone with user.manage can grant a staff role');
+SELECT pg_temp.check(true, 'anyone with user.manage can grant a role');
 SELECT pg_temp.expect_error(
   $q$INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
      SELECT (SELECT id FROM user_accounts WHERE email = 'newhire@example.test'), 'admin',
@@ -462,8 +471,8 @@ SELECT pg_temp.check(
 INSERT INTO user_accounts (email, display_name, status, signup_intent) VALUES
   ('student2b@example.test', 'Future Student', 'active', 'student'),
   ('wannabe@example.test',   'Says Instructor', 'active', 'instructor');
-INSERT INTO user_roles (user_account_id, role_code)
-SELECT id, 'user' FROM user_accounts WHERE email IN ('student2b@example.test', 'wannabe@example.test');
+-- Neither holds a role yet: a customer account is normally a student from the start (the app grants it), but an
+-- account with no role still becomes one when a seat is paid for.
 
 SELECT pg_temp.expect_error(
   $q$INSERT INTO user_identities (user_account_id, provider, subject)
@@ -486,7 +495,7 @@ INSERT INTO seat_holds (session_id, order_id, kind, quantity, expires_at)
 SELECT (SELECT id FROM sessions WHERE slug = 'hou-1'), (SELECT max(id) FROM orders), 'checkout', 1, now() + interval '15 min';
 SELECT pg_temp.check(
   NOT user_has_permission((SELECT id FROM user_accounts WHERE email = 'student2b@example.test'), 'self.bookings_view'),
-  'a regular user cannot see bookings before buying');
+  'an account with no role cannot see bookings before buying');
 INSERT INTO session_products (session_id, product_id, course_family_id, delivery_mode, price_cents)
 SELECT s.id, p.id, p.course_family_id, p.delivery_mode, p.base_price_cents
 FROM sessions s JOIN products p ON p.id = (SELECT ap FROM ids) WHERE s.slug = 'hou-1'
@@ -731,7 +740,7 @@ SELECT pg_temp.expect_error($q$INSERT INTO enrollware_import_rows (import_id, ro
 -- 0013: instructor bids.
 SELECT pg_temp.check((SELECT count(*) = 4 FROM app_settings WHERE key LIKE 'bids\_%'), 'the four bid settings exist');
 INSERT INTO user_accounts (email, display_name, status) VALUES ('ops@example.test', 'Operations', 'active');
-INSERT INTO user_roles (user_account_id, role_code) SELECT id, 'operations' FROM user_accounts WHERE email = 'ops@example.test';
+INSERT INTO user_roles (user_account_id, role_code) SELECT id, 'customer_service' FROM user_accounts WHERE email = 'ops@example.test';
 INSERT INTO metros (slug, name, state_code, market_code, time_zone, booking_system, cutover_at)
 VALUES ('dallas-tx', 'Dallas', 'TX', 'DFW', 'America/Chicago', 'engine', now());
 -- Two future FA classes in the small room on different days, and one at the same time as B1 in the big room.
@@ -834,9 +843,9 @@ SELECT pg_temp.check((SELECT count(*) = 4 FROM permissions WHERE code IN ('class
                                                                        'payment.charge_saved_card', 'pay.adjust')),
   'the four permissions for replacing Enrollware exist');
 SELECT pg_temp.check(user_has_permission((SELECT id FROM user_accounts WHERE email = 'ops@example.test'), 'pay.adjust')
-                     AND NOT EXISTS (SELECT 1 FROM role_permissions WHERE role_code = 'customer_service'
+                     AND NOT EXISTS (SELECT 1 FROM role_permissions WHERE role_code = 'test_cs_limited'
                                        AND permission_code = 'pay.adjust'),
-  'operations adds extra pay; customer service doesn''t');
+  'customer service (all office work) adds extra pay; the limited test role doesn''t');
 SELECT pg_temp.check(EXISTS (SELECT 1 FROM role_permissions WHERE role_code = 'customer_service'
                                AND permission_code = 'shipping.manage'),
   'customer service marks kits shipped');
@@ -885,9 +894,9 @@ SELECT pg_temp.expect_error($q$INSERT INTO vendor_application_documents (vendor_
                                SELECT id, 'resume', 'cv.pdf', 'application/pdf', 3, repeat('a', 64), 'abc'::bytea, 'passed' FROM va15$q$,
   '23514', 'a checked document records when it was checked');
 SELECT pg_temp.check(user_has_permission((SELECT id FROM user_accounts WHERE email = 'ops@example.test'), 'vendor_application.view')
-                     AND NOT EXISTS (SELECT 1 FROM role_permissions WHERE role_code = 'customer_service'
+                     AND NOT EXISTS (SELECT 1 FROM role_permissions WHERE role_code = 'test_cs_limited'
                                        AND permission_code = 'vendor_application.view'),
-  'operations sees vendor applications; customer service doesn''t');
+  'customer service (all office work) sees vendor applications; the limited test role doesn''t');
 
 -- 0016: vendor application review.
 SELECT pg_temp.check((SELECT count(*) = 11 AND bool_and(built_in) FROM vendor_application_statuses WHERE built_in),
@@ -1100,6 +1109,51 @@ SELECT pg_temp.expect_error($q$UPDATE class_offers o SET status = 'chosen', chos
                                  FROM class_offer_requests r, h21 WHERE o.session_id = it2 AND r.class_offer_id = o.id
                                   AND r.instructor_id = dee$q$,
   '23514', 'an instructor already chosen for another class at that time can''t be chosen (double booking)');
+
+-- 0022: four roles, one per account.
+SELECT pg_temp.check(
+  (SELECT array_agg(code ORDER BY code) FROM roles WHERE NOT is_retired AND code NOT LIKE 'test\_%' AND code <> 'people_admin')
+  = ARRAY['admin', 'customer_service', 'instructor', 'student'],
+  'only Superadmin, Customer service, Instructor and Student can be given');
+SELECT pg_temp.check(NOT EXISTS (SELECT 1 FROM role_permissions rp JOIN roles r ON r.code = rp.role_code WHERE r.is_retired),
+  'retired roles grant nothing');
+SELECT pg_temp.check(
+  (SELECT count(*) = 4 FROM role_permissions WHERE role_code = 'customer_service'
+     AND permission_code IN ('refund.approve_large', 'teaching.award', 'class.capacity_override', 'vendor_application.manage'))
+  AND NOT EXISTS (SELECT 1 FROM role_permissions WHERE role_code = 'customer_service'
+                   AND permission_code IN ('user.manage', 'api_key.manage', 'role.manage', 'settings.manage')),
+  'customer service does all office work; people, roles, keys and settings stay with the Superadmin');
+INSERT INTO user_accounts (email, display_name, status) VALUES
+  ('onerole@example.test', 'One Role', 'active'), ('newstaff@example.test', 'New Staff', 'active');
+SELECT pg_temp.expect_error(
+  $q$INSERT INTO user_roles (user_account_id, role_code)
+     SELECT id, 'manager' FROM user_accounts WHERE email = 'onerole@example.test'$q$,
+  '23514', 'a retired role cannot be given');
+INSERT INTO user_roles (user_account_id, role_code) SELECT id, 'student' FROM user_accounts WHERE email = 'onerole@example.test';
+INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
+SELECT (SELECT id FROM user_accounts WHERE email = 'onerole@example.test'), 'instructor',
+       (SELECT id FROM user_accounts WHERE email = 'admin2@example.test');
+SELECT pg_temp.check(
+  (SELECT array_agg(role_code) FROM user_roles
+    WHERE user_account_id = (SELECT id FROM user_accounts WHERE email = 'onerole@example.test') AND revoked_at IS NULL)
+  = ARRAY['instructor'],
+  'giving the instructor role replaces the student role');
+INSERT INTO user_roles (user_account_id, role_code) SELECT id, 'student' FROM user_accounts WHERE email = 'onerole@example.test';
+SELECT pg_temp.check(
+  (SELECT count(*) = 1 FROM user_roles
+    WHERE user_account_id = (SELECT id FROM user_accounts WHERE email = 'onerole@example.test') AND revoked_at IS NULL),
+  'an instructor never becomes a student too (they book with a separate account)');
+INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
+SELECT (SELECT id FROM user_accounts WHERE email = 'newstaff@example.test'), 'customer_service',
+       (SELECT id FROM user_accounts WHERE email = 'admin2@example.test');
+INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
+SELECT (SELECT id FROM user_accounts WHERE email = 'newstaff@example.test'), 'admin',
+       (SELECT id FROM user_accounts WHERE email = 'admin2@example.test');
+SELECT pg_temp.check(
+  (SELECT array_agg(role_code) FROM user_roles
+    WHERE user_account_id = (SELECT id FROM user_accounts WHERE email = 'newstaff@example.test') AND revoked_at IS NULL)
+  = ARRAY['admin'],
+  'a staff member holds one role: Superadmin replaces Customer service');
 
 \echo 'All schema checks passed.'
 ROLLBACK;

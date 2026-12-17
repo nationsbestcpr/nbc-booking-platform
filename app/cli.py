@@ -328,7 +328,6 @@ def ensure_superadmin() -> None:
                 INSERT INTO user_accounts (email, display_name, status, email_verified_at)
                 VALUES (:e, :n, 'active', now()) RETURNING id
             """), {"e": email, "n": name}).scalar_one()
-            conn.execute(text("INSERT INTO user_roles (user_account_id, role_code) VALUES (:uid, 'user')"), {"uid": uid})
             notes.append("created with the password in SUPERADMIN_PASSWORD")
         else:
             uid = account["id"]
@@ -495,10 +494,31 @@ def testdata_remove() -> None:
     click.echo(f"Removed {r['classes']} test classes ({r['how']}).")
 
 
+@testdata_cli.command("clear")
+@click.option("--once", is_flag=True, help="Do nothing if the full clean-up has run before (the test-site start).")
+def testdata_clear(once: bool) -> None:
+    """Remove every test data set: demo sign-ins, practice bookings, double-booking practice, test classes, sample
+    bids and test instructor accounts (app/test_cleanup.py). Test site only."""
+    from . import test_cleanup, testdata
+    if testdata.refused():
+        raise click.ClickException(testdata.refused())
+    if once and test_cleanup.already_done():
+        click.echo("Test data was already cleared; nothing to do.")
+        return
+    uid = testdata.default_admin()
+    if not uid:
+        raise click.ClickException("No active admin account to record the clean-up against.")
+    try:
+        r = test_cleanup.clear_all(uid)
+    except testdata.TestDataError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo("Cleared the test data: " + ", ".join(f"{v} {k.replace('_', ' ')}" for k, v in r.items()) + ".")
+
+
 @testdata_cli.command("instructors")
 def testdata_instructors() -> None:
     """Test instructor accounts: every active instructor, with a made-up .test address and the test password
-    (TEST_INSTRUCTOR_PASSWORD). Test site only; runs on every test-site start (scripts/replit-start.sh)."""
+    (TEST_INSTRUCTOR_PASSWORD). Test site only; not run on start since 12/14."""
     from . import testdata
     uid = testdata.default_admin()
     if not uid:

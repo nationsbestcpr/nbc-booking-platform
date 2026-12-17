@@ -87,15 +87,13 @@ step 30 $PY -m flask --app wsgi db label --auto || true
 say "checking the preset admin account"
 step 30 $PY -m flask --app wsgi users ensure-superadmin || fail "the preset admin account (see the message above)"
 
-# The test site only: practice students on the real schedule (app/practice.py), sample bids from the test instructor
-# accounts that already exist, and the demo sign-ins. Never live. No instructor accounts are made here any more
-# (12/14: the engine only reads the instructors from Airtable for now; app/testdata.py load_instructors).
+# The test site only: since 12/17 no test data is loaded on start (no practice bookings, sample bids or demo
+# sign-ins). Instead every test data set is removed once (app/test_cleanup.py); after that this does nothing, so a set
+# someone loads by hand from Superadmin > Test data stays until they remove it. Never live. In the background, so the
+# web server isn't kept waiting; its lines start with "[test data]" in the Logs tab.
 if [ "${APP_ENV:-local}" = "staging" ]; then
-  # Practice students on the real schedule, then the demo sign-ins (made-up .test addresses; loaded once, kept after
-  # that). In the background,
-  # so the web server isn't kept waiting the first time; its lines start with "[practice]" in the Logs tab.
-  say "test site: practice bookings (in the background)"
-  ( sleep 15; { timeout 1200 $PY -m flask --app wsgi testdata practice; timeout 600 $PY -m flask --app wsgi testdata bids; timeout 300 $PY -m flask --app wsgi testdata demo; } 2>&1 | sed 's/^/[practice] /' | tee -a "$LOG" ) &
+  say "test site: clearing the test data (once, in the background)"
+  ( sleep 15; timeout 1200 $PY -m flask --app wsgi testdata clear --once 2>&1 | sed 's/^/[test data] /' | tee -a "$LOG" ) &
 fi
 
 # The background worker (Airtable sync, lapsed holds, GHL/Stripe queue) runs

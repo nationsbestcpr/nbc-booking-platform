@@ -151,9 +151,9 @@ def test_nbc_chooses_a_lead_and_airtable_s_assignment_awards_the_class(app, clie
     assert [r["request_id"] for r in row["requests"]] == [r_priya, r_marcus]
     assert row["requests"][0]["facts"]["hub_member"] is True and row["requests"][0]["name"].startswith("Priya")
     assert api("GET", "/feeds/bids?status=nope", key, who="ops@example.test").status_code == 400
-    assert api("GET", "/feeds/bids", key, who="manager@example.test").status_code == 200   # managers see bids …
-    assert api("POST", f"/class-offers/{offer['id']}/choose", key, who="manager@example.test",
-               json={"request_id": r_priya}).status_code == 403                          # … but don't choose
+    assert api("GET", "/feeds/bids", key, who="manager@example.test").status_code == 200   # all customer service
+    assert api("POST", f"/class-offers/{offer['id']}/choose", key, who="cs@example.test",
+               json={"request_id": r_priya}).status_code == 403                          # a role without it can't
     assert api("GET", "/feeds/bids", key, who="cs@example.test").status_code == 403
 
     # Choosing: a request for another class is refused; the right one waits for Airtable.

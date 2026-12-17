@@ -45,7 +45,7 @@ their bytes, 10 MB a file; the equipment slot takes one photo only.
 row per file (`received`), in one transaction (`app/vendor_applications.py`),
 with a check job queued for each file and a one-time follow link. The files
 are kept in the database (bytea) until file storage is chosen. Staff with
-`vendor_application.view` (operations, manager, Superadmin) see them under
+`vendor_application.view` (Customer service, Superadmin) see them under
 **Recruiting → Vendor applications**; opening a document is logged.
 
 ## Automatic checks: Claude reads, code decides

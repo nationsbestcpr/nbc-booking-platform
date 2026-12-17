@@ -202,7 +202,6 @@ def test_the_superadmin_gives_the_instructor_role_and_the_record_links(client, s
     email = f"new.instructor.{tag}@example.test"
     uid = run("""INSERT INTO user_accounts (email, display_name, status, signup_intent)
                  VALUES (:e, 'New Instructor', 'active', 'instructor') RETURNING id""", e=email)[0]["id"]
-    run("INSERT INTO user_roles (user_account_id, role_code) VALUES (:u, 'user')", u=uid)
     iid = run("""INSERT INTO instructors (first_name, last_name, full_name, email) VALUES ('New', :l, :f, :e)
                  RETURNING id""", l=f"Instructor{tag}", f=f"New Instructor{tag}", e=email)[0]["id"]
     sign_in("admin@example.test")

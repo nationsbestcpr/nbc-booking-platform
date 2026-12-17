@@ -28,13 +28,15 @@
         <span class="role-badge {{ 'red' if current_user.is_staff else '' }}">{{ current_user.main_role.name }}</span></h2>
       <p class="muted small">
         {% if current_user.is_staff %}
-          These are the classes customers see. <a href="{{ url_for('me.dashboard') }}">Open your dashboard</a> for users, roles and integrations.
+          These are the classes customers see (to take one yourself, book with a separate student account). <a href="{{ url_for('me.dashboard') }}">Open your dashboard</a> for users, roles and integrations.
         {% elif current_user.area == 'instructor' %}
-          These are the classes on sale. <a href="{{ url_for('me.dashboard') }}">Open your dashboard</a> for the classes you teach.
-        {% elif role == 'student' %}
+          These are the classes on sale (to take one yourself, book with a separate student account). <a href="{{ url_for('me.dashboard') }}">Open your dashboard</a> for the classes you teach.
+        {% elif role == 'student' and my_classes %}
           Your upcoming classes are below. Book another anytime.
+        {% elif role == 'student' %}
+          Pick a class below to book a seat.
         {% elif current_user.signup_intent == 'instructor' %}
-          Thanks for signing up as an instructor. Our team will confirm your certification before your instructor account opens. Meanwhile, you can book any class.
+          Thanks for signing up as an instructor. Our team will confirm your certification before your instructor account opens. To take a class yourself, book with a separate student account (another email).
         {% else %}
           Pick a class below to book your first seat.
         {% endif %}

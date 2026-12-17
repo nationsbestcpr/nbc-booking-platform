@@ -280,7 +280,7 @@ def test_an_instructor_account_links_when_airtable_has_its_email(base, run_sync,
     with app.app_context(), db.transaction() as conn:
         uid = conn.execute(sql("INSERT INTO user_accounts (email, display_name, status) VALUES (:e, 'Mo', 'active') "
                                "RETURNING id"), {"e": email}).scalar_one()
-        conn.execute(sql("INSERT INTO user_roles (user_account_id, role_code) VALUES (:u, 'user'), (:u, 'instructor')"),
+        conn.execute(sql("INSERT INTO user_roles (user_account_id, role_code) VALUES (:u, 'instructor')"),
                      {"u": uid})
     stats = run_sync()
     assert stats["instructor_accounts_linked"] >= 1

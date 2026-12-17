@@ -93,7 +93,7 @@ def test_signed_out_people_are_sent_to_sign_in(client):
     ("manager@example.test", ["/console", "/console/approvals"], ["/admin/integrations", "/admin/users"]),
     ("ops@example.test", ["/console"], ["/admin/integrations", "/admin/users/new"]),
     ("viewer@example.test", ["/console"], ["/admin/integrations", "/admin/api-keys"]),
-    ("admin@example.test", ["/admin", "/admin/users", "/admin/users/new", "/admin/roles", "/admin/roles/viewer",
+    ("admin@example.test", ["/admin", "/admin/users", "/admin/users/new", "/admin/roles", "/admin/roles/customer_service",
                             "/admin/api-keys", "/admin/integrations"], []),
 ])
 def test_each_page_needs_its_permission(client, sign_in, email, allowed, refused):
@@ -253,21 +253,22 @@ def test_admin_actions_need_the_csrf_token(client, new_account, sign_in):
 
 def test_admin_changes_a_roles_permissions(client, sign_in, post_form, post_action, query):
     sign_in("admin@example.test")
+    assert client.get("/admin/roles/viewer").status_code == 404     # retired 12/17
     before = sorted(r["permission_code"] for r in query(
-        "SELECT permission_code FROM role_permissions WHERE role_code = 'viewer'"))
+        "SELECT permission_code FROM role_permissions WHERE role_code = 'test_look_only'"))
     try:
-        res = post_form("/admin/roles/viewer", {"permissions": before + ["audit.view"]}, follow_redirects=True)
+        res = post_form("/admin/roles/test_look_only", {"permissions": before + ["audit.view"]}, follow_redirects=True)
         assert "1 added, 0 removed" in text_of(res)
         assert "audit.view" in {r["permission_code"] for r in query(
-            "SELECT permission_code FROM role_permissions WHERE role_code = 'viewer'")}
+            "SELECT permission_code FROM role_permissions WHERE role_code = 'test_look_only'")}
         sign_in("viewer@example.test")
         res = client.get("/admin/log")             # the new permission works at once
-        assert res.status_code == 200 and "Changed the Viewer role" in text_of(res)
+        assert res.status_code == 200 and "Changed the Look only (test) role" in text_of(res)
     finally:
         sign_in("admin@example.test")
-        post_form("/admin/roles/viewer", {"permissions": before})
+        post_form("/admin/roles/test_look_only", {"permissions": before})
     assert sorted(r["permission_code"] for r in query(
-        "SELECT permission_code FROM role_permissions WHERE role_code = 'viewer'")) == before
+        "SELECT permission_code FROM role_permissions WHERE role_code = 'test_look_only'")) == before
     assert query("SELECT count(*) AS n FROM audit_log WHERE action = 'role.permissions_change'")[0]["n"] >= 2
 
 
@@ -280,7 +281,7 @@ def test_the_admin_role_always_has_everything(client, sign_in, post_form, post_a
 
 def test_unknown_permissions_are_refused(sign_in, post_form, post_action):
     sign_in("admin@example.test")
-    assert post_form("/admin/roles/viewer", {"permissions": ["made.up"]}).status_code == 400
+    assert post_form("/admin/roles/test_look_only", {"permissions": ["made.up"]}).status_code == 400
 
 
 # --- Admin: integrations ---------------------------------------------------------------

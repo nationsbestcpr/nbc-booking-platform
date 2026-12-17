@@ -248,9 +248,9 @@ def _sign_in(who: Identity) -> tuple[int, str | None]:
                     INSERT INTO user_accounts (email, display_name, status, email_verified_at)
                     VALUES (:e, :n, 'active', now()) RETURNING id
                 """), {"e": who.email, "n": display}).scalar_one()
-                conn.execute(text("INSERT INTO user_roles (user_account_id, role_code) VALUES (:u, 'user')"),
+                # A new account from a sign-in button is a customer: a student from the start.
+                conn.execute(text("INSERT INTO user_roles (user_account_id, role_code) VALUES (:u, 'student')"),
                              {"u": user_id})
-                conn.execute(text("SELECT grant_student_role_if_booked(:u)"), {"u": user_id})
             conn.execute(text("""
                 INSERT INTO user_identities (user_account_id, provider, subject, tenant_id, first_used_at, last_used_at)
                 VALUES (:u, :p, :s, CAST(:t AS uuid), now(), now())

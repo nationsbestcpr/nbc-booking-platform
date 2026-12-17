@@ -168,7 +168,8 @@ FROM course_families cf WHERE cf.id = s.course_family_id AND cf.code = 'BLS' AND
 INSERT INTO class_offers (session_id, role, rate_cents)
 SELECT id, 'lead', 0 FROM sessions WHERE slug IN ('2027-01-23-our-lady-of-lourdes', '2027-02-06-our-lady-of-lourdes');
 
--- Staff accounts, one per role, plus one person with two roles -----------------
+-- Staff accounts: Superadmin and Customer service are the two staff roles (12/17). The other demo staff
+-- accounts kept their emails and hold Customer service, which now has all office work.
 INSERT INTO user_accounts (email, display_name, status) VALUES
   ('admin@example.test',     'Demo Admin',                  'active'),
   ('manager@example.test',   'Demo Manager',                'active'),
@@ -177,24 +178,23 @@ INSERT INTO user_accounts (email, display_name, status) VALUES
   ('recruiting@example.test','Demo Helper Recruiting',      'active'),
   ('approver@example.test',  'Demo Second-Class Approver',  'active'),
   ('viewer@example.test',    'Demo Viewer',                 'active'),
-  ('opslead@example.test',   'Demo Ops Lead (two roles)',   'active');
+  ('opslead@example.test',   'Demo Ops Lead',               'active');
 INSERT INTO user_roles (user_account_id, role_code)
 SELECT a.id, v.role FROM user_accounts a, (VALUES
-  ('admin@example.test', 'admin'), ('manager@example.test', 'manager'), ('cs@example.test', 'customer_service'),
-  ('ops@example.test', 'operations'), ('recruiting@example.test', 'helper_recruiting'),
-  ('approver@example.test', 'location_approver'), ('viewer@example.test', 'viewer'),
-  ('opslead@example.test', 'manager'), ('opslead@example.test', 'operations')
+  ('admin@example.test', 'admin'), ('manager@example.test', 'customer_service'), ('cs@example.test', 'customer_service'),
+  ('ops@example.test', 'customer_service'), ('recruiting@example.test', 'customer_service'),
+  ('approver@example.test', 'customer_service'), ('viewer@example.test', 'customer_service'),
+  ('opslead@example.test', 'customer_service')
 ) AS v(email, role) WHERE a.email = v.email;
 
--- Customers: a regular user, one who signed up as an instructor (still a
--- regular user until verified), and a student who booked as a guest first.
+-- Customers: two students (one booked as a guest first), and one who signed up
+-- as an instructor (no role until an admin verifies them and makes them one).
 INSERT INTO user_accounts (email, display_name, status, signup_intent) VALUES
   ('riley.brooks@example.test', 'Riley Brooks', 'active', 'student'),
   ('jamie.ortiz@example.test',  'Jamie Ortiz',  'active', 'instructor'),
   ('alder1@example.test',       'Alex Alder',   'active', 'student');
 INSERT INTO user_roles (user_account_id, role_code)
-SELECT id, 'user' FROM user_accounts WHERE email IN ('riley.brooks@example.test', 'jamie.ortiz@example.test', 'alder1@example.test');
-SELECT grant_student_role_if_booked(id) FROM user_accounts WHERE email = 'alder1@example.test';
+SELECT id, 'student' FROM user_accounts WHERE email IN ('riley.brooks@example.test', 'alder1@example.test');
 
 -- Everyone signs in with email + "demo-password" (local only).
 INSERT INTO user_identities (user_account_id, provider, subject, password_hash, password_changed_at)

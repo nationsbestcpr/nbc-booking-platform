@@ -640,7 +640,7 @@ def _mark_intent(conn, user_id: int) -> None:
     conn.execute(text("""
         UPDATE user_accounts SET signup_intent = 'instructor' WHERE id = :u AND signup_intent IS DISTINCT FROM 'instructor'
           AND NOT EXISTS (SELECT 1 FROM user_roles WHERE user_account_id = :u AND revoked_at IS NULL
-                          AND role_code NOT IN ('user', 'student'))
+                          AND role_code <> 'student')
     """), {"u": user_id})
 
 

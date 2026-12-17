@@ -34,9 +34,9 @@ Content-Type: application/json            (POST)
 ```
 
 - The call runs **as the staff member** in `X-Acting-User`: their roles and
-  cities, limited to what the key may do. A customer-service person can ask
-  for a large refund but only a manager can approve it, exactly as in the
-  database rules.
+  cities, limited to what the key may do. The database checks every rule
+  (for example only someone with `refund.approve_large` approves a large
+  refund; since 12/17 Customer service has it).
 - Every change goes in the action log under that person, marked
   `via_api: "<key name>"`.
 - Bodies and answers are JSON. Money is **integer cents**. Times are ISO 8601
@@ -92,9 +92,9 @@ must have it.
 | Method | Path | Needs | What it does |
 |---|---|---|---|
 | GET | `/api/v1/bookings/<seat>/refund-preview` | refund.issue | What can still be refunded, the reasons, the manager threshold |
-| POST | `/api/v1/bookings/<seat>/refunds` | refund.issue | `{"amount_cents", "reason", "note"}`. Over the threshold it waits for a manager (`status: "requested"`), otherwise it goes to Stripe |
+| POST | `/api/v1/bookings/<seat>/refunds` | refund.issue | `{"amount_cents", "reason", "note"}`. Over the threshold, from someone without `refund.approve_large`, it waits for approval (`status: "requested"`), otherwise it goes to Stripe |
 | GET | `/api/v1/refunds` | refund.issue or refund.approve_large | `status` = waiting, sending, done, problems or all; `q`. Includes `counts` for every status |
-| POST | `/api/v1/refunds/<id>/approve` | refund.approve_large | A manager for that city approves; it goes to Stripe |
+| POST | `/api/v1/refunds/<id>/approve` | refund.approve_large | Someone with the permission for that city (Customer service, Superadmin) approves; it goes to Stripe |
 | POST | `/api/v1/refunds/<id>/turn-down` | refund.approve_large | `{"why": "…"}` |
 
 ### Waiting lists

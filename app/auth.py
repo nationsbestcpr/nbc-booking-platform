@@ -3,11 +3,15 @@
 There is one sign-in for everyone. Nobody picks a role: after sign-in the
 account's roles (user_roles) decide what the person sees.
 
-  * New accounts get the 'user' role.
-  * Paying for a seat adds 'student' (a database trigger does it; guests who
-    booked before creating an account are recognised at sign-up).
+  * Each account has one role at most: Superadmin ('admin'), Customer service,
+    Instructor or Student. The database replaces the old role when a new one is
+    given (trigger user_roles_one_role), and retired roles can't be given.
+  * A customer account is a Student from the start. Paying for a seat also makes
+    an account with no role a student (a database trigger), never an instructor
+    or staff account: they book with a separate student account (another email).
   * 'instructor' and staff roles are granted by an admin only. Choosing
-    "I'm an instructor" at sign-up is recorded (signup_intent) but grants nothing.
+    "I'm an instructor" at sign-up is recorded (signup_intent) but grants nothing:
+    the account has no role until an admin gives one.
 
 Passwords are stored only as salted scrypt hashes (werkzeug). Google and
 Microsoft sign-in are in app/oauth.py.
@@ -61,7 +65,7 @@ class CurrentUser:
     @property
     def main_role(self) -> dict:
         """The role that shapes what they see first (lowest sort_order)."""
-        return self.roles[0] if self.roles else {"code": "user", "name": "User", "is_staff": False}
+        return self.roles[0] if self.roles else {"code": "user", "name": "Account", "is_staff": False}
 
     @property
     def is_staff(self) -> bool:
@@ -182,9 +186,11 @@ def create_account(*, first_name: str, last_name: str, email: str, password: str
                 INSERT INTO user_identities (user_account_id, provider, subject, password_hash, password_changed_at)
                 VALUES (:uid, 'password', :email, :hash, now())
             """), {"uid": uid, "email": email, "hash": generate_password_hash(password)})
-            conn.execute(text("INSERT INTO user_roles (user_account_id, role_code) VALUES (:uid, 'user')"), {"uid": uid})
-            # Booked before as a guest? Then they are already a student.
-            conn.execute(text("SELECT grant_student_role_if_booked(:uid)"), {"uid": uid})
+            # One role per account. A customer is a student from the start; someone who signed up to teach gets no
+            # role until an admin makes them an instructor (they book their own classes with a separate account).
+            if intent == "student":
+                conn.execute(text("INSERT INTO user_roles (user_account_id, role_code) VALUES (:uid, 'student')"),
+                             {"uid": uid})
     except IntegrityError as exc:
         if "user_accounts_email_key" in str(exc.orig) or "user_identities_provider_subject_key" in str(exc.orig):
             raise SignUpError("email", "There's already an account with this email. Sign in instead.") from None

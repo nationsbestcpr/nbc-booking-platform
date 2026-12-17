@@ -8,7 +8,7 @@ their queries (picture, roster, refund_rows).
 Originally: the desk for customer service and managers.
 
 Same sign-in page as everyone. Accounts whose roles open the console
-(roles.dashboard_key 'customer_service' or 'manager') land here after signing
+(roles.dashboard_key 'customer_service'; since 12/17 the Customer service role) land here after signing
 in; admins reach it from the admin sidebar. What each person sees is set by
 permissions (db/seed.sql), and every list only shows classes in the cities
 their role covers (user_has_permission(..., metro_id) in SQL).
