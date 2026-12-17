@@ -6,7 +6,7 @@ instructor portal and the student portal (with booking and checkout).
 
 | Platform | Direction |
 |---|---|
-| NBC Ops Hub | Both ways, through this API. The Ops Hub keeps no copy of booking data. |
+| NBC Ops Hub | Both ways. Every change goes through this API; since 12/18 reads may also come straight from Postgres with a read-only login (see below). The Ops Hub keeps no copy of booking data. |
 | GHL | One way, engine → GHL, for messaging only. No instructor data. |
 | Airtable | Read only, Airtable → engine (the sync). Nothing is written back for now. Instructor data (the Instructors table, Master Locations' and Class Schedule's instructor fields, Instructor Recruiting Needs) is synced in full since migration 0011. |
 
@@ -24,6 +24,22 @@ always current), and `GET /api/v1` answers without a key.
    engine with the right role: **Superadmin → Add a person** (they sign in
    with Microsoft or Google using that email, if they ever sign in here at
    all).
+
+### Reading straight from Postgres (12/18)
+
+For heavy reads the Ops Hub may use a read-only Postgres login instead of the API:
+
+1. Make a long password in Keeper and put it in the booking engine's Replit Secrets (the published app's
+   secrets) as `OPSHUB_DB_READER_PASSWORD`. Optional: `OPSHUB_DB_READER_USER` (default `opshub_reader`).
+2. Republish. On start, `flask --app wsgi db reader` creates the login or updates its password and grants it
+   `SELECT` on every table, except password, key and token hashes, sign-in cookies and one-time links, OAuth tokens
+   and uploaded files (W-9s, insurance, background checks). It is read-only at the database level, with a 60-second
+   statement limit and at most 10 connections.
+3. Share the connection details (host and database name from the engine's `DATABASE_URL`, the user, the password)
+   through Keeper only. To stop it: remove the secret and run `flask --app wsgi db reader --off`.
+
+Changes never go this way: moves, cancels, refunds and assignments go through the API, so the engine's checks and
+the action log apply.
 
 ## Every call
 

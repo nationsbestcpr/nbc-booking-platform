@@ -78,6 +78,11 @@ say "checking the database has every table and column (putting back anything mis
 step 60 $PY -m flask --app wsgi db repair || say "WARNING: some parts couldn't be put back (listed above); tell the developer"
 step 60 $PY -m flask --app wsgi db verify --record >/dev/null 2>&1 || true   # result on the Integrations page
 
+# The Ops Hub's read-only Postgres login, from the OPSHUB_DB_READER_PASSWORD secret (does nothing when it isn't
+# set). Re-run on every start so tables added by new migrations become readable too; secrets and uploaded files never
+# are (app/db_reader.py).
+step 60 $PY -m flask --app wsgi db reader || say "WARNING: the Ops Hub's read-only login couldn't be set up (see above)"
+
 # A test-site database still carrying the seed's "local" label is labelled
 # staging, so /healthz reports ok (never changes staging <-> production).
 step 30 $PY -m flask --app wsgi db label --auto || true

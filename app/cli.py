@@ -15,6 +15,7 @@
     flask --app wsgi sync ghl-stages     # load the GHL pipeline's stage ids
     flask --app wsgi sync ghl-create-fields [--dry-run]   # create the GHL custom fields the engine fills
     flask --app wsgi db label            # mark this database as belonging to this APP_ENV
+    flask --app wsgi db reader [--off]   # the Ops Hub's read-only Postgres login (OPSHUB_DB_READER_PASSWORD)
 """
 
 from __future__ import annotations
@@ -164,6 +165,25 @@ def repair() -> None:
     if after:
         click.echo("Still missing (needs the developer): " + ", ".join(after))
         raise SystemExit(1)
+
+
+@db_cli.command("reader")
+@click.option("--off", is_flag=True, help="Stop the login signing in (after removing the secret).")
+def reader(off: bool) -> None:
+    """The Ops Hub's read-only Postgres login (app/db_reader.py). Does nothing without OPSHUB_DB_READER_PASSWORD."""
+    from . import db_reader
+    try:
+        if off:
+            click.echo("The read-only login is switched off." if db_reader.off() else "There's no read-only login.")
+            return
+        r = db_reader.ensure()
+    except db_reader.ReaderError as exc:
+        raise click.ClickException(str(exc)) from exc
+    if not r["done"]:
+        click.echo(f"No read-only login: {r['reason']}.")
+        return
+    click.echo(f"Read-only login {r['role']} on {r['database']}: {r['tables']} tables in full, "
+               f"{len(r['some_columns'])} without their secret columns, {len(r['hidden'])} hidden.")
 
 
 @db_cli.command("label")
