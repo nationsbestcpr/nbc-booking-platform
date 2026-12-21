@@ -150,6 +150,57 @@
 </section>
 {% endif %}
 
+{% if not refused %}
+<section class="panel" aria-labelledby="wl-title">
+  <h2 id="wl-title">Waiting list</h2>
+  <p class="muted small">Two full practice classes about three weeks out, to see the waiting list's rules: class
+    <strong>W</strong> is at a co-instructor location (room for 8, one instructor's max 4) and has a waiting list with
+    saved cards; class <strong>N</strong> is at a one-instructor location, so it has no waiting list. Everyone has a
+    made-up @students.example.test address: no card is charged and nothing is sent. Making a new set removes the old one.</p>
+  <form method="post" action="{{ url_for('admin.test_data_post') }}" class="toolbar">{{ csrf_input() }}
+    <input type="hidden" name="do" value="waitlist_practice">
+    <button class="pill red" type="submit">{{ 'Make a new set' if waitlist_set else 'Make the waiting-list set' }} <span class="arrow" aria-hidden="true">→</span></button>
+  </form>
+  {% if waitlist_set %}
+  <div class="scroll-x"><table class="table">
+    <thead><tr><th>Class</th><th>When and where</th><th>Seats</th><th>Waiting list</th><th>Open</th></tr></thead>
+    <tbody>{% for c in waitlist_set.classes %}
+      <tr><td><strong>{{ c.key }}</strong></td>
+        <td class="small num">{{ class_date(c.starts_at, c.time_zone) }}<br><span class="muted">{{ c.course_name }} · {{ c.site_name }}</span></td>
+        <td class="small num">{{ c.sold_seats }} of {{ c.seat_limit }} sold</td>
+        <td class="small">{% if c.location_type == 'co_instructor' %}Co-instructor location: up to {{ c.waitlist_limit }} may wait{% else %}One-instructor location: no waiting list{% endif %}</td>
+        <td class="small"><a href="{{ url_for('book.form', public_id=c.public_id) }}">Class page</a> ·
+          <a href="{{ url_for('console.class_page', public_id=c.public_id) }}">Class list</a></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <h3>Class W's waiting list</h3>
+  <div class="scroll-x"><table class="table">
+    <thead><tr><th>Place</th><th>Who</th><th>Card</th><th>Now</th><th>Their page</th></tr></thead>
+    <tbody>{% for w in waitlist_set.places %}{% set st = {'waiting': ('wait', 'Waiting'), 'offered': ('ok', 'Getting a seat'), 'converted': ('ok', 'Booked: card charged'), 'card_declined': ('bad', 'Card refused: keeps the place'), 'left': ('off', 'Left the list'), 'skipped': ('bad', 'Skipped')}.get(w.status, ('off', w.status)) %}
+      <tr><td class="num">{{ w.position or '—' }}</td>
+        <td class="small">{{ w.people or (w.first_name ~ ' ' ~ w.last_name) }}{% if w.party_size > 1 %} <span class="muted">(group of {{ w.party_size }})</span>{% endif %}</td>
+        <td class="small">{% if w.saved_card_last4 %}Test card ending {{ w.saved_card_last4 }}{% else %}—{% endif %}</td>
+        <td class="small"><span class="status {{ st[0] }}">{{ st[1] }}</span>{% if w.card_problem %}<br><span class="muted">{{ w.card_problem }}</span>{% endif %}</td>
+        <td class="small"><a href="{{ url_for('waiting.place_page', public_id=w.public_id) }}">Open</a></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <p class="small">Free a seat in class W, as if a student cancelled: the next person who fits is charged (test card, no money) and booked at once. Press it twice to see the group of 2 wait for two seats.</p>
+  <div class="toolbar">
+    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}
+      <input type="hidden" name="do" value="waitlist_practice_free">
+      <button class="btn-small" type="submit">Free a seat in class W</button></form>
+    {% for what, label in [('join_one_instructor', 'Try to join class N'), ('join_same_course', 'Try to join W with an email that already has the course')] %}
+    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}
+      <input type="hidden" name="do" value="waitlist_practice_try"><input type="hidden" name="what" value="{{ what }}">
+      <button class="btn-small" type="submit">{{ label }}</button></form>
+    {% endfor %}
+    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="waitlist_practice_remove">
+      <button class="btn-small plain" type="submit">Remove the set</button></form>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
 {% if classes %}
 <section class="panel" aria-labelledby="list-title">
   <h2 id="list-title">What to try in each</h2>

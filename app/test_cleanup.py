@@ -7,7 +7,7 @@ The test site used to reload practice bookings, sample bids and the demo sign-in
     notices and availability changes the demo made for test instructors;
   * the practice students, bookings, payments, refunds, disputes, kits and extra pay (app/practice.py), which
     includes the demo student's bookings and the practice students on the demo instructor's classes;
-  * the double-booking practice set (app/double_booking_practice.py);
+  * the double-booking practice set (app/double_booking_practice.py) and the waiting-list one (app/waitlist_practice.py);
   * the test classes and everything booked in them (app/testdata.py);
   * the sample requests for open classes from test instructors, with the helper classes they won and the lead
     choices waiting for Airtable (the classes go back to open);
@@ -114,12 +114,13 @@ def clear_all(user_id: int) -> dict:
     why = refused()
     if why:
         raise TestDataError(why)
-    from . import demo, double_booking_practice, practice, testdata
+    from . import demo, double_booking_practice, practice, testdata, waitlist_practice
     result = {
         "demo_accounts": demo.remove(user_id)["accounts"],
         "demo_requests": remove_demo_requests(user_id),
         "practice_seats": practice.remove(user_id).get("seats") or 0,
         "double_booking_classes": double_booking_practice.remove(user_id),
+        "waitlist_practice_classes": waitlist_practice.remove(user_id),
         "bids": remove_bids(user_id)["requests"],          # before the classes: requests point at their offers
         "test_classes": testdata.remove(user_id)["classes"],
         "instructor_accounts": testdata.remove_instructors(user_id)["accounts"],

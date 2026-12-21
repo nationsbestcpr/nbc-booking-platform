@@ -111,7 +111,7 @@ BEGIN
   ELSE
     NEW.location_type := 'one_instructor';
     NEW.capacity_basis := 'one_instructor';
-    NEW.waitlist_limit := NEW.one_instructor_max;
+    NEW.waitlist_limit := 0;
   END IF;
   RETURN NEW;
 END $$;
@@ -611,3 +611,109 @@ END $$;
 UPDATE roles SET is_retired = true
  WHERE code IN ('manager', 'operations', 'helper_recruiting', 'location_approver', 'viewer', 'user') AND NOT is_retired
    AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'user_roles_one_role');
+
+-- 0023: the waiting list with a saved card. Columns, checks and indexes the publish step could drop.
+UPDATE sessions SET waitlist_limit = 0 WHERE location_type = 'one_instructor' AND waitlist_limit <> 0;
+ALTER TABLE waitlist_entries ADD COLUMN IF NOT EXISTS buyer_user_id bigint REFERENCES user_accounts (id);
+ALTER TABLE waitlist_entries ADD COLUMN IF NOT EXISTS stripe_customer_id text;
+ALTER TABLE waitlist_entries ADD COLUMN IF NOT EXISTS saved_payment_method_id text;
+ALTER TABLE waitlist_entries ADD COLUMN IF NOT EXISTS saved_card_brand text;
+ALTER TABLE waitlist_entries ADD COLUMN IF NOT EXISTS saved_card_last4 text;
+ALTER TABLE waitlist_entries ADD COLUMN IF NOT EXISTS card_saved_at timestamptz;
+ALTER TABLE waitlist_entries ADD COLUMN IF NOT EXISTS card_livemode boolean;
+ALTER TABLE waitlist_entries ADD COLUMN IF NOT EXISTS setup_checkout_session_id text UNIQUE;
+ALTER TABLE waitlist_entries ADD COLUMN IF NOT EXISTS card_problem text;
+ALTER TABLE waitlist_offers ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'pay_link';
+ALTER TABLE waitlist_offers ADD COLUMN IF NOT EXISTS failure_reason text;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'waitlist_entries_status_check'
+                    AND pg_get_constraintdef(oid) LIKE '%card_declined%') THEN
+    ALTER TABLE waitlist_entries DROP CONSTRAINT IF EXISTS waitlist_entries_status_check;
+    ALTER TABLE waitlist_entries ADD CONSTRAINT waitlist_entries_status_check CHECK (status IN (
+      'card_pending', 'waiting', 'offered', 'offer_expired', 'card_declined', 'converted', 'removed', 'left',
+      'skipped', 'card_abandoned', 'closed_no_seat'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'waitlist_offers_status_check'
+                    AND pg_get_constraintdef(oid) LIKE '%declined%') THEN
+    ALTER TABLE waitlist_offers DROP CONSTRAINT IF EXISTS waitlist_offers_status_check;
+    ALTER TABLE waitlist_offers ADD CONSTRAINT waitlist_offers_status_check
+      CHECK (status IN ('queued', 'sent', 'accepted', 'expired', 'withdrawn', 'declined'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'waitlist_offers_kind_check') THEN
+    ALTER TABLE waitlist_offers ADD CONSTRAINT waitlist_offers_kind_check CHECK (kind IN ('pay_link', 'auto_charge'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'waitlist_entries_one_live'
+                    AND indexdef LIKE '%card_declined%') THEN
+    DROP INDEX IF EXISTS waitlist_entries_one_live;
+    CREATE UNIQUE INDEX waitlist_entries_one_live ON waitlist_entries (session_id, email)
+      WHERE status IN ('card_pending', 'waiting', 'offered', 'offer_expired', 'card_declined');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_views WHERE viewname = 'waitlist_queue' AND definition LIKE '%card_declined%') THEN
+    DROP VIEW IF EXISTS waitlist_queue;
+    CREATE VIEW waitlist_queue AS
+    SELECT e.*, row_number() OVER (PARTITION BY e.session_id ORDER BY e.joined_at, e.id) AS position
+      FROM waitlist_entries e
+     WHERE e.status IN ('waiting', 'offered', 'offer_expired', 'card_declined');
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS waitlist_entries_card_pending_idx ON waitlist_entries (status_changed_at)
+  WHERE status = 'card_pending';
+CREATE OR REPLACE FUNCTION trg_waitlist_limit() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE v_limit integer; v_waiting integer;
+BEGIN
+  SELECT waitlist_limit INTO v_limit FROM sessions WHERE id = NEW.session_id FOR NO KEY UPDATE;
+  SELECT COALESCE(sum(party_size), 0) INTO v_waiting FROM waitlist_entries
+   WHERE session_id = NEW.session_id AND status IN ('card_pending', 'waiting', 'offered');
+  IF v_waiting > v_limit THEN
+    RAISE EXCEPTION 'waitlist for session % is full (% waiting, limit %)', NEW.session_id, v_waiting, v_limit
+      USING ERRCODE = 'check_violation', HINT = 'nbc_waitlist_full';
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS waitlist_entries_limit ON waitlist_entries;
+CREATE CONSTRAINT TRIGGER waitlist_entries_limit
+  AFTER INSERT OR UPDATE OF status, party_size, session_id ON waitlist_entries
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW WHEN (NEW.status IN ('card_pending', 'waiting', 'offered'))
+  EXECUTE FUNCTION trg_waitlist_limit();
+CREATE TABLE IF NOT EXISTS waitlist_entry_people (
+  id                 bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  waitlist_entry_id  bigint NOT NULL REFERENCES waitlist_entries (id) ON DELETE CASCADE,
+  position           smallint NOT NULL CHECK (position BETWEEN 1 AND 12),
+  first_name         text NOT NULL,
+  last_name          text NOT NULL,
+  email              citext NOT NULL,
+  phone_e164         text CHECK (phone_e164 ~ '^\+[1-9][0-9]{7,14}$'),
+  created_at         timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (waitlist_entry_id, position),
+  UNIQUE (waitlist_entry_id, email)
+);
+CREATE OR REPLACE FUNCTION trg_waitlist_person_same_course() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE v_months integer; v_family smallint; v_starts timestamptz; v_clash timestamptz; v_course text;
+BEGIN
+  SELECT (value #>> '{}')::integer INTO v_months FROM app_settings WHERE key = 'same_course_block_months';
+  IF COALESCE(v_months, 0) <= 0 THEN
+    RETURN NEW;
+  END IF;
+  SELECT s.course_family_id, s.starts_at, cf.name INTO v_family, v_starts, v_course
+    FROM waitlist_entries w JOIN sessions s ON s.id = w.session_id JOIN course_families cf ON cf.id = s.course_family_id
+   WHERE w.id = NEW.waitlist_entry_id;
+  SELECT s.starts_at INTO v_clash
+    FROM registrations r JOIN sessions s ON s.id = r.session_id
+   WHERE r.attendee_email = NEW.email AND s.course_family_id = v_family
+     AND s.starts_at > v_starts - make_interval(months => v_months)
+     AND s.starts_at < v_starts + make_interval(months => v_months)
+     AND (r.status IN ('awaiting_payment', 'confirmed', 'completed', 'displaced')
+          OR (r.status = 'pending' AND EXISTS (SELECT 1 FROM seat_holds h WHERE h.id = r.seat_hold_id
+                                                 AND h.status = 'active' AND h.expires_at > now())))
+   ORDER BY s.starts_at LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'same course within % months: % already has % on %', v_months, NEW.email, v_course,
+      to_char(v_clash, 'YYYY-MM-DD') USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS waitlist_entry_people_same_course ON waitlist_entry_people;
+CREATE TRIGGER waitlist_entry_people_same_course BEFORE INSERT OR UPDATE OF email ON waitlist_entry_people
+  FOR EACH ROW EXECUTE FUNCTION trg_waitlist_person_same_course();

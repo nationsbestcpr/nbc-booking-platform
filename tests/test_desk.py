@@ -1,6 +1,5 @@
-"""Desk actions (hub 9b), attendance (9d) and the customer waiting list (9c), on the test site
-without Stripe: moving and cancelling seats, phone and invoice bookings, marking Complete / No show,
-and a full class's waiting list from joining to paying for an offered seat.
+"""Desk actions (hub 9b) and attendance (9d), on the test site without Stripe: moving and cancelling seats,
+phone and invoice bookings, and marking Complete / No show (the waiting list's tests are in tests/test_waitlist.py).
 
 Each test makes its own small class in Richmond (and its own seats), so the demo classes other
 tests count on are left as they were.
@@ -16,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import text
 
-from app import db, waitlist
+from app import db
 from tests.conftest import csrf_from
 
 
@@ -51,7 +50,8 @@ def leave_the_demo_as_found(app):
     yield
     with app.app_context(), db.transaction() as conn:
         conn.execute(text("""UPDATE waitlist_entries SET status = 'removed', status_changed_at = now()
-                              WHERE joined_at >= :t AND status IN ('waiting', 'offered', 'offer_expired')"""),
+                              WHERE joined_at >= :t
+                                AND status IN ('card_pending', 'waiting', 'offered', 'offer_expired', 'card_declined')"""),
                      {"t": started})
         conn.execute(text("""UPDATE seat_holds SET status = 'released', released_at = now(), release_reason = 'test'
                               WHERE created_at >= :t AND status = 'active'"""), {"t": started})
@@ -406,175 +406,3 @@ def test_attendance_opens_on_class_day(client, sign_in, run, q):
     mark(client, later, seat, "complete", base="/console/classes")
     assert "Attendance opens on class day" in text_of(client.get(page))
     assert q("SELECT status FROM registrations WHERE id = :r", r=seat["id"])[0]["status"] == "confirmed"
-
-
-# --- The waiting list ----------------------------------------------------------------------
-
-def join(client, s, pid, *, party=1, email=None, phone="(804) 555-0177"):
-    email = email or f"wait-{uuid.uuid4().hex[:8]}@example.test"
-    res = post(client, "/sign-in", f"/waitlist/join/{s['public_id']}",
-               {"wl_first": "Wren", "wl_last": "Waiting", "wl_email": email, "wl_phone": phone,
-                "wl_product": str(pid), "wl_party": str(party), "wl_sms": "yes"})
-    return res, email
-
-
-@pytest.fixture()
-def full_class(run, q):
-    """A full one-instructor class of 2 (so up to 2 people may wait), and its seats."""
-    s = new_class(run, seats=2)
-    s["seats"] = [paid_seat(run, q, s["id"]), paid_seat(run, q, s["id"])]
-    s["pid"] = product(q, s["id"], "Adult only")["id"]
-    return s
-
-
-def tick(app, *, now_is_open: bool = True):
-    """One worker pass, with offers due now (the 8 AM – 6 PM window is tested on its own)."""
-    with app.app_context():
-        waitlist.offer_free_seats()
-        if now_is_open:
-            with db.transaction() as conn:
-                conn.execute(text("UPDATE waitlist_offers SET send_after = now() WHERE status = 'queued'"))
-        return waitlist.tick()
-
-
-def test_join_a_full_class_waiting_list(client, run, q, full_class):
-    s = full_class
-    page = text_of(client.get(f"/book/{s['public_id']}"))
-    assert "Join the waiting list" in page and "2 hours" in page
-    res, email = join(client, s, s["pid"])
-    assert res.status_code == 303
-    joined = text_of(client.get(res.headers["Location"]))
-    assert "on the List" in joined and "You have 2 hours to pay" in joined
-    e = q("SELECT * FROM waitlist_entries WHERE email = :e", e=email)[0]
-    assert (e["status"], e["party_size"], e["phone_e164"]) == ("waiting", 1, "+18045550177")
-    assert q("SELECT granted, kind FROM consent_records WHERE waitlist_entry_id = :w", w=e["id"])[0] == \
-        {"granted": True, "kind": "sms"}
-    assert jobs(q, "sync_waitlist_entry", e["id"])
-    res, _ = join(client, s, s["pid"], email=email)
-    assert res.status_code == 400 and "already on the waiting list" in text_of(res)
-    res, _ = join(client, s, s["pid"], party=2)
-    assert res.status_code == 400 and "room for 1 more person" in text_of(res)
-
-
-def test_open_seats_cant_be_waited_for(client, run, q):
-    s = new_class(run, seats=2)
-    res, _ = join(client, s, product(q, s["id"], "Adult only")["id"])
-    assert res.status_code == 400 and "book one now instead" in text_of(res)
-
-
-def test_a_freed_seat_is_offered_held_and_paid_for(app, client, sign_in, run, q, full_class):
-    s = full_class
-    _, email = join(client, s, s["pid"])
-    entry = q("SELECT id FROM waitlist_entries WHERE email = :e", e=email)[0]["id"]
-    run("UPDATE waitlist_entries SET ghl_opportunity_id = :o WHERE id = :e", o=f"opp-{entry}", e=entry)
-    sign_in("cs@example.test")
-    booking = f"/console/bookings/{s['seats'][0]['public_id']}"
-    post(client, f"{booking}/cancel", f"{booking}/cancel", {"reason": "customer_request", "refund": "0",
-                                                            "confirm": "yes"})
-    # The freed seat is held for the person waiting, not put back on public sale.
-    offer = q("SELECT * FROM waitlist_offers WHERE waitlist_entry_id = :e", e=entry)[0]
-    assert offer["status"] == "queued" and offer["trigger"] == "seat_freed"
-    assert q("SELECT seats_left FROM session_availability WHERE session_id = :s", s=s["id"])[0]["seats_left"] == 0
-    run("UPDATE waitlist_offers SET send_after = now() WHERE id = :o", o=offer["id"])
-    with app.app_context():
-        assert waitlist.dispatch() == 1
-    offer = q("SELECT * FROM waitlist_offers WHERE id = :o", o=offer["id"])[0]
-    assert offer["status"] == "sent" and offer["expires_at"] - offer["sent_at"] <= timedelta(hours=2, seconds=5)
-    notice = jobs(q, "waitlist_notice", entry)[0]["payload"]
-    assert notice["kind"] == "offer" and notice["url"].endswith(f"/waitlist/offer/{offer['public_id']}")
-    # The person signs in (or makes an account) and takes the seat (test site: no payment).
-    with client.session_transaction() as sess:
-        sess.clear()
-    page = f"/waitlist/offer/{offer['public_id']}"
-    assert "Your seat is held" in text_of(client.get(page))
-    assert post(client, page, page, {}).headers["Location"].startswith("/sign-in")
-    client.post("/create-account", data={"csrf_token": csrf_from(client, "/create-account"), "first_name": "Wren",
-                                         "last_name": "Waiting", "email": email, "password": "long-enough-1",
-                                         "intent": "student"})
-    res = post(client, page, page, {"buyer_first": "Wren", "buyer_last": "Waiting"})
-    assert res.status_code == 303 and "/book/done?order=" in res.headers["Location"]
-    reg = q("SELECT status, ghl_opportunity_id, waitlist_entry_id FROM registrations WHERE attendee_email = :e", e=email)[0]
-    assert reg == {"status": "confirmed", "ghl_opportunity_id": f"opp-{entry}", "waitlist_entry_id": entry}
-    assert q("SELECT status FROM waitlist_entries WHERE id = :e", e=entry)[0]["status"] == "converted"
-    assert q("SELECT status FROM waitlist_offers WHERE id = :o", o=offer["id"])[0]["status"] == "accepted"
-    assert "You're booked" in text_of(client.get(page))
-
-
-def test_an_unpaid_offer_expires_keeps_the_place_and_staff_can_offer_again(app, client, sign_in, run, q, full_class):
-    s = full_class
-    _, first = join(client, s, s["pid"])
-    _, second = join(client, s, s["pid"])
-    e1, e2 = (q("SELECT id FROM waitlist_entries WHERE email = :e", e=e)[0]["id"] for e in (first, second))
-    run("UPDATE registrations SET status = 'cancelled', cancelled_at = now(), cancel_reason_code = 'admin' "
-        "WHERE id = :r", r=s["seats"][0]["id"])
-    tick(app)
-    o1 = q("SELECT id, status FROM waitlist_offers WHERE waitlist_entry_id = :e", e=e1)[0]
-    assert o1["status"] == "sent" and not q("SELECT 1 FROM waitlist_offers WHERE waitlist_entry_id = :e", e=e2)
-    # Two hours pass with no payment.
-    run("UPDATE waitlist_offers SET expires_at = now() - interval '1 minute' WHERE id = :o", o=o1["id"])
-    run("UPDATE seat_holds SET expires_at = now() - interval '1 minute' "
-        "WHERE id = (SELECT seat_hold_id FROM waitlist_offers WHERE id = :o)", o=o1["id"])
-    tick(app)
-    assert q("SELECT status FROM waitlist_offers WHERE id = :o", o=o1["id"])[0]["status"] == "expired"
-    assert q("SELECT status FROM waitlist_entries WHERE id = :e", e=e1)[0]["status"] == "offer_expired"
-    assert [j["payload"]["kind"] for j in jobs(q, "waitlist_notice", e1)] == ["offer", "expired"]
-    assert q("SELECT status FROM waitlist_offers WHERE waitlist_entry_id = :e", e=e2)[0]["status"] == "sent"
-    # The next person doesn't pay either; nobody is re-offered automatically.
-    run("UPDATE waitlist_offers SET expires_at = now() - interval '1 minute' WHERE waitlist_entry_id = :e", e=e2)
-    run("UPDATE seat_holds SET expires_at = now() - interval '1 minute' WHERE id = "
-        "(SELECT seat_hold_id FROM waitlist_offers WHERE waitlist_entry_id = :e)", e=e2)
-    tick(app)
-    assert len(q("SELECT 1 FROM waitlist_offers WHERE waitlist_entry_id = :e", e=e1)) == 1
-    # Staff offer it again by hand.
-    sign_in("cs@example.test")
-    page = f"/console/classes/{s['public_id']}"
-    assert "Wren Waiting" in text_of(client.get(page))
-    post(client, page, f"/console/waitlist/{e1}/reoffer", {})
-    offers = q("SELECT status, trigger FROM waitlist_offers WHERE waitlist_entry_id = :e ORDER BY id", e=e1)
-    assert offers[-1]["trigger"] == "manual" and len(offers) == 2
-    post(client, page, f"/console/waitlist/{e2}/remove", {"why": "Booked another date"})
-    assert q("SELECT status FROM waitlist_entries WHERE id = :e", e=e2)[0]["status"] == "removed"
-
-
-def test_a_group_is_offered_only_when_it_fits(app, client, run, q):
-    s = new_class(run, seats=3)
-    seats = [paid_seat(run, q, s["id"]) for _ in range(3)]
-    pid = product(q, s["id"], "Adult only")["id"]
-    _, group = join(client, s, pid, party=2)
-    run("UPDATE registrations SET status = 'cancelled', cancelled_at = now(), cancel_reason_code = 'admin' "
-        "WHERE id = :r", r=seats[0]["id"])
-    tick(app)
-    entry = q("SELECT id, status FROM waitlist_entries WHERE email = :e", e=group)[0]
-    assert entry["status"] == "waiting"                                          # 1 seat free, 2 people
-    run("UPDATE registrations SET status = 'cancelled', cancelled_at = now(), cancel_reason_code = 'admin' "
-        "WHERE id = :r", r=seats[1]["id"])
-    tick(app)
-    assert q("SELECT seats FROM waitlist_offers WHERE waitlist_entry_id = :e", e=entry["id"])[0]["seats"] == 2
-
-
-def test_offers_wait_for_the_daytime_window_and_lists_close_at_the_cut_off(app):
-    with app.app_context():
-        with db.engine().connect() as conn:
-            cfg = waitlist._settings(conn)
-    tz = "America/New_York"
-    night = datetime(2027, 3, 3, 23, 30, tzinfo=timezone.utc)          # 6:30 PM in Richmond
-    assert waitlist.send_time(night, tz, cfg) == datetime(2027, 3, 4, 13, 0, tzinfo=timezone.utc)   # 8 AM next day
-    noon = datetime(2027, 3, 3, 17, 0, tzinfo=timezone.utc)
-    assert waitlist.send_time(noon, tz, cfg) == noon
-    sat = datetime(2027, 3, 6, 14, 0, tzinfo=timezone.utc)             # Saturday 9 AM class
-    assert waitlist.cutoff(sat, tz, "one_instructor", cfg) == sat - timedelta(hours=24)
-    assert waitlist.cutoff(sat, tz, "co_instructor", cfg) == datetime(2027, 3, 5, 13, 0, tzinfo=timezone.utc)
-    for day in (7, 8):                                                  # Sunday and Monday classes
-        start = datetime(2027, 3, day, 14, 0, tzinfo=timezone.utc)
-        assert waitlist.cutoff(start, tz, "co_instructor", cfg) == datetime(2027, 3, 6, 13, 0, tzinfo=timezone.utc)
-
-
-def test_past_the_cut_off_everyone_waiting_hears_no_seat_opened(app, client, run, q, full_class):
-    s = full_class
-    _, email = join(client, s, s["pid"])
-    entry = q("SELECT id FROM waitlist_entries WHERE email = :e", e=email)[0]["id"]
-    run("UPDATE sessions SET starts_at = now() + interval '20 hours', ends_at = now() + interval '24 hours' "
-        "WHERE id = :s", s=s["id"])
-    tick(app)
-    assert q("SELECT status FROM waitlist_entries WHERE id = :e", e=entry)[0]["status"] == "closed_no_seat"
-    assert jobs(q, "waitlist_notice", entry)[0]["payload"]["kind"] == "no_seat"

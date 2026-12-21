@@ -57,7 +57,7 @@
     {% if waiting %}
     <ul class="list">{% for w in waiting %}
       <li><span><span class="num">{{ w.position }}.</span> {{ w.first_name }} {{ w.last_name }}{% if w.party_size > 1 %} <span class="small muted">(party of {{ w.party_size }})</span>{% endif %}</span>
-        <span class="status {{ {'waiting': 'wait', 'offered': 'ok', 'offer_expired': 'off'}.get(w.status, 'off') }}">{{ {'waiting': 'Waiting', 'offered': 'Seat offered', 'offer_expired': 'Offer expired'}.get(w.status, w.status) }}</span></li>
+        <span class="status {{ {'waiting': 'wait', 'offered': 'ok', 'offer_expired': 'off', 'card_declined': 'bad'}.get(w.status, 'off') }}">{{ {'waiting': 'Waiting', 'offered': 'Getting a seat', 'offer_expired': 'Offer expired', 'card_declined': 'Card refused'}.get(w.status, w.status) }}</span></li>
     {% endfor %}</ul>
     <p class="small"><a href="{{ url_for('admin.waitlists') }}">Manage waiting lists →</a></p>
     {% else %}

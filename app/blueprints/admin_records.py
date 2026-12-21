@@ -41,6 +41,8 @@ REG_STATUS = {
 WAIT_STATUS = {
     "waiting": ("wait", "Waiting"), "offered": ("ok", "Seat offered"), "offer_expired": ("bad", "Offer expired"),
     "converted": ("ok", "Booked"), "removed": ("off", "Removed"), "closed_no_seat": ("off", "No seat opened"),
+    "card_pending": ("off", "Saving a card"), "card_declined": ("bad", "Card refused"), "left": ("off", "Left the list"),
+    "skipped": ("bad", "Skipped: already has the course"), "card_abandoned": ("off", "Card never saved"),
 }
 
 
@@ -181,7 +183,7 @@ def waitlists():
     user = auth.current_user()
     f = {k: request.args.get(k, "") for k in ("city", "status")}
     rows = db.fetch_all("""
-        SELECT w.id, w.first_name, w.last_name, w.email, w.party_size, w.status, w.joined_at,
+        SELECT w.id, w.first_name, w.last_name, w.email, w.party_size, w.status, w.joined_at, w.saved_card_last4,
                q.position, s.id AS session_id, s.public_id AS session_public_id, s.starts_at, s.time_zone,
                cf.name AS course_name, si.name AS site_name, m.name AS city_name, av.seats_left
           FROM waitlist_entries w

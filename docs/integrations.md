@@ -80,8 +80,10 @@ uses another name.
 | Booked-for-you note to the booker (optional) | Contact tag added: `nbc-booker` | "Your team is booked" template |
 | Payment link | Contact tag added: `nbc-send-payment-link` | Email and SMS with `{{contact.nbc_payment_link}}` and `{{contact.nbc_payment_amount}}` |
 | Class changed | Contact tag added: `nbc-class-moved` | New date, time and place (opportunity fields `course_date`, `course_location`) |
-| Joined the waiting list | Contact tag added: `nbc-waitlist` | "You're on the list": 2 hours to pay if a seat opens, offers 8 AM – 6 PM class time |
-| Seat offer | Contact tag added: `nbc-waitlist-offer` | Email and SMS: pay by `{{contact.nbc_offer_expires}}` at `{{contact.nbc_offer_link}}` |
+| Joined the waiting list (card saved) | Contact tag added: `nbc-waitlist` | "You're on the list": if a seat opens 24+ hours before class we charge your card and book it; leave or change the card at `{{contact.nbc_waitlist_link}}` |
+| Enrolled from the waiting list | Contact tag added: `nbc-waitlist-enrolled` (and the booking's own confirmation) | "A seat opened: we charged your card and you're booked" |
+| Card refused | Contact tag added: `nbc-waitlist-card-declined` | "Your card was refused, the seat went to the next person; save another card to keep your place" at `{{contact.nbc_waitlist_link}}` |
+| Seat offer (places without a saved card) | Contact tag added: `nbc-waitlist-offer` | Email and SMS: pay by `{{contact.nbc_offer_expires}}` at `{{contact.nbc_offer_link}}` |
 | Offer expired | Contact tag added: `nbc-offer-expired` | "The time ran out; you're still on the list" |
 | No seat opened | Contact tag added: `nbc-waitlist-no-seat` | "No seat opened; here are other dates" |
 | Cancellation | Opportunity stage changed to Cancelled | Cancellation note (refund, if any, comes from Stripe) |

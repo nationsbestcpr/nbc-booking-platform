@@ -627,11 +627,14 @@ def refund_turn_down(refund_id: int):
 @bp.get("/waitlists")
 @needs("waitlist.view")
 def waitlists():
-    """Waiting lists of upcoming classes (filters: city, status, class)."""
+    """Waiting lists of upcoming classes (filters: city, status, class). card_saved: the card is charged and the
+    seat given automatically when one opens 24+ hours before class; without one, the place gets a pay link."""
     user = auth.current_user()
     a = request.args
     rows = db.fetch_all("""
         SELECT w.id, w.first_name, w.last_name, w.email, w.phone_e164, w.party_size, w.status, w.joined_at,
+               w.card_saved_at IS NOT NULL AS card_saved, w.saved_card_brand AS card_brand,
+               w.saved_card_last4 AS card_last4, w.card_problem,
                q.position, s.public_id AS class, s.starts_at, s.time_zone, cf.name AS course_name,
                si.name AS site_name, m.slug AS city, av.seats_left,
                user_has_permission(:uid, 'student.view', s.metro_id) AS contacts

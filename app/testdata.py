@@ -15,6 +15,8 @@ messages, book or join a waiting list with your own email.
 
 from __future__ import annotations
 
+import itertools
+
 import re
 import uuid
 from dataclasses import dataclass
@@ -120,7 +122,7 @@ def load(user_id: int) -> dict:
     with db.transaction() as conn:
         removed = _remove(conn)
         t = _template(conn)
-        people = iter(PEOPLE)
+        people = itertools.cycle(PEOPLE)       # names repeat once used up; emails stay unique
         made = _Maker(conn, t, user_id, people)
         made.build()
         _audit(conn, "test_data.load", {"city": t["city_name"], "site": t["site_name"],
@@ -172,7 +174,7 @@ def _template(conn: Connection) -> dict:
           JOIN sites si ON si.id = s.site_id
           JOIN course_families cf ON cf.id = s.course_family_id
          WHERE m.booking_system = 'engine' AND s.status = 'scheduled' AND s.slug NOT LIKE :p
-           AND s.slug NOT LIKE 'nbc-dbl-%'
+           AND s.slug NOT LIKE 'nbc-dbl-%' AND s.slug NOT LIKE 'nbc-wl-%'
            AND s.room_id IS NOT NULL
            AND EXISTS (SELECT 1 FROM session_products sp WHERE sp.session_id = s.id AND sp.is_offered)
          ORDER BY (SELECT count(*) FROM session_products sp WHERE sp.session_id = s.id AND sp.is_offered) >= 2 DESC,
@@ -205,8 +207,9 @@ class _Maker:
 
     # -- the set --
     def build(self) -> None:
-        full = self._class("full-waiting", self.today + timedelta(days=8), seats=4)
-        self._seats(full, 4)
+        # Waiting lists exist only where a co-instructor is possible (0023): a room bigger than one instructor's max.
+        full = self._class("full-waiting", self.today + timedelta(days=8), seats=8, one_max=4)
+        self._seats(full, 8)
         self._wait(full, party=1, minutes_ago=90)
         self._wait(full, party=2, minutes_ago=45)
 
@@ -397,16 +400,24 @@ class _Maker:
         """), {"o": order, "r": registration_id, "u": self.user_id})
 
     def _wait(self, s: dict, *, party: int, minutes_ago: int) -> None:
+        """Someone on the list with a saved test card (no money moves for test addresses), and their group."""
         from .integrations.checkout import _person
         first, last, email = self._person()
         pid = _person(self.conn, first, last, email, "+15555550101")
-        self.conn.execute(text("""
+        entry = self.conn.execute(text("""
             INSERT INTO waitlist_entries (session_id, preferred_product_id, person_id, first_name, last_name, email,
-                                          phone_e164, party_size, joined_at, status_changed_at)
+                                          phone_e164, party_size, joined_at, status_changed_at, saved_card_brand,
+                                          saved_card_last4, card_saved_at, card_livemode)
             VALUES (:s, :p, :pid, :f, :l, :e, '+15555550101', :n, now() - make_interval(mins => :m),
-                    now() - make_interval(mins => :m))
+                    now() - make_interval(mins => :m), 'test card', '4242', now() - make_interval(mins => :m), false)
+            RETURNING id
         """), {"s": s["id"], "p": self.adult["product_id"], "pid": pid, "f": first, "l": last, "e": email,
-               "n": party, "m": minutes_ago})
+               "n": party, "m": minutes_ago}).scalar_one()
+        people = [(first, last, email)] + [self._person() for _ in range(party - 1)]
+        for i, (pf, pl, pe) in enumerate(people):
+            self.conn.execute(text("""INSERT INTO waitlist_entry_people (waitlist_entry_id, position, first_name,
+                                                                      last_name, email)
+                                      VALUES (:w, :n, :f, :l, :e)"""), {"w": entry, "n": i + 1, "f": pf, "l": pl, "e": pe})
 
 
 # --- Removing -------------------------------------------------------------------------------
@@ -497,7 +508,7 @@ def _remove(conn: Connection) -> dict:
     """), {"p": PREFIX + "%", "r": RETIRED + "%"})
     conn.execute(text("""
         UPDATE waitlist_entries SET status = 'removed', status_changed_at = now()
-         WHERE status IN ('waiting', 'offered', 'offer_expired')
+         WHERE status IN ('card_pending', 'waiting', 'offered', 'offer_expired', 'card_declined')
            AND session_id IN (SELECT id FROM sessions WHERE slug LIKE :p AND slug NOT LIKE :r)
     """), {"p": PREFIX + "%", "r": RETIRED + "%"})
     conn.execute(text("""
@@ -701,7 +712,7 @@ def seed_bids(max_offers: int = 80, per_offer: int = 4, days: int = 56) -> dict:
                 "withdrawn": 0}
     offers = db.fetch_all("""
         SELECT o.id, o.role FROM class_offers o JOIN sessions s ON s.id = o.session_id
-         WHERE o.status = 'open' AND s.starts_at > now() + interval '1 day' AND s.slug NOT LIKE 'nbc-dbl-%'
+         WHERE o.status = 'open' AND s.starts_at > now() + interval '1 day' AND s.slug NOT LIKE 'nbc-dbl-%' AND s.slug NOT LIKE 'nbc-wl-%'
            AND NOT EXISTS (SELECT 1 FROM class_offer_requests r WHERE r.class_offer_id = o.id)
          ORDER BY s.starts_at < now() + make_interval(days => :days) DESC, (o.role = 'co') DESC,
                   md5(CAST(o.id AS text)) LIMIT :n

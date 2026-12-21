@@ -25,7 +25,7 @@ that the two agree.
 | Classes and seats | `sessions`, `session_airtable_records`, `session_private_details`, `session_products`, `external_seat_reservations`, `seat_overrides` | Airtable schedule, engine capacity |
 | People | `people` | Mirror of GHL contacts |
 | Orders and checkout | `orders`, `order_attribution`, `seat_holds`, `checkout_sessions` | Engine + Stripe IDs |
-| Waitlist | `waitlist_entries`, `waitlist_offers` | Engine |
+| Waitlist | `waitlist_entries`, `waitlist_entry_people`, `waitlist_offers` | Engine |
 | Registrations | `registrations`, `registration_transfers` | Engine (+ GHL opportunity ID) |
 | Money | `payments`, `refunds` | Engine amounts, Stripe IDs |
 | Instructors | `instructors`, `instructor_certs`, `cert_type_course_families`, `instructor_equipment`, `availability_blocks`, `time_off`, `rate_card`, `class_offers`, `class_offer_requests`, `assignments`, `pay_records`, `attendance_marks` | Engine (from portal launch) |
@@ -187,9 +187,15 @@ transfer per student" is counted from that table by reason.
 `released` (cancelled by the engine) or `expired`. An active hold stops
 counting the moment `expires_at` passes, even before the expiry job runs.
 
-**Waitlist entry**: `waiting` → `offered` → `converted` / `offer_expired`
-(keeps its place, not re-offered automatically) / `removed` /
-`closed_no_seat` (cut-off notice sent).
+**Waitlist entry** (0023): `card_pending` (joined, saving a card; lapses to
+`card_abandoned` after an hour) → `waiting` → `offered` → `converted` (card
+charged, seats given) / `card_declined` (card refused; keeps its place until a
+new card is saved) / `skipped` (someone in the group got the course meanwhile) /
+`left` (the student left) / `removed` (staff) / `closed_no_seat` (cut-off
+notice sent). Places without a card get a pay link instead: `offer_expired`
+keeps its place but isn't re-offered automatically. Only co-instructor
+locations have a list (`sessions.waitlist_limit` is 0 elsewhere), and nobody
+is charged inside 24 hours (`waitlist_enroll_cutoff_hours`).
 
 ## What the database guarantees on its own
 
@@ -209,7 +215,9 @@ These hold however the code is written. Each is covered by
 | A metro is on Enrollware or the engine, never both | Holds and registrations refused unless the metro's `booking_system = 'engine'` |
 | Public and phone sales only for published classes, before sales close | Trigger on `seat_holds` |
 | An offered waitlist seat never returns to public sale | Every seat offer must carry a hold from the moment it is queued |
-| Waitlist list size, including groups | Deferred trigger on `waitlist_entries` against `sessions.waitlist_limit` |
+| Waitlist list size, including groups | Deferred trigger on `waitlist_entries` against `sessions.waitlist_limit` (places still saving their card count) |
+| No waiting list where a co-instructor isn't possible | `trg_session_waitlist_rules` sets the limit to 0 at a one-instructor location |
+| One email, one seat in a course per 18 months, on waiting lists too | Trigger on `waitlist_entry_people` (everyone named in a group) as on `registrations` |
 | Enrollware seats count against capacity | Included in the seat count. Recorded even if they overfill a class, which then sells nothing more. |
 | Manager-only overrides and large-refund approvals | Permission check (`user_has_permission`, city-area aware) on `seat_overrides` and `refunds` |
 | A Stripe price can't disagree with the displayed price | CHECK on `products` and `session_products` |

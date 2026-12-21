@@ -1,16 +1,19 @@
-"""The waiting list's public pages (launch hub 9c).
+"""The waiting list's public pages (launch hub 9c; saved card 12/21).
 
-    POST /waitlist/join/<class id>       a full class's page: join (no payment, no account needed)
-    GET  /waitlist/joined?entry=…        you're on the list: your place, the 2-hour rule, the cut-off
-    GET  /waitlist/offer/<offer id>      the link in the offer text / email: the held seat and its deadline
+    POST /waitlist/join/<class id>       a full class's page (signed in, student account): join, then save a card
+    GET  /waitlist/place/<place id>      your place: where you are, your card, update the card, leave the list
+    POST /waitlist/place/<place id>/card save or replace the card (Stripe's page; nothing is charged)
+    POST /waitlist/place/<place id>/leave leave the waiting list
+    GET  /waitlist/joined?entry=…        the old address of the place's page
+    GET  /waitlist/offer/<offer id>      a pay link (only places without a saved card get one): the held seat
     POST /waitlist/offer/<offer id>      pay for it (needs an account, like any booking)
 """
 
 from __future__ import annotations
 
-from flask import Blueprint, abort, current_app, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
 
-from .. import auth, db, waitlist
+from .. import auth, waitlist
 from ..integrations import checkout
 
 bp = Blueprint("waiting", __name__, url_prefix="/waitlist")
@@ -23,27 +26,45 @@ def _base_url() -> str:
     return request.url_root.rstrip("/")
 
 
+def _people(f, user) -> list:
+    """Everyone the place is for: the person joining (their account's email), then the others named on the form."""
+    first, _, last = (user.display_name or "").partition(" ")
+    people = [checkout.Person((f.get("wl_first") or first).strip(), (f.get("wl_last") or last).strip(),
+                              user.email.lower())]
+    for i in range(2, (f.get("wl_party", type=int) or 1) + 1):
+        people.append(checkout.Person(f.get(f"wl{i}_first", "").strip(), f.get(f"wl{i}_last", "").strip(),
+                                      f.get(f"wl{i}_email", "").strip().lower()))
+    return people
+
+
 @bp.post("/join/<public_id>")
 def join(public_id: str):
-    from .book import _render, _buyer
+    from .book import _buyer, _not_a_student, _render
     s = checkout.bookable_session(public_id)
     if not s:
         abort(404)
+    user = auth.current_user()
+    if user is None:
+        return redirect(url_for("account.sign_in", next=url_for("book.form", public_id=public_id)))
+    refused = _not_a_student(user)
+    if refused:
+        return refused
     f = request.form
     phone = checkout.normalise_phone(f.get("wl_phone"))
     try:
         if phone == "":
             raise waitlist.WaitlistError("Enter a valid mobile phone number.")
-        entry = waitlist.join(public_id, first=f.get("wl_first", "").strip(), last=f.get("wl_last", "").strip(),
-                              email=f.get("wl_email", "").strip().lower(), phone=phone,
-                              product_id=f.get("wl_product", type=int) or 0,
-                              party_size=f.get("wl_party", type=int) or 1, sms_consent=f.get("wl_sms") == "yes",
-                              ip=request.remote_addr, user_agent=request.headers.get("User-Agent"))
+        if f.get("wl_agree") != "yes":
+            raise waitlist.WaitlistError("Tick the box to agree that we charge your card if a seat opens for you.")
+        entry = waitlist.join(public_id, people=_people(f, user), phone=phone,
+                              product_id=f.get("wl_product", type=int) or 0, sms_consent=f.get("wl_sms") == "yes",
+                              buyer_user_id=user.id, ip=request.remote_addr,
+                              user_agent=request.headers.get("User-Agent"))
+        url = waitlist.start_card_setup(entry["public_id"], _base_url())
     except waitlist.WaitlistError as exc:
-        user = auth.current_user()
-        return _render(s, seats=1, form={}, buyer=_buyer(user) if user else {}, error=None, product_id=None,
+        return _render(s, seats=1, form={}, buyer=_buyer(user), error=None, product_id=None,
                        status=400, wl_form=f, wl_error=str(exc))
-    return redirect(url_for("waiting.joined", entry=entry["public_id"]), code=303)
+    return redirect(url, code=303)
 
 
 @bp.get("/joined")
@@ -51,15 +72,43 @@ def joined():
     entry_id = request.args.get("entry", "")
     if not checkout._is_uuid(entry_id):
         abort(404)
-    e = db.fetch_one("""
-        SELECT w.public_id, w.first_name, w.party_size, w.status, w.email, q.position, s.public_id AS session_public_id
-          FROM waitlist_entries w LEFT JOIN waitlist_queue q ON q.id = w.id JOIN sessions s ON s.id = w.session_id
-         WHERE w.public_id = CAST(:p AS uuid)
-    """, p=entry_id)
+    return redirect(url_for("waiting.place_page", public_id=entry_id), code=301)
+
+
+def _place_or_404(public_id: str) -> dict:
+    e = waitlist.place(public_id)
     if not e:
         abort(404)
+    return e
+
+
+@bp.get("/place/<public_id>")
+def place_page(public_id: str):
+    e = _place_or_404(public_id)
     s = checkout.bookable_session(str(e["session_public_id"]))
-    return render_template("public/waitlist_joined.html", e=e, s=s, t=waitlist.terms(s))
+    return render_template("public/waitlist_place.html", e=e, s=s, t=waitlist.terms(s) if s else None,
+                           card_just_saved=request.args.get("card") == "saved")
+
+
+@bp.post("/place/<public_id>/card")
+def place_card(public_id: str):
+    e = _place_or_404(public_id)
+    try:
+        return redirect(waitlist.start_card_setup(str(e["public_id"]), _base_url()), code=303)
+    except waitlist.WaitlistError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("waiting.place_page", public_id=public_id))
+
+
+@bp.post("/place/<public_id>/leave")
+def place_leave(public_id: str):
+    e = _place_or_404(public_id)
+    try:
+        waitlist.leave(str(e["public_id"]))
+        flash("You've left the waiting list. Nothing will be charged.", "ok")
+    except waitlist.WaitlistError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("waiting.place_page", public_id=public_id))
 
 
 def _offer_or_404(offer_id: str) -> dict:

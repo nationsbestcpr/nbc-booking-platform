@@ -117,9 +117,16 @@ must have it.
 
 | Method | Path | Needs | What it does |
 |---|---|---|---|
-| GET | `/api/v1/waitlists` | waitlist.view | Waiting lists of upcoming classes. `city`, `status`, `class`. Contact details only with student.view |
+| GET | `/api/v1/waitlists` | waitlist.view | Waiting lists of upcoming classes. `city`, `status`, `class`. Each place says `card_saved` (with `card_brand`, `card_last4`) and `card_problem`. Contact details only with student.view |
 | POST | `/api/v1/waitlist/<id>/remove` | waitlist.manage | `{"why": "…"}` |
-| POST | `/api/v1/waitlist/<id>/reoffer` | waitlist.manage | Offer a seat again after an offer expired |
+| POST | `/api/v1/waitlist/<id>/reoffer` | waitlist.manage | Offer a seat again after a pay link expired (places without a saved card) |
+
+How the list works (0023, 12/21): only co-instructor locations have a waiting list. Joining needs a student
+account, names everyone in the group (each with their own email; the same-course rule is checked for each) and saves
+a card on Stripe's page (nothing is charged). A seat freed 24+ hours before class is charged to the saved card and
+given at once; nothing is charged inside 24 hours (the list closes then). A refused card is `card_declined`: the
+place is kept until a new card is saved and the seat goes to the next person. Students leave the list themselves
+(`left`). Places without a card (added by staff, imported) still get the 2-hour pay link.
 
 ### Reference
 

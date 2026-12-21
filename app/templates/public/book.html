@@ -21,12 +21,16 @@
     <div class="auth-form">
       <h2>Class full: join the waiting list</h2>
       {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
-      <p class="muted">Every seat is taken. Join the waiting list for free: if a seat opens, we hold it for you and text and email you a link to pay.</p>
+      <p class="muted">Every seat is taken. Join the waiting list and save a card: if a seat opens for you, we charge the card, book your seat and text and email you.</p>
       <div class="notice waitlist-terms" role="note">
-        <p><strong>You'll have {{ wait.hours }} hours to pay.</strong> Offers go out between {{ wait.window }} (class time). If you don't pay within {{ wait.hours }} hours, the offer expires and the seat goes to the next person; you keep your place but won't be offered a seat again automatically.</p>
-        <p>The list closes <span class="num">{{ local_dt(wait.closes, s.time_zone).strftime('%-I:%M %p on %a %b %-d') }}</span>. If no seat opens by then, we'll let you know and point you to other dates.</p>
+        <p><strong>Nothing is charged now.</strong> We charge your card only if a seat opens for you at least {{ wait.enroll_hours }} hours before class. You can leave the list at any time from the link we give you.</p>
+        <p>The list closes <span class="num">{{ local_dt(wait.closes, s.time_zone).strftime('%-I:%M %p on %a %b %-d') }}</span>. If no seat opens by then, nothing is charged, and we'll point you to other dates.</p>
       </div>
       {% if wl_error %}<p class="alert" role="alert">{{ wl_error }}</p>{% endif %}
+      {% if not buyer %}
+      <p>Sign in or make an account to join the waiting list.</p>
+      <a class="pill red" href="{{ url_for('account.sign_in', next=url_for('book.form', public_id=s.public_id)) }}" style="align-self:flex-start">Sign in to join <span class="arrow" aria-hidden="true">→</span></a>
+      {% else %}
       <form method="post" action="{{ url_for('waiting.join', public_id=s.public_id) }}" class="book-form" novalidate>
         {{ csrf_input() }}
         <div class="row-2">
@@ -34,8 +38,8 @@
           <div class="field"><label for="wln">Last name</label><input type="text" id="wln" name="wl_last" value="{{ wl_form.wl_last or buyer.last_name }}" autocomplete="family-name" required></div>
         </div>
         <div class="row-2">
-          <div class="field"><label for="we">Email</label><input type="email" id="we" name="wl_email" value="{{ wl_form.wl_email or buyer.email }}" autocomplete="email" required></div>
-          <div class="field"><label for="wp">Mobile phone</label><input type="text" inputmode="tel" id="wp" name="wl_phone" value="{{ wl_form.wl_phone or buyer.phone }}" autocomplete="tel" required><span class="hint">Offers come by text as well as email.</span></div>
+          <div class="field"><label>Email</label><input type="email" value="{{ buyer.email }}" disabled><span class="hint">Your account's email.</span></div>
+          <div class="field"><label for="wp">Mobile phone</label><input type="text" inputmode="tel" id="wp" name="wl_phone" value="{{ wl_form.wl_phone or buyer.phone }}" autocomplete="tel" required><span class="hint">We text you when you get a seat.</span></div>
         </div>
         <div class="row-2">
           <fieldset class="field"><legend>Course</legend>
@@ -44,19 +48,40 @@
                 <strong>{{ o.short_name }} · <span class="num">{{ o.price_cents|money }}</span></strong><span>{{ o.name }}</span></label>
             {% endfor %}</div></fieldset>
           <div class="field"><label for="wn">How many people?</label>
-            <select id="wn" name="wl_party">{% for n in range(1, [wait.room, 12]|min + 1) %}<option value="{{ n }}"{{ ' selected' if wl_form.wl_party|string == n|string }}>{{ n }}</option>{% endfor %}</select>
-            <span class="hint">A group is offered seats only when the whole group fits.</span></div>
+            <select id="wn" name="wl_party" data-party>{% for n in range(1, [wait.room, 10]|min + 1) %}<option value="{{ n }}"{{ ' selected' if wl_form.wl_party|string == n|string }}>{{ n }}</option>{% endfor %}</select>
+            <span class="hint">A group gets seats only when the whole group fits. Each person is charged the class price.</span></div>
         </div>
+        {% for i in range(2, [wait.room, 10]|min + 1) %}
+        <fieldset class="field wl-person" data-person="{{ i }}">
+          <legend>Person {{ i }}</legend>
+          <div class="row-2">
+            <div class="field"><label for="wl{{ i }}f">First name</label><input type="text" id="wl{{ i }}f" name="wl{{ i }}_first" value="{{ wl_form['wl%d_first'|format(i)] }}"></div>
+            <div class="field"><label for="wl{{ i }}l">Last name</label><input type="text" id="wl{{ i }}l" name="wl{{ i }}_last" value="{{ wl_form['wl%d_last'|format(i)] }}"></div>
+          </div>
+          <div class="field"><label for="wl{{ i }}e">Their own email</label><input type="email" id="wl{{ i }}e" name="wl{{ i }}_email" value="{{ wl_form['wl%d_email'|format(i)] }}"><span class="hint">The Red Cross sends each certificate to its own email.</span></div>
+        </fieldset>
+        {% endfor %}
         <label class="check"><input type="checkbox" name="wl_sms" value="yes"{{ ' checked' if wl_form.wl_sms == 'yes' or not wl_form }}> Text me about a seat on this class. Message and data rates may apply; reply STOP to opt out.</label>
-        <button class="pill red" type="submit" style="align-self:flex-start">Join the waiting list <span class="arrow" aria-hidden="true">→</span></button>
-        <p class="small muted">No payment now. <a href="{{ url_for('public.home') }}#classes">Or pick another date</a>.</p>
+        <label class="check"><input type="checkbox" name="wl_agree" value="yes"{{ ' checked' if wl_form.wl_agree == 'yes' }}> If a seat opens for us at least {{ wait.enroll_hours }} hours before class, charge my card the class price for each person and book the seats.</label>
+        <button class="pill red" type="submit" style="align-self:flex-start">Join and save a card <span class="arrow" aria-hidden="true">→</span></button>
+        <p class="small muted">Next you save a card on our payment page; nothing is charged now. <a href="{{ url_for('public.home') }}#classes">Or pick another date</a>.</p>
       </form>
+      <script>
+        (function () {
+          var sel = document.querySelector('[data-party]');
+          if (!sel) return;
+          function show() { document.querySelectorAll('[data-person]').forEach(function (el) {
+            el.hidden = Number(el.dataset.person) > Number(sel.value); }); }
+          sel.addEventListener('change', show); show();
+        })();
+      </script>
+      {% endif %}
     </div>
     {% elif not s.on_sale or s.seats_left <= 0 %}
     <div class="auth-form">
       <h2>{{ 'Class full' if s.on_sale else 'Not on sale' }}</h2>
       {% if error or wl_error %}<p class="alert" role="alert">{{ error or wl_error }}</p>{% endif %}
-      <p class="muted">{{ 'Every seat in this class is taken, and its waiting list is closed.' if s.on_sale else 'This class is no longer taking bookings.' }} Pick another date.</p>
+      <p class="muted">{% if not s.on_sale %}This class is no longer taking bookings.{% elif not wait.has_list %}Every seat in this class is taken, and this location has no waiting list.{% else %}Every seat in this class is taken, and its waiting list is closed.{% endif %} Pick another date.</p>
       <a class="pill" href="{{ url_for('public.home') }}#classes" style="align-self:flex-start">See classes <span class="arrow" aria-hidden="true">→</span></a>
     </div>
     {% elif not online %}

@@ -22,6 +22,8 @@ INSERT INTO app_settings (key, value, description) VALUES
   ('waitlist_cutoff_co_instructor',  '{"local_time":"08:00","days_before":1,"sun_mon_use_saturday":true}',
                                      'Co-instructor locations: 8 AM the day before (Saturday 8 AM for Sunday/Monday classes).'),
   ('waitlist_demand_alert_one_instructor', '3', 'Waiting count that triggers the second-session alert to the OTL.'),
+  ('waitlist_enroll_cutoff_hours', '24', 'Waiting list: a freed seat is charged to the saved card and given only up to this many hours before class; the list closes then.'),
+  ('waitlist_card_minutes', '60', 'Waiting list: how long a new place waits for its card to be saved before it lapses.'),
   ('co_instructor_pay_cents',        '11000', 'Co-instructor pay used in the break-even formula ($110).'),
   ('certified_helper_pay_cents',     '5000', 'Pay for a certified helper on an Instructor Training class, per class, in cents.'),
   ('certified_helper_max',           '2', 'Most certified helpers on one Instructor Training class (the Red Cross needs 3 people practising: the candidates plus the helpers).'),

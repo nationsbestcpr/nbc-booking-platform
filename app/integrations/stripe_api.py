@@ -1,4 +1,5 @@
-"""Stripe: Checkout sessions, expiring them, refunds, and webhook signatures.
+"""Stripe: Checkout sessions (payment, and setup mode for the waiting list's saved card), charging a saved card,
+expiring sessions, refunds, and webhook signatures.
 
 Secrets: STRIPE_SECRET_KEY (sk_test_… in staging, sk_live_… in production
 only) and STRIPE_WEBHOOK_SECRET (whsec_…, different for test and live).
@@ -98,6 +99,38 @@ def create_checkout_session(*, order_public_id: str, hold_public_id: str | None,
         data.append(("payment_intent_data[setup_future_usage]", "off_session"))
     return _call("POST", "checkout/sessions", data,
                  idempotency_key=f"checkout-{hold_public_id or 'order-' + order_public_id}")
+
+
+def create_customer(*, email: str, name: str, key: str) -> dict:
+    """A Stripe customer to keep a saved card on (one per waiting-list place)."""
+    return _call("POST", "customers", [("email", email), ("name", name[:250]), ("metadata[reference]", key)],
+                 idempotency_key=f"customer-{key}")
+
+
+def create_setup_session(*, customer_id: str, reference: str, description: str, expires_at: int, success_url: str,
+                         cancel_url: str) -> dict:
+    """Stripe's page in setup mode: the customer saves a card and nothing is charged (the waiting list).
+    checkout.session.completed comes back with mode 'setup' and metadata[waitlist_entry]."""
+    import uuid
+    data = [("mode", "setup"), ("payment_method_types[0]", "card"), ("customer", customer_id),
+            ("expires_at", str(expires_at)), ("success_url", success_url), ("cancel_url", cancel_url),
+            ("client_reference_id", reference), ("metadata[waitlist_entry]", reference),
+            ("setup_intent_data[metadata][waitlist_entry]", reference),
+            ("setup_intent_data[description]", description[:500])]
+    return _call("POST", "checkout/sessions", data, idempotency_key=f"setup-{reference}-{uuid.uuid4().hex[:8]}")
+
+
+def setup_intent(setup_intent_id: str) -> dict:
+    return _call("GET", f"setup_intents/{setup_intent_id}?expand[]=payment_method")
+
+
+def charge_saved_card(*, customer: str, payment_method: str, amount_cents: int, description: str,
+                      reference: str) -> dict:
+    """Charge a saved card with nobody present (off-session). The same reference never charges twice."""
+    return _call("POST", "payment_intents", [
+        ("amount", str(amount_cents)), ("currency", "usd"), ("customer", customer), ("payment_method", payment_method),
+        ("off_session", "true"), ("confirm", "true"), ("description", description),
+        ("metadata[waitlist_offer]", reference)], idempotency_key=f"waitlist-charge-{reference}")
 
 
 def send_invoice(*, order_public_id: str, email: str, name: str, company: str | None, po_number: str | None,

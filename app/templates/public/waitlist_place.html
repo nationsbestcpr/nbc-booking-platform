@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Your place on the waiting list{% endblock %}
+{% block content %}
+{% set live = e.status in ('card_pending', 'waiting', 'offered', 'offer_expired', 'card_declined') %}
+<div class="wrap">
+  <section class="panel book-result" aria-labelledby="w-title">
+    <span class="eyebrow">Waiting list</span>
+    {% if e.status == 'converted' %}
+    <h1 id="w-title" class="title">You're <span class="accent">Booked</span></h1>
+    <p>A seat opened: we charged your card and booked {{ 'your seat' if e.party_size == 1 else 'your group\'s seats' }}. Your confirmation is in your email and on your account.</p>
+    {% elif e.status == 'left' %}
+    <h1 id="w-title" class="title">You've <span class="accent">Left the List</span></h1>
+    <p>Nothing was charged.</p>
+    {% elif e.status in ('closed_no_seat', 'removed', 'skipped', 'card_abandoned') %}
+    <h1 id="w-title" class="title">No Longer <span class="accent">on the List</span></h1>
+    <p>{% if e.status == 'closed_no_seat' %}No seat opened before the list closed.{% elif e.status == 'card_abandoned' %}Your card wasn't saved in time, so this place lapsed.{% elif e.status == 'skipped' %}{{ e.card_problem }}{% else %}Our team took this place off the list.{% endif %} Nothing was charged.</p>
+    {% elif e.status == 'card_pending' %}
+    <h1 id="w-title" class="title">One More <span class="accent">Step</span></h1>
+    {% if card_just_saved %}<p>We're confirming your card with our payment provider. This takes a few seconds: refresh this page.</p>
+    {% else %}<p>Save a card to hold your place. Nothing is charged now.</p>{% endif %}
+    {% elif e.status == 'card_declined' %}
+    <h1 id="w-title" class="title">Your Card <span class="accent">Was Refused</span></h1>
+    <p>A seat opened, but your card was refused, so it went to the next person. You keep your place: save another card to stay in line.</p>
+    {% if e.card_problem %}<p class="small muted">What the bank said: {{ e.card_problem }}</p>{% endif %}
+    {% else %}
+    <h1 id="w-title" class="title">You're <span class="accent">on the List</span></h1>
+    {% if card_just_saved %}<p class="alert ok" role="status">Your card is saved. Nothing has been charged.</p>{% endif %}
+    {% endif %}
+
+    {% if s %}
+    <p><strong>{{ s.course_name }}</strong> · <span class="num">{{ class_date(s.starts_at, s.time_zone) }} · {{ class_time(s.starts_at, s.ends_at, s.time_zone) }}</span> · {{ s.site_name }}, {{ s.site_city }}</p>
+    {% endif %}
+    <dl class="kv">
+      {% if live and e.position %}<dt>Your place</dt><dd class="num">{{ e.position }}</dd>{% endif %}
+      <dt>{{ 'Person' if e.people|length == 1 else 'People' }}</dt>
+      <dd>{% for p in e.people %}{{ p.first_name }} {{ p.last_name }}{{ ', ' if not loop.last }}{% else %}{{ e.first_name }} {{ e.last_name }}{% endfor %}</dd>
+      {% if e.card_saved_at and e.status != 'card_declined' %}<dt>Card</dt><dd>{{ (e.saved_card_brand or 'card')|capitalize }} ending {{ e.saved_card_last4 }}</dd>{% endif %}
+      <dt>We'll contact</dt><dd>{{ e.email }}, by email and text</dd>
+    </dl>
+
+    {% if live %}
+    {% if e.status in ('waiting', 'offered') and t %}
+    <h2>What happens next</h2>
+    <ol class="steps">
+      <li>If a seat opens for you at least {{ t.enroll_hours }} hours before class, we charge your card and book {{ 'your seat' if e.party_size == 1 else 'every seat in your group' }}, then text and email you.</li>
+      <li>Nothing is ever charged inside {{ t.enroll_hours }} hours of class.</li>
+      {% if s %}<li>The list closes <span class="num">{{ local_dt(t.closes, s.time_zone).strftime('%-I:%M %p on %a %b %-d') }}</span>. If no seat opens by then, nothing is charged.</li>{% endif %}
+    </ol>
+    {% endif %}
+    <div class="actions" style="display:flex;gap:12px;flex-wrap:wrap">
+      {% if e.status in ('card_pending', 'card_declined', 'waiting') %}
+      <form method="post" action="{{ url_for('waiting.place_card', public_id=e.public_id) }}">{{ csrf_input() }}
+        <button class="pill red" type="submit">{{ 'Save a card' if e.status == 'card_pending' else ('Save another card' if e.status == 'card_declined' else 'Change card') }} <span class="arrow" aria-hidden="true">→</span></button>
+      </form>
+      {% endif %}
+      <form method="post" action="{{ url_for('waiting.place_leave', public_id=e.public_id) }}">{{ csrf_input() }}
+        <button class="pill" type="submit">Leave the waiting list</button>
+      </form>
+    </div>
+    {% endif %}
+    <a class="small" href="{{ url_for('public.home') }}#classes">See other dates</a>
+  </section>
+</div>
+{% endblock %}

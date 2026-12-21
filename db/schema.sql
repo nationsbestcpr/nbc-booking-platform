@@ -863,8 +863,9 @@ CREATE TABLE waitlist_entries (
   email                  citext NOT NULL,
   phone_e164             text NOT NULL CHECK (phone_e164 ~ '^\+[1-9][0-9]{7,14}$'),
   party_size             integer NOT NULL DEFAULT 1 CHECK (party_size > 0),
-  status                 text NOT NULL DEFAULT 'waiting' CHECK (status IN (
-                           'waiting', 'offered', 'offer_expired', 'converted', 'removed', 'closed_no_seat')),
+  status                 text NOT NULL DEFAULT 'waiting' CONSTRAINT waitlist_entries_status_check CHECK (status IN (
+                           'card_pending', 'waiting', 'offered', 'offer_expired', 'card_declined', 'converted', 'removed',
+                           'left', 'skipped', 'card_abandoned', 'closed_no_seat')),
   terms_version_id       bigint REFERENCES policy_versions (id),
   sms_consent_id         bigint,                           -- FK added after consent_records
   ghl_opportunity_id     text UNIQUE,                      -- Waitlisted-stage opportunity
@@ -873,17 +874,45 @@ CREATE TABLE waitlist_entries (
   no_seat_notice_sent_at timestamptz,
   created_at             timestamptz NOT NULL DEFAULT now(),
   updated_at             timestamptz NOT NULL DEFAULT now(),
+  -- 0023: the saved card (Stripe Checkout in setup mode when joining) and who joined.
+  buyer_user_id             bigint REFERENCES user_accounts (id),
+  stripe_customer_id        text,
+  saved_payment_method_id   text,
+  saved_card_brand          text,
+  saved_card_last4          text,
+  card_saved_at             timestamptz,
+  card_livemode             boolean,
+  setup_checkout_session_id text UNIQUE,
+  card_problem              text,
   FOREIGN KEY (session_id, preferred_product_id) REFERENCES session_products (session_id, product_id)
 );
--- One live entry per email per class; a removed/closed student may rejoin.
+-- One live entry per email per class; a removed/closed/left student may rejoin.
 CREATE UNIQUE INDEX waitlist_entries_one_live ON waitlist_entries (session_id, email)
-  WHERE status IN ('waiting', 'offered', 'offer_expired');
+  WHERE status IN ('card_pending', 'waiting', 'offered', 'offer_expired', 'card_declined');
+CREATE INDEX waitlist_entries_card_pending_idx ON waitlist_entries (status_changed_at) WHERE status = 'card_pending';
 CREATE INDEX waitlist_entries_email_idx ON waitlist_entries (email);
 CREATE INDEX waitlist_entries_person_idx ON waitlist_entries (person_id);
 -- Waitlist order = joined_at, then id.
 CREATE INDEX waitlist_queue_idx ON waitlist_entries (session_id, joined_at, id)
   WHERE status IN ('waiting', 'offered');
-COMMENT ON TABLE waitlist_entries IS '[OWNED] Free waitlist, one shared A&P/Adult list per session. "Offer expired" students keep their place but are not re-offered automatically.';
+COMMENT ON TABLE waitlist_entries IS '[OWNED] Waitlist, one shared A&P/Adult list per session (co-instructor locations only). Joining saves a card; a seat freed 24+ hours before class is charged to it and given at once. Entries without a card (staff, imports) get a 2-hour pay link instead.';
+COMMENT ON COLUMN waitlist_entries.status IS 'card_pending: joined, card not saved yet (lapses to card_abandoned). card_declined: the card was refused when a seat opened; the place is kept until a new card is saved. left: the student left. skipped: someone in the group already had the course within the same-course limit when a seat opened.';
+COMMENT ON COLUMN waitlist_entries.saved_payment_method_id IS 'Stripe payment method saved when joining (Checkout, setup mode). Only Stripe ids, the brand and the last 4 digits are kept.';
+
+-- 0023: everyone in the group, named when joining (position 1 is the person who joined).
+CREATE TABLE waitlist_entry_people (
+  id                 bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  waitlist_entry_id  bigint NOT NULL REFERENCES waitlist_entries (id) ON DELETE CASCADE,
+  position           smallint NOT NULL CHECK (position BETWEEN 1 AND 12),
+  first_name         text NOT NULL,
+  last_name          text NOT NULL,
+  email              citext NOT NULL,
+  phone_e164         text CHECK (phone_e164 ~ '^\+[1-9][0-9]{7,14}$'),
+  created_at         timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (waitlist_entry_id, position),
+  UNIQUE (waitlist_entry_id, email)
+);
+COMMENT ON TABLE waitlist_entry_people IS '[OWNED] The people a waiting-list place is for, named when joining; each gets a seat (and is charged for) when one opens.';
 
 CREATE TABLE waitlist_offers (
   id                   bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -894,7 +923,8 @@ CREATE TABLE waitlist_offers (
   trigger              text NOT NULL CHECK (trigger IN ('seat_freed', 'co_instructor_added', 'second_session', 'manual')),
   offered_by_user_id  bigint REFERENCES user_accounts (id),  -- 'manual': CS re-offer after "Offer expired" 
   status               text NOT NULL DEFAULT 'queued'
-                         CHECK (status IN ('queued', 'sent', 'accepted', 'expired', 'withdrawn')),
+                         CONSTRAINT waitlist_offers_status_check
+                         CHECK (status IN ('queued', 'sent', 'accepted', 'expired', 'withdrawn', 'declined')),
   send_after           timestamptz NOT NULL,      -- 8 AM–6 PM class local time
   sent_at              timestamptz,
   expires_at           timestamptz,               -- 2-hour hold from sending, or the cut-off; null for second-session links
@@ -904,6 +934,10 @@ CREATE TABLE waitlist_offers (
   expired_at           timestamptz,
   created_at           timestamptz NOT NULL DEFAULT now(),
   updated_at           timestamptz NOT NULL DEFAULT now(),
+  -- 0023: a pay link (no saved card) or a charge to the saved card.
+  kind                 text NOT NULL DEFAULT 'pay_link'
+                         CONSTRAINT waitlist_offers_kind_check CHECK (kind IN ('pay_link', 'auto_charge')),
+  failure_reason       text,
   -- The seat is held from the moment the offer is queued (even overnight),
   -- so an offered seat never goes back on public sale (rules §6).
   CHECK (trigger = 'second_session' OR seat_hold_id IS NOT NULL),
@@ -915,6 +949,7 @@ CREATE INDEX waitlist_offers_dispatch_idx ON waitlist_offers (send_after) WHERE 
 CREATE INDEX waitlist_offers_expiry_idx ON waitlist_offers (expires_at) WHERE status = 'sent';
 CREATE INDEX waitlist_offers_entry_idx ON waitlist_offers (waitlist_entry_id);
 COMMENT ON TABLE waitlist_offers IS '[OWNED] Each seat offer to a waitlisted student, with its hold and timing.';
+COMMENT ON COLUMN waitlist_offers.kind IS 'pay_link: a link to pay within 2 hours (no saved card). auto_charge: the saved card is charged and the seat given at once; declined if the card is refused.';
 
 
 -- =============================================================================
@@ -2657,6 +2692,37 @@ CREATE TRIGGER registrations_same_course BEFORE INSERT OR UPDATE OF status, sess
   ON registrations FOR EACH ROW WHEN (NEW.status IN ('pending', 'awaiting_payment', 'confirmed'))
   EXECUTE FUNCTION trg_same_course_block();
 
+-- 0023: the same-course rule (one email, one seat in a course per same_course_block_months), checked when joining a waiting list
+-- for everyone in the group.
+CREATE FUNCTION trg_waitlist_person_same_course() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE v_months integer; v_family smallint; v_starts timestamptz; v_clash timestamptz; v_course text;
+BEGIN
+  SELECT (value #>> '{}')::integer INTO v_months FROM app_settings WHERE key = 'same_course_block_months';
+  IF COALESCE(v_months, 0) <= 0 THEN
+    RETURN NEW;
+  END IF;
+  SELECT s.course_family_id, s.starts_at, cf.name INTO v_family, v_starts, v_course
+    FROM waitlist_entries w JOIN sessions s ON s.id = w.session_id JOIN course_families cf ON cf.id = s.course_family_id
+   WHERE w.id = NEW.waitlist_entry_id;
+  SELECT s.starts_at INTO v_clash
+    FROM registrations r JOIN sessions s ON s.id = r.session_id
+   WHERE r.attendee_email = NEW.email AND s.course_family_id = v_family
+     AND s.starts_at > v_starts - make_interval(months => v_months)
+     AND s.starts_at < v_starts + make_interval(months => v_months)
+     AND (r.status IN ('awaiting_payment', 'confirmed', 'completed', 'displaced')
+          OR (r.status = 'pending' AND EXISTS (SELECT 1 FROM seat_holds h WHERE h.id = r.seat_hold_id
+                                                 AND h.status = 'active' AND h.expires_at > now())))
+   ORDER BY s.starts_at LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'same course within % months: % already has % on %', v_months, NEW.email, v_course,
+      to_char(v_clash, 'YYYY-MM-DD') USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER waitlist_entry_people_same_course BEFORE INSERT OR UPDATE OF email ON waitlist_entry_people
+  FOR EACH ROW EXECUTE FUNCTION trg_waitlist_person_same_course();
+
+
 -- Waitlist size: people waiting (by party size) may not exceed the session's
 -- list limit, which the engine sets from the location type (rules doc §3).
 CREATE FUNCTION trg_waitlist_limit() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -2664,7 +2730,7 @@ DECLARE v_limit integer; v_waiting integer;
 BEGIN
   SELECT waitlist_limit INTO v_limit FROM sessions WHERE id = NEW.session_id FOR NO KEY UPDATE;
   SELECT COALESCE(sum(party_size), 0) INTO v_waiting FROM waitlist_entries
-   WHERE session_id = NEW.session_id AND status IN ('waiting', 'offered');
+   WHERE session_id = NEW.session_id AND status IN ('card_pending', 'waiting', 'offered');
   IF v_waiting > v_limit THEN
     RAISE EXCEPTION 'waitlist for session % is full (% waiting, limit %)', NEW.session_id, v_waiting, v_limit
       USING ERRCODE = 'check_violation', HINT = 'nbc_waitlist_full';
@@ -2674,13 +2740,14 @@ END $$;
 CREATE CONSTRAINT TRIGGER waitlist_entries_limit
   AFTER INSERT OR UPDATE OF status, party_size, session_id ON waitlist_entries
   DEFERRABLE INITIALLY DEFERRED
-  FOR EACH ROW WHEN (NEW.status IN ('waiting', 'offered'))
+  FOR EACH ROW WHEN (NEW.status IN ('card_pending', 'waiting', 'offered'))
   EXECUTE FUNCTION trg_waitlist_limit();
 
 -- Waiting-list size and location type come from the room (hub 9c, 9d; 0009):
 -- a room that holds more than one instructor's max is a co-instructor
 -- location, listing the room space above that max up to one instructor's
--- worth; a one-instructor location lists one instructor's worth (12 / 9 / 6).
+-- worth; a one-instructor location has no waiting list (0023: no list where a
+-- co-instructor isn't possible).
 CREATE FUNCTION trg_session_waitlist_rules() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.room_max_student_count > NEW.one_instructor_max THEN
@@ -2689,7 +2756,7 @@ BEGIN
   ELSE
     NEW.location_type := 'one_instructor';
     NEW.capacity_basis := 'one_instructor';
-    NEW.waitlist_limit := NEW.one_instructor_max;
+    NEW.waitlist_limit := 0;
   END IF;
   RETURN NEW;
 END $$;
@@ -3045,13 +3112,13 @@ LEFT JOIN LATERAL (SELECT count(*)::int AS sold FROM registrations
 LEFT JOIN LATERAL (SELECT sum(party_size)::int AS waiting FROM waitlist_entries
                     WHERE session_id = s.id AND status IN ('waiting', 'offered')) w ON true;
 
--- Waitlist with positions (offer-expired students keep a place but are skipped).
+-- Waitlist with positions (offer-expired and card-declined students keep a place but are skipped).
 CREATE VIEW waitlist_queue AS
 SELECT
   e.*,
   row_number() OVER (PARTITION BY e.session_id ORDER BY e.joined_at, e.id) AS position
 FROM waitlist_entries e
-WHERE e.status IN ('waiting', 'offered', 'offer_expired');
+WHERE e.status IN ('waiting', 'offered', 'offer_expired', 'card_declined');
 
 -- Break-even per class: ceil(co-instructor pay / (class price − cert cost)).
 -- Uses the class's lowest offered price (conservative when A&P and Adult

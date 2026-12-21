@@ -612,8 +612,8 @@ SELECT pg_temp.check(
 
 -- 0009: waiting-list size and location type follow the room; desk settings; price-difference pages.
 SELECT pg_temp.check((SELECT location_type = 'co_instructor' AND waitlist_limit = 8 FROM sessions, ids WHERE id = s1)
-                     AND (SELECT location_type = 'one_instructor' AND waitlist_limit = 12 FROM sessions, ids WHERE id = s2),
-  'a big room is a co-instructor location listing the space above one instructor''s max; a small room lists one instructor''s worth');
+                     AND (SELECT location_type = 'one_instructor' AND waitlist_limit = 0 FROM sessions, ids WHERE id = s2),
+  'a big room is a co-instructor location listing the space above one instructor''s max; a small room has no list (0023)');
 UPDATE sessions SET room_max_student_count = 30, capacity = 12 FROM ids WHERE sessions.id = s1;
 SELECT pg_temp.check((SELECT waitlist_limit = 12 FROM sessions, ids WHERE id = s1),
   'a waiting list is never longer than one instructor''s worth');
@@ -1154,6 +1154,49 @@ SELECT pg_temp.check(
     WHERE user_account_id = (SELECT id FROM user_accounts WHERE email = 'newstaff@example.test') AND revoked_at IS NULL)
   = ARRAY['admin'],
   'a staff member holds one role: Superadmin replaces Customer service');
+
+-- 0023: the waiting list with a saved card.
+SELECT pg_temp.expect_error(format(
+  $q$INSERT INTO waitlist_entries (session_id, preferred_product_id, first_name, last_name, email, phone_e164)
+     VALUES (%s, %s, 'No', 'List', 'nolist@example.test', '+18045551299')$q$, s2, ap),
+  '23514', 'nobody can join a waiting list at a one-instructor location') FROM ids;
+INSERT INTO sessions (metro_id, site_id, room_id, course_family_id, delivery_mode, starts_at, ends_at, time_zone, slug,
+                      is_published, one_instructor_max, room_max_student_count, capacity)
+SELECT metro_id, site_id, room_id, course_family_id, delivery_mode, '2027-02-20 14:00+00', '2027-02-20 18:00+00',
+       time_zone, '2027-02-20-wl-0023', true, 12, 20, 12
+  FROM sessions, ids WHERE sessions.id = s1;
+INSERT INTO session_products (session_id, product_id, course_family_id, delivery_mode, price_cents)
+SELECT (SELECT id FROM sessions WHERE slug = '2027-02-20-wl-0023'), product_id, course_family_id, delivery_mode, price_cents
+  FROM session_products, ids WHERE session_id = s1;
+SELECT pg_temp.book((SELECT id FROM sessions WHERE slug = '2027-02-20-wl-0023'), ap, 1, 'wlsame') FROM ids;
+INSERT INTO waitlist_entries (session_id, preferred_product_id, first_name, last_name, email, phone_e164, status)
+SELECT (SELECT id FROM sessions WHERE slug = '2027-02-20-wl-0023'), ap, 'Grp', 'Lead', 'grplead@example.test',
+       '+18045551300', 'card_pending' FROM ids;
+SELECT pg_temp.expect_error(
+  $q$INSERT INTO waitlist_entry_people (waitlist_entry_id, position, first_name, last_name, email)
+     SELECT id, 2, 'Al', 'Ready', 'wlsame1@example.test' FROM waitlist_entries WHERE email = 'grplead@example.test'$q$,
+  '23514', 'someone who already has the course within 18 months cannot be named on a waiting-list place');
+INSERT INTO waitlist_entry_people (waitlist_entry_id, position, first_name, last_name, email)
+SELECT id, 1, 'Grp', 'Lead', 'grplead@example.test' FROM waitlist_entries WHERE email = 'grplead@example.test';
+SELECT pg_temp.expect_error(format(
+  $q$INSERT INTO waitlist_entries (session_id, preferred_product_id, first_name, last_name, email, phone_e164, party_size)
+     VALUES ((SELECT id FROM sessions WHERE slug = '2027-02-20-wl-0023'), %s, 'Big', 'Group', 'biggrp@example.test',
+             '+18045551301', 8)$q$, ap),
+  '23514', 'places still saving their card count toward the list limit') FROM ids;
+SELECT pg_temp.check(NOT EXISTS (SELECT 1 FROM waitlist_queue WHERE email = 'grplead@example.test'),
+  'a place saving its card has no position in line yet');
+UPDATE waitlist_entries SET status = 'card_declined' WHERE email = 'grplead@example.test';
+SELECT pg_temp.check((SELECT position = 1 FROM waitlist_queue WHERE email = 'grplead@example.test'),
+  'a refused card keeps the place in line');
+SELECT pg_temp.expect_error(format(
+  $q$INSERT INTO waitlist_entries (session_id, preferred_product_id, first_name, last_name, email, phone_e164)
+     VALUES ((SELECT id FROM sessions WHERE slug = '2027-02-20-wl-0023'), %s, 'Grp', 'Again', 'grplead@example.test',
+             '+18045551300')$q$, ap),
+  '23505', 'one live place per email per class, a refused card included') FROM ids;
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'waitlist_offers_kind_check')
+                     AND (SELECT count(*) = 2 FROM app_settings
+                           WHERE key IN ('waitlist_enroll_cutoff_hours', 'waitlist_card_minutes')),
+  'waiting-list offers are a pay link or a charge to the saved card, with the 24-hour and card settings');
 
 \echo 'All schema checks passed.'
 ROLLBACK;

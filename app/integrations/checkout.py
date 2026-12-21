@@ -445,6 +445,9 @@ def handle_event(event: dict) -> str:
     """Apply one verified Stripe event. Returns 'processed' or 'ignored'."""
     kind = event.get("type", "")
     obj = (event.get("data") or {}).get("object") or {}
+    if kind == "checkout.session.completed" and obj.get("mode") == "setup":
+        from .. import waitlist
+        return waitlist.card_saved_event(obj)     # a waiting-list place saved its card (nothing charged)
     if kind in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
         if obj.get("payment_status") not in ("paid", "no_payment_required"):
             return "ignored"          # a delayed payment method; its success arrives later

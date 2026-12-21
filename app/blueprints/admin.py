@@ -752,9 +752,10 @@ def integrations():
 @auth.permission_required("system.health_view")
 def test_data():
     from .. import demo, practice, testdata
-    from .. import double_booking_practice
+    from .. import double_booking_practice, waitlist_practice
     return render_template("admin/test_data.html", refused=testdata.refused(), classes=testdata.classes(),
                            double_booking=double_booking_practice.summary() if not testdata.refused() else None,
+                           waitlist_set=waitlist_practice.summary() if not testdata.refused() else None,
                            practice=practice.summary(), practice_domain=practice.DOMAIN,
                            demo_sign_ins=demo.sign_ins() if not testdata.refused() else [],
                            kinds=testdata.KINDS, instructors=testdata.instructor_accounts(),
@@ -824,6 +825,20 @@ def test_data_post():
                 blocked, said = dbp.try_it(request.form.get("what", ""))
                 flash(("Refused by the database (nothing was kept): " if blocked else "") + said,
                       "ok" if blocked else "error")
+        elif do in ("waitlist_practice", "waitlist_practice_remove", "waitlist_practice_free", "waitlist_practice_try"):
+            from .. import waitlist_practice as wlp
+            if do == "waitlist_practice":
+                r = wlp.load(user.id)
+                flash(f"Waiting-list set made: classes W and N from {r['starts']:%a %b %-d}, {r['course']} at "
+                      f"{r['site']}, {r['city']}.", "ok")
+            elif do == "waitlist_practice_remove":
+                n = wlp.remove(user.id)
+                flash("Removed the waiting-list practice classes." if n else "There was no waiting-list set.", "ok")
+            elif do == "waitlist_practice_free":
+                flash(wlp.free_a_seat(), "ok")
+            else:
+                blocked, said = wlp.try_it(request.form.get("what", ""))
+                flash(("Refused (nothing was kept): " if blocked else "") + said, "ok" if blocked else "error")
         elif do == "remove":
             r = testdata.remove(user.id)
             flash(f"Removed {r['classes']} test classes and everything booked in them." if r["classes"]

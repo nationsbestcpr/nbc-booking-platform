@@ -192,6 +192,8 @@ CONTACT_FIELD_KEYS = {
     # A waiting-list seat offer: the pay link and when it runs out (class's local time).
     "contact_offer_link": "contact.nbc_offer_link",
     "contact_offer_expires": "contact.nbc_offer_expires",
+    # A waiting-list place's own page: change the card or leave the list (0023).
+    "contact_waitlist_link": "contact.nbc_waitlist_link",
     # Instructor bids (0013): the classes newly open to an instructor, the class they got, and their portal link.
     "contact_open_classes": "contact.nbc_open_classes",
     "contact_awarded_class": "contact.nbc_awarded_class",
@@ -204,7 +206,8 @@ DEFAULT_TAGS = {"student": "nbc-student", "booked_self": "nbc-booked-self",
                 "bring_a_friend": "nbc-bring-a-friend", "send_invite": "nbc-send-invite",
                 "payment_link": "nbc-send-payment-link", "class_moved": "nbc-class-moved", "waitlist": "nbc-waitlist",
                 "waitlist_offer": "nbc-waitlist-offer", "offer_expired": "nbc-offer-expired",
-                "waitlist_no_seat": "nbc-waitlist-no-seat",
+                "waitlist_no_seat": "nbc-waitlist-no-seat", "waitlist_enrolled": "nbc-waitlist-enrolled",
+                "waitlist_card_declined": "nbc-waitlist-card-declined",
                 "course_prefix": "nbc-course-", "city_prefix": "nbc-city-", "addon_prefix": "nbc-addon-",
                 "instructor": "nbc-instructor", "instructor_open_classes": "nbc-instructor-open-classes",
                 "instructor_class_awarded": "nbc-instructor-class-awarded",
@@ -252,6 +255,7 @@ FIELD_NAMES = {
     "contact_invite_link": "NBC Invite Link", "contact_booked_by": "NBC Booked By",
     "contact_payment_link": "NBC Payment Link", "contact_payment_amount": "NBC Payment Amount",
     "contact_offer_link": "NBC Offer Link", "contact_offer_expires": "NBC Offer Expires",
+    "contact_waitlist_link": "NBC Waitlist Link",
     "contact_open_classes": "NBC Open Classes", "contact_awarded_class": "NBC Awarded Class",
     "contact_portal_link": "NBC Portal Link",
     "contact_password_link": "NBC Password Link",
@@ -692,9 +696,10 @@ def sync_waitlist_entry(job: dict) -> None:
     """Someone joined a waiting list: their contact, and an opportunity in the Waitlisted stage
     (it moves to Pending if they get a seat and pay)."""
     entry = _entry(job["payload"]["entry_id"])
-    if entry is None or entry["status"] not in ("waiting", "offered", "offer_expired"):
+    if entry is None or entry["status"] not in ("waiting", "offered", "offer_expired", "card_declined"):
         return
     contact_id, _ = upsert_contact(entry["first_name"], entry["last_name"], entry["email"], entry["phone_e164"])
+    _waitlist_link(contact_id, entry)
     if not entry["ghl_opportunity_id"]:
         stage = _stage("waitlisted")
         res = _create_opportunity({
@@ -711,10 +716,18 @@ def sync_waitlist_entry(job: dict) -> None:
                           t["city_prefix"] + _slug(entry["metro_slug"])])
 
 
+def _waitlist_link(contact_id: str, entry: dict) -> None:
+    """The place's own page (change the card, leave the list) on the contact, when the field exists in GHL."""
+    if _field_ids().get("contact_waitlist_link"):
+        from ..waitlist import base_url
+        set_contact_fields(contact_id, {"contact_waitlist_link": f"{base_url()}/waitlist/place/{entry['public_id']}"})
+
+
 @handler("ghl", "waitlist_notice")
 def waitlist_notice(job: dict) -> None:
-    """A seat offer (link and expiry on the contact, then the offer tag), "Offer expired", or the
-    cut-off's "no seat opened" notice: each is a tag a GHL workflow starts on."""
+    """A pay link (link and expiry on the contact, then the offer tag), "Offer expired", the cut-off's "no seat
+    opened", "enrolled and charged" (saved card), "card refused" (with the link to save another card), or the
+    student leaving the list: each tag is what a GHL workflow starts on."""
     p = job["payload"]
     entry = _entry(p["entry_id"])
     if entry is None:
@@ -731,8 +744,14 @@ def waitlist_notice(job: dict) -> None:
         _retag(contact_id, t["waitlist_offer"])
     elif p["kind"] == "expired":
         _retag(contact_id, t["offer_expired"])
-    elif p["kind"] == "no_seat":
-        _retag(contact_id, t["waitlist_no_seat"])
+    elif p["kind"] == "enrolled":
+        _retag(contact_id, t["waitlist_enrolled"])
+    elif p["kind"] == "card_declined":
+        _waitlist_link(contact_id, entry)
+        _retag(contact_id, t["waitlist_card_declined"])
+    elif p["kind"] in ("no_seat", "left"):
+        if p["kind"] == "no_seat":
+            _retag(contact_id, t["waitlist_no_seat"])
         if entry["ghl_opportunity_id"]:
             stage = _stage("cancelled")
             _call("PUT", f"/opportunities/{entry['ghl_opportunity_id']}", json_body={

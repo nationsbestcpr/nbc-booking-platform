@@ -76,8 +76,11 @@
   <h2 id="wait-title">Waiting lists</h2>
   <ul class="list">
     {% for w in waiting %}
-    <li><span><strong>{{ w.course_name }}</strong><br><span class="meta num">{{ class_date(w.starts_at, w.time_zone) }} · {{ w.site_name }}</span></span>
-      {% if w.status == 'offered' %}<span class="status ok">Seat offered: check your texts</span>{% else %}<span class="status wait">Waiting{% if w.party_size > 1 %} · {{ w.party_size }} people{% endif %}</span>{% endif %}</li>
+    <li><span><strong>{{ w.course_name }}</strong><br><span class="meta num">{{ class_date(w.starts_at, w.time_zone) }} · {{ w.site_name }}</span><br><a class="small" href="{{ url_for('waiting.place_page', public_id=w.public_id) }}">Your place: change card or leave the list</a></span>
+      {% if w.status == 'card_declined' %}<span class="status bad">Card refused: save another card</span>
+      {% elif w.status == 'card_pending' %}<span class="status wait">Save a card to hold your place</span>
+      {% elif w.status == 'offered' %}<span class="status ok">{{ 'Getting your seat' if w.saved_card_last4 else 'Seat offered: check your texts' }}</span>
+      {% else %}<span class="status wait">Waiting{% if w.party_size > 1 %} · {{ w.party_size }} people{% endif %}</span>{% endif %}</li>
     {% endfor %}
   </ul>
 </section>

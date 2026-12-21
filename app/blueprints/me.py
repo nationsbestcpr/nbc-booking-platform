@@ -31,12 +31,14 @@ def home():
     user = auth.current_user()
     mine = classes.booked(user.id, user.email, user.email_verified)
     waiting = db.fetch_all("""
-        SELECT w.status, w.party_size, s.starts_at, s.time_zone, cf.name AS course_name, si.name AS site_name
+        SELECT w.public_id, w.status, w.party_size, w.saved_card_last4, s.starts_at, s.time_zone,
+               cf.name AS course_name, si.name AS site_name
           FROM waitlist_entries w
           JOIN sessions s ON s.id = w.session_id
           JOIN sites si ON si.id = s.site_id
           JOIN course_families cf ON cf.id = s.course_family_id
-         WHERE w.email = :email AND w.status IN ('waiting', 'offered') AND s.starts_at > now()
+         WHERE w.email = :email AND w.status IN ('card_pending', 'waiting', 'offered', 'offer_expired', 'card_declined')
+           AND s.starts_at > now()
          ORDER BY s.starts_at
     """, email=user.email) if user.email_verified else []
     found = classes.search(classes.filters_from(request.args))
