@@ -50,7 +50,9 @@ def refundable(conn: Connection, registration_id: int, *, lock: bool = True) -> 
     row = conn.execute(text("""
         SELECT r.id, r.order_id, r.amount_paid_cents, r.amount_refunded_cents, s.metro_id, o.livemode,
                (SELECT coalesce(sum(f.amount_cents), 0) FROM refunds f
-                 WHERE f.registration_id = r.id AND f.status IN ('requested', 'approved', 'processing')) AS pending
+                 WHERE f.registration_id = r.id AND f.status IN ('requested', 'approved', 'processing')) AS pending,
+               (SELECT coalesce(sum(c.amount_cents), 0) FROM credit_codes c
+                 WHERE c.source_registration_id = r.id AND c.status <> 'void') AS credited
           FROM registrations r JOIN orders o ON o.id = r.order_id JOIN sessions s ON s.id = r.session_id
          WHERE r.id = :r
     """ + ("   FOR NO KEY UPDATE OF r" if lock else "")), {"r": registration_id}).mappings().one()
@@ -63,7 +65,8 @@ def refundable(conn: Connection, registration_id: int, *, lock: bool = True) -> 
          WHERE p.order_id = :o AND p.method = 'card' AND p.status = 'succeeded' AND p.stripe_payment_intent_id IS NOT NULL
          ORDER BY p.id LIMIT 1
     """), {"o": row["order_id"]}).mappings().first()
-    left = row["amount_paid_cents"] - row["amount_refunded_cents"] - row["pending"]
+    # A seat turned into a credit code keeps its money on the code (0024): none of it can be refunded as well.
+    left = row["amount_paid_cents"] - row["amount_refunded_cents"] - row["pending"] - row["credited"]
     if payment:
         left = min(left, payment["left_on_payment"])
     # left < 0 means refunds asked for so far add up to more than was paid (checked again at approval)

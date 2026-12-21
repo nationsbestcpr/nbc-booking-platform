@@ -70,6 +70,9 @@ uses another name.
 | `nbc-waitlist-offer` | someone waiting | a seat is held for them: the offer link and expiry are on the contact |
 | `nbc-offer-expired` | someone waiting | they didn't pay within 2 hours; they keep their place |
 | `nbc-waitlist-no-seat` | someone waiting | the list closed (cut-off) and no seat opened |
+| `nbc-credit-issued` | whoever turned a seat into credit (or the buyer, when customer service did) | the code, amount and expiry are on the contact (`nbc_credit_code`, `nbc_credit_amount`, `nbc_credit_expires`) |
+| `nbc-credit-gift` | the friend a credit was sent to | the same fields, plus `nbc_credit_from` (the sender's first name) |
+| `nbc-credit-reminder` | the holder of an unused credit | every `credit_reminder_days` (30) until it's used or runs out |
 
 ## 3. Workflows to build from the templates
 
@@ -79,9 +82,12 @@ uses another name.
 | Booking confirmation | Opportunity created in Community Class, stage Pending | Confirmation template (class fields above) |
 | Booked-for-you note to the booker (optional) | Contact tag added: `nbc-booker` | "Your team is booked" template |
 | Payment link | Contact tag added: `nbc-send-payment-link` | Email and SMS with `{{contact.nbc_payment_link}}` and `{{contact.nbc_payment_amount}}` |
-| Class changed | Contact tag added: `nbc-class-moved` | New date, time and place (opportunity fields `course_date`, `course_location`) |
+| Class changed | Contact tag added: `nbc-class-moved` | The updated confirmation: `{{contact.nbc_class_details}}` (course, date and time, place, who, in the class's time zone) and `{{contact.nbc_booking_link}}`. Sent for customer service moves and the student's own |
 | Joined the waiting list (card saved) | Contact tag added: `nbc-waitlist` | "You're on the list": if a seat opens 24+ hours before class we charge your card and book it; leave or change the card at `{{contact.nbc_waitlist_link}}` |
-| Enrolled from the waiting list | Contact tag added: `nbc-waitlist-enrolled` (and the booking's own confirmation) | "A seat opened: we charged your card and you're booked" |
+| Enrolled from the waiting list | Contact tag added: `nbc-waitlist-enrolled` | The booking confirmation for the person who joined (their Waitlisted opportunity moves to Pending, so "opportunity created" doesn't fire for them): `{{contact.nbc_class_details}}` and the button `{{contact.nbc_booking_link}}`. Others in their group get new opportunities, so the usual confirmation |
+| Credit code issued | Contact tag added: `nbc-credit-issued` | The code, amount and use-by date; book at the site |
+| Credit code from a friend | Contact tag added: `nbc-credit-gift` | "{{contact.nbc_credit_from}} sent you a class credit" with the code |
+| Credit code reminder | Contact tag added: `nbc-credit-reminder` | "Your class credit is waiting" with the code and what's left |
 | Card refused | Contact tag added: `nbc-waitlist-card-declined` | "Your card was refused, the seat went to the next person; save another card to keep your place" at `{{contact.nbc_waitlist_link}}` |
 | Seat offer (places without a saved card) | Contact tag added: `nbc-waitlist-offer` | Email and SMS: pay by `{{contact.nbc_offer_expires}}` at `{{contact.nbc_offer_link}}` |
 | Offer expired | Contact tag added: `nbc-offer-expired` | "The time ran out; you're still on the list" |

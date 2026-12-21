@@ -45,7 +45,8 @@
 </div>
 {% endmacro %}
 
-{% macro class_rows(found, empty='No classes match. Try another course or a wider date range.', book_endpoint='book.form', book_label='Book') %}
+{% macro class_rows(found, empty='No classes match. Try another course or a wider date range.', book_endpoint='book.form', book_label='Book', link_target=none) %}
+{% set tgt = (' target="' ~ link_target ~ '" rel="noopener"')|safe if link_target else '' %}
 {% if found.classes %}
 <p class="muted small num results-line">
   {{ (found.page - 1) * found.f.per + 1 }}–{{ (found.page - 1) * found.f.per + found.classes|length }} of {{ found.total }} upcoming class{{ 'es' if found.total != 1 }}{% if found.chosen %} in {{ found.chosen.name }}, {{ found.chosen.state_code }}{% endif %}
@@ -58,15 +59,15 @@
       {% for c in items %}
       <li class="class-row">
         <span class="cr-time num">{{ class_time(c.starts_at, c.ends_at, c.time_zone) }}</span>
-        <span class="cr-what"><a href="/{{ c.city_slug }}/{{ c.course_slug }}/{{ c.slug }}/"><strong>{{ c.course_name }}</strong></a><span class="muted small">{{ c.delivery_mode|capitalize }}</span></span>
+        <span class="cr-what"><a href="/{{ c.city_slug }}/{{ c.course_slug }}/{{ c.slug }}/"{{ tgt }}><strong>{{ c.course_name }}</strong></a><span class="muted small">{{ c.delivery_mode|capitalize }}</span></span>
         <span class="cr-where">{{ c.site_name }}<span class="muted small">{{ c.site_city }}, {{ c.state_code }}{% if c.miles is not none %} · <span class="num">{{ c.miles|round|int }} mi</span>{% endif %}</span></span>
         <span class="cr-price">{% for o in c.offers or [] %}<span>{{ o.name }} <strong class="num">{{ o.price|money }}</strong></span>{% endfor %}</span>
+        {#- No seats-left count (12/7 decision): a low number puts students off and shows competitors our numbers. -#}
         {% if c.seats_left <= 0 %}
           <span class="seats full">Full</span>
-          <span class="pill plain small-pill" aria-disabled="true">Waitlist soon</span>
+          {% if c.location_type == 'co_instructor' %}<a class="pill plain small-pill" href="{{ url_for(book_endpoint, public_id=c.public_id) }}"{{ tgt }}>Join the waiting list</a>{% endif %}
         {% else %}
-          <span class="seats {{ 'low' if c.seats_left <= 3 }} num">{{ c.seats_left }} seat{{ 's' if c.seats_left != 1 }} left</span>
-          <a class="pill small-pill" href="{{ url_for(book_endpoint, public_id=c.public_id) }}">{{ book_label }} <span class="arrow" aria-hidden="true">→</span></a>
+          <a class="pill small-pill" href="{{ url_for(book_endpoint, public_id=c.public_id) }}"{{ tgt }}>{{ book_label }} <span class="arrow" aria-hidden="true">→</span></a>
         {% endif %}
       </li>
       {% endfor %}
@@ -101,16 +102,16 @@
 {% endmacro %}
 
 {#- The whole search: filters, "near me", the list and the pages. -#}
-{% macro search(found, endpoint, anchor='classes', empty_none='No classes are on sale right now. New dates are added every week.', book_endpoint='book.form', book_label='Book') %}
+{% macro search(found, endpoint, anchor='classes', empty_none='No classes are on sale right now. New dates are added every week.', book_endpoint='book.form', book_label='Book', link_target=none, city_links=true) %}
 {% if not found.cities %}
 <div class="empty">{{ empty_none }}</div>
 {% else %}
 {{ finder(found, endpoint, anchor) }}
 {{ near_bar(found, endpoint, anchor) }}
-{{ class_rows(found, book_endpoint=book_endpoint, book_label=book_label) }}
+{{ class_rows(found, book_endpoint=book_endpoint, book_label=book_label, link_target=link_target) }}
 {{ pager(found, endpoint, anchor) }}
-<nav class="city-links" aria-label="Classes by city"><span class="small muted">Classes by city:</span>
-  {% for c in found.cities %}<a class="small" href="/{{ c.slug }}/">{{ c.name }}, {{ c.state_code }}</a>{% endfor %}</nav>
+{% if city_links %}<nav class="city-links" aria-label="Classes by city"><span class="small muted">Classes by city:</span>
+  {% for c in found.cities %}<a class="small" href="/{{ c.slug }}/">{{ c.name }}, {{ c.state_code }}</a>{% endfor %}</nav>{% endif %}
 {% endif %}
 {% endmacro %}
 

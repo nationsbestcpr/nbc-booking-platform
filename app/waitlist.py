@@ -584,7 +584,8 @@ def _enrolled(o: dict, total: int, intent: str | None) -> int:
             return 0
         enqueue(conn, "ghl", "waitlist_notice", key=f"ghl-waitlist-enrolled-{o['id']}", entity_type="waitlist_entry",
                 entity_id=o["waitlist_entry_id"],
-                payload={"entry_id": o["waitlist_entry_id"], "kind": "enrolled", "amount_cents": total})
+                payload={"entry_id": o["waitlist_entry_id"], "kind": "enrolled", "amount_cents": total,
+                         "order_id": o["order_id"]})
     return 1
 
 
@@ -844,10 +845,19 @@ def converted(conn: Connection, hold_id: int, order_id: int) -> None:
     is done, and the seat keeps the entry's GHL opportunity (Waitlisted -> Pending)."""
     row = conn.execute(text("""
         UPDATE waitlist_offers SET status = 'accepted', accepted_at = now(), order_id = :o
-         WHERE seat_hold_id = :h RETURNING waitlist_entry_id
+         WHERE seat_hold_id = :h RETURNING id, waitlist_entry_id
     """), {"h": hold_id, "o": order_id}).mappings().first()
     if not row:
         return
+    # The person who joined gets the "enrolled" email with the class details: the opportunity they already have moves
+    # to Pending (no new one), so GHL's "opportunity created" confirmation doesn't run for them. Same key as the
+    # saved-card path (_enrolled), so it's sent once.
+    from .integrations.outbox import enqueue
+    paid = conn.execute(text("SELECT total_cents FROM orders WHERE id = :o"), {"o": order_id}).scalar()
+    enqueue(conn, "ghl", "waitlist_notice", key=f"ghl-waitlist-enrolled-{row['id']}", entity_type="waitlist_entry",
+            entity_id=row["waitlist_entry_id"],
+            payload={"entry_id": row["waitlist_entry_id"], "kind": "enrolled", "amount_cents": paid,
+                     "order_id": order_id})
     entry = conn.execute(text("""
         UPDATE waitlist_entries SET status = 'converted', status_changed_at = now() WHERE id = :e
         RETURNING email, ghl_opportunity_id

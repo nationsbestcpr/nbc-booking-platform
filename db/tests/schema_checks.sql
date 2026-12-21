@@ -1198,5 +1198,81 @@ SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'waitli
                            WHERE key IN ('waitlist_enroll_cutoff_hours', 'waitlist_card_minutes')),
   'waiting-list offers are a pay link or a charge to the saved card, with the 24-hour and card settings');
 
+-- ---------------------------------------------------------------------------
+-- 0024: credit codes and the transfer rules
+-- ---------------------------------------------------------------------------
+INSERT INTO sessions (metro_id, site_id, room_id, course_family_id, delivery_mode, starts_at, ends_at, time_zone, slug,
+                      is_published, one_instructor_max, room_max_student_count, capacity)
+SELECT metro_id, site_id, room_id, course_family_id, delivery_mode, '2027-03-06 14:00+00', '2027-03-06 18:00+00',
+       time_zone, '2027-03-06-cr-0024', true, 12, 20, 12
+  FROM sessions, ids WHERE sessions.id = s1;
+INSERT INTO sessions (metro_id, site_id, room_id, course_family_id, delivery_mode, starts_at, ends_at, time_zone, slug,
+                      is_published, one_instructor_max, room_max_student_count, capacity)
+SELECT metro_id, site_id, room_id, course_family_id, delivery_mode, now() + interval '5 hours',
+       now() + interval '9 hours', time_zone, 'soon-cr-0024', true, 12, 20, 12
+  FROM sessions, ids WHERE sessions.id = s1;
+INSERT INTO session_products (session_id, product_id, course_family_id, delivery_mode, price_cents)
+SELECT x.id, sp.product_id, sp.course_family_id, sp.delivery_mode, sp.price_cents
+  FROM session_products sp, ids, sessions x WHERE sp.session_id = s1 AND x.slug IN ('2027-03-06-cr-0024', 'soon-cr-0024');
+SELECT pg_temp.book((SELECT id FROM sessions WHERE slug = '2027-03-06-cr-0024'), ap, 1, 'credit') FROM ids;
+UPDATE registrations SET amount_paid_cents = 10800 WHERE attendee_email = 'credit1@example.test';
+SELECT pg_temp.expect_error(
+  $q$INSERT INTO credit_codes (code, amount_cents, balance_cents, source_registration_id, issued_to_first_name,
+                               issued_to_email, via, expires_at, livemode)
+     SELECT 'NBC-AAAA-BBBB', 10800, 10800, id, 'Student', 'credit1@example.test', 'student', now() + interval '1 year', false
+       FROM registrations WHERE attendee_email = 'credit1@example.test'$q$,
+  '23514', 'a credit needs its seat turned in first');
+UPDATE registrations SET status = 'cancelled', cancelled_at = now(), cancel_reason_code = 'credit'
+ WHERE attendee_email = 'credit1@example.test';
+SELECT pg_temp.expect_error(
+  $q$INSERT INTO credit_codes (code, amount_cents, balance_cents, source_registration_id, issued_to_first_name,
+                               issued_to_email, via, expires_at, livemode)
+     SELECT 'NBC-AAAA-BBBB', 10900, 10900, id, 'Student', 'credit1@example.test', 'student', now() + interval '1 year', false
+       FROM registrations WHERE attendee_email = 'credit1@example.test'$q$,
+  '23514', 'a credit is worth at most what its seat paid');
+INSERT INTO credit_codes (code, amount_cents, balance_cents, source_registration_id, issued_to_first_name,
+                          issued_to_email, via, expires_at, livemode)
+SELECT 'NBC-AAAA-BBBB', 10800, 10800, id, 'Student', 'credit1@example.test', 'student', now() + interval '1 year', false
+  FROM registrations WHERE attendee_email = 'credit1@example.test';
+INSERT INTO orders (channel, buyer_first_name, buyer_last_name, buyer_email, livemode, subtotal_cents, total_cents,
+                    discount_cents)
+VALUES ('web', 'Use', 'Credit', 'usecredit@example.test', false, 10800, 4800, 6000);
+INSERT INTO credit_redemptions (credit_code_id, order_id, amount_cents)
+SELECT (SELECT id FROM credit_codes WHERE code = 'NBC-AAAA-BBBB'), id, 6000 FROM orders WHERE buyer_email = 'usecredit@example.test';
+SELECT pg_temp.check((SELECT balance_cents = 4800 AND status = 'active' FROM credit_codes WHERE code = 'NBC-AAAA-BBBB'),
+  'using a code takes its amount off the balance');
+INSERT INTO orders (channel, buyer_first_name, buyer_last_name, buyer_email, livemode, subtotal_cents, total_cents)
+VALUES ('web', 'Too', 'Much', 'toomuch@example.test', false, 10800, 10800);
+SELECT pg_temp.expect_error(
+  $q$INSERT INTO credit_redemptions (credit_code_id, order_id, amount_cents)
+     SELECT (SELECT id FROM credit_codes WHERE code = 'NBC-AAAA-BBBB'), id, 5000 FROM orders WHERE buyer_email = 'toomuch@example.test'$q$,
+  '23514', 'a code can''t be used for more than its balance');
+UPDATE orders SET status = 'expired', expired_at = now() WHERE buyer_email = 'usecredit@example.test';
+SELECT pg_temp.check((SELECT balance_cents = 10800 FROM credit_codes WHERE code = 'NBC-AAAA-BBBB')
+                     AND (SELECT reversed_at IS NOT NULL FROM credit_redemptions d JOIN orders o ON o.id = d.order_id
+                           WHERE o.buyer_email = 'usecredit@example.test'),
+  'an order that lapses unpaid gives its credit back');
+SELECT pg_temp.book((SELECT id FROM sessions WHERE slug = '2027-03-06-cr-0024'), ap, 1, 'mover') FROM ids;
+SELECT pg_temp.expect_error(
+  $q$INSERT INTO registration_transfers (registration_id, from_session_id, from_product_id, to_session_id, to_product_id,
+                                         reason, via)
+     SELECT r.id, r.session_id, r.product_id, (SELECT id FROM sessions WHERE slug = 'soon-cr-0024'), r.product_id,
+            'customer_request', 'customer_link'
+       FROM registrations r WHERE attendee_email = 'mover1@example.test'$q$,
+  '23514', 'no transfer into a class starting within 24 hours');
+INSERT INTO registration_transfers (registration_id, from_session_id, from_product_id, to_session_id, to_product_id,
+                                    reason, via)
+SELECT r.id, r.session_id, r.product_id, s1, r.product_id, 'customer_request', 'customer_link'
+  FROM registrations r, ids WHERE attendee_email = 'mover1@example.test';
+SELECT pg_temp.expect_error(
+  $q$INSERT INTO registration_transfers (registration_id, from_session_id, from_product_id, to_session_id, to_product_id,
+                                         reason, via)
+     SELECT r.id, r.session_id, r.product_id, ids.s1, r.product_id, 'customer_request', 'customer_link'
+       FROM registrations r, ids WHERE attendee_email = 'mover1@example.test'$q$,
+  '23514', 'a student moves a seat themselves only once');
+SELECT pg_temp.check((SELECT count(*) = 2 FROM role_permissions WHERE role_code = 'customer_service'
+                       AND permission_code IN ('booking.credit', 'certificate.record')),
+  'customer service can turn seats into credit and record certificate links');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

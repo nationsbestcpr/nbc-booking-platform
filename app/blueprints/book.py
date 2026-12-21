@@ -190,7 +190,7 @@ def submit(public_id: str):
                                  attendees=attendees, base_url=_base_url(), buyer_user_id=user.id,
                                  client_ip=request.remote_addr, user_agent=request.headers.get("User-Agent"),
                                  booking_answers=booking_answers, booking_addon_ids=booking_addon_ids,
-                                 ship_to=ship_to)
+                                 ship_to=ship_to, credit_code=f.get("credit_code", ""))
             return redirect(url, code=303)
         except checkout.BookingError as exc:
             error = str(exc)

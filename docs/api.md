@@ -113,6 +113,21 @@ must have it.
 | POST | `/api/v1/refunds/<id>/approve` | refund.approve_large | Someone with the permission for that city (Customer service, Superadmin) approves; it goes to Stripe |
 | POST | `/api/v1/refunds/<id>/turn-down` | refund.approve_large | `{"why": "…"}` |
 
+### Credit codes and certificates (0024)
+
+| Method | Path | Needs | What it does |
+|---|---|---|---|
+| GET | `/api/v1/bookings/<seat>/credit-preview` | booking.credit | Whether the seat can be turned into credit, and for how much (what it paid, less refunds) |
+| POST | `/api/v1/bookings/<seat>/credit` | booking.credit | `{"gift_email", "note"}` (both optional). The seat is cancelled (`credit`), its place goes to the waiting list first, and a code worth what it paid goes to the buyer by GHL (and to `gift_email`). Returns `code`, `amount_cents`, `expires_at` |
+| GET | `/api/v1/credits` | booking.credit | `?email=` (holder or friend) or `?code=`: codes with balance, status and where they were used |
+| PUT | `/api/v1/bookings/<seat>/certificate` | certificate.record | `{"url": "https://…"}` (null clears it): the student's Red Cross certificate link, shown on their booking page |
+| POST | `/api/v1/certificates` | certificate.record | `{"certificates": [{"booking_id", "url"}, …]}` (up to 2000). Unknown bookings and bad links are listed, not fatal |
+
+Students do the same themselves on their booking page (“Change date or get credit”): move to a class of the same
+course and price within 15 miles over the next 14 days (once per seat; free and unlimited after NBC cancels the class),
+or turn the seat into a credit code. Never inside 24 hours of class, and never for instructor training (customer
+service handles those). Without a certificate link 24 hours after class, the student's page shows a delay notice.
+
 ### Waiting lists
 
 | Method | Path | Needs | What it does |

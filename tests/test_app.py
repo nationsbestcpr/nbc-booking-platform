@@ -37,7 +37,7 @@ def test_landing_page_lists_classes_on_sale(client):
     assert "Find the CPR Class" in html
     assert "Henrico (Three Chopt)" in html
     assert "$108" in html and "$88" in html
-    assert "3 seats left" in html                  # Moorefield, nearly full
+    assert "seats left" not in html                # no seats-left count (12/7 decision)
     assert ">Full<" in html                          # Henrico Jan 16
     assert "Thursday" in html or "Saturday" in html or "day," in html   # grouped under day headings
     assert "Galleria" not in html                    # Houston is still on Enrollware

@@ -156,6 +156,7 @@ def search(f: Filters) -> dict[str, Any]:
     f.page = min(f.page, pages)
     rows = db.fetch_all(f"""
         SELECT s.id, s.public_id, s.slug, s.starts_at, s.ends_at, s.time_zone, s.delivery_mode, s.local_date,
+               s.location_type,
                m.name AS city_name, m.state_code, m.slug AS city_slug,
                si.name AS site_name, si.city AS site_city, cf.name AS course_name, cf.code AS course_code,
                cf.slug AS course_slug,
@@ -246,6 +247,8 @@ def seat(user_id: int, email: str, email_verified: bool, public_id: str) -> dict
         SELECT r.id, r.public_id, r.status, r.attendee_first_name, r.attendee_last_name, r.attendee_email,
                r.is_bring_a_friend, r.unit_price_cents, r.discount_cents, r.amount_paid_cents, r.amount_refunded_cents,
                r.checked_in_at, r.completed_at, r.cancelled_at, r.cancel_reason_code, r.prerequisites_done_at,
+               r.certificate_url, r.certificate_recorded_at,
+               (SELECT c.code FROM credit_codes c WHERE c.source_registration_id = r.id) AS credit_code,
                o.id AS order_id, o.public_id AS order_public_id, o.status AS order_status, o.channel,
                o.buyer_user_id = :uid AS bought_here, o.buyer_first_name, o.buyer_last_name, o.buyer_email,
                o.total_cents, o.amount_paid_cents AS order_paid_cents, o.amount_refunded_cents AS order_refunded_cents,

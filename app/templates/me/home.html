@@ -27,9 +27,10 @@
       </div>
       <div class="bc-side">
         {% if r.status == 'awaiting_payment' %}<span class="status wait">Payment due</span>
-        {% elif r.status == 'displaced' %}<span class="status bad">Class cancelled: we'll contact you</span>
+        {% elif r.status == 'displaced' %}<span class="status bad">Class cancelled: pick a new date</span>
         {% else %}<span class="status ok">Booked</span>{% endif %}
         <a class="small" href="{{ url_for('me.booking', public_id=r.public_id) }}">Details</a>
+        {% if r.status in ('confirmed', 'displaced') %}<a class="small" href="{{ url_for('me.change', public_id=r.public_id) }}">{{ 'Pick a new class' if r.status == 'displaced' else 'Change date or get credit' }}</a>{% endif %}
         <a class="small" href="{{ url_for('me.booking_ics', public_id=r.public_id) }}">Add to calendar</a>
         <a class="small" href="https://www.google.com/maps/search/?api=1&query={{ (r.address_line1 ~ ', ' ~ r.site_city ~ ', ' ~ r.site_state ~ ' ' ~ r.postal_code)|urlencode }}" target="_blank" rel="noopener">Directions</a>
         {% if r.mine and r.bought_here and friend.enabled and r.can_add_seat %}<a class="small" href="{{ url_for('book.friend', public_id=r.session_public_id, order=r.order_public_id, product=r.product_id) }}">Bring a friend</a>{% endif %}
@@ -37,7 +38,7 @@
     </li>
     {% endfor %}
   </ul>
-  <p class="muted small">Need to change or cancel a booking? Email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a> and we'll sort it out.</p>
+  <p class="muted small">Need another date? Use “Change date or get credit” on a booking (up to 24 hours before class). For anything else, email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a>.</p>
   {% else %}
   <div class="empty">
     {% if current_user.signup_intent == 'instructor' and not current_user.has_role('instructor') %}
@@ -68,6 +69,31 @@
         <td>{% if not (st and (st.joined or st.sending)) %}<form method="post" action="{{ url_for('me.resend_invite', reg_public_id=r.public_id) }}">{{ csrf_input() }}<button class="btn-small" type="submit">Send again</button></form>{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table></div>
+</section>
+{% endif %}
+
+{% if credits %}
+<section class="panel" id="credits" aria-labelledby="credits-title">
+  <h2 id="credits-title">Your credit codes</h2>
+  <p class="small muted">Type a code in the “Credit code” box when you book. Anyone can use it, so you can also give it to a friend.</p>
+  <ul class="list">
+    {% for c in credits %}
+    <li><span><strong class="num">{{ c.code }}</strong>{% if c.course_name %} <span class="muted small">· from a {{ c.course_name }} booking</span>{% endif %}<br>
+      <span class="meta num">{{ c.balance_cents|money }} left of {{ c.amount_cents|money }} · use by {{ c.expires_at.strftime('%B %-d, %Y') }}</span>
+      {% if c.gift_email %}<br><span class="meta small">Sent to {{ c.gift_email }}{% if c.gift_sent_at %} {{ c.gift_sent_at|office_time }}{% endif %}</span>{% endif %}
+      {% if c.status == 'active' and c.live and c.balance_cents > 0 %}
+      <form method="post" action="{{ url_for('me.credit_gift', public_id=c.public_id) }}" class="inline-form" style="margin-top:.4rem">
+        {{ csrf_input() }}
+        <label class="sr-only" for="gift-{{ c.public_id }}">Friend's email</label>
+        <input type="email" id="gift-{{ c.public_id }}" name="email" placeholder="Friend's email" required style="max-width:15rem">
+        <button class="btn-small" type="submit">Email it to a friend</button>
+      </form>
+      {% endif %}</span>
+      {% if c.status == 'used' or c.balance_cents == 0 %}<span class="status off">Used</span>
+      {% elif not c.live %}<span class="status off">Ran out</span>
+      {% else %}<span class="status ok">Ready to use</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
 </section>
 {% endif %}
 

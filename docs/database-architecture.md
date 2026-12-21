@@ -197,6 +197,20 @@ keeps its place but isn't re-offered automatically. Only co-instructor
 locations have a list (`sessions.waitlist_limit` is 0 elsewhere), and nobody
 is charged inside 24 hours (`waitlist_enroll_cutoff_hours`).
 
+**Self-service and credit codes** (0024, 12/16 decisions): a student moves
+their own seat (`registration_transfers.via = 'customer_link'`) to a class of
+the same course and price within `self_transfer_miles` over the next
+`self_transfer_days`, at most `self_transfers_per_seat` times (a class NBC
+cancelled doesn't count). No transfer inside `transfer_cutoff_hours` of either
+class, self-service or a customer's request to customer service (the database
+refuses it). A seat can instead be turned into a **credit code**
+(`credit_codes`): the seat is cancelled with reason `credit`, the code is worth
+what the seat paid (less refunds) and anyone can use it at checkout
+(`credit_redemptions`: held with the seats, given back if the order lapses). A
+credited seat can't also be refunded. Certificate links the Ops Hub records sit
+on `registrations.certificate_url`; the student's page shows a delay notice when
+none is recorded `certificate_delay_hours` after class.
+
 ## What the database guarantees on its own
 
 These hold however the code is written. Each is covered by

@@ -8,6 +8,7 @@
     POST /admin/integrations/jobs/<id>/retry   Retry one item           system.issue_resolve
     POST /admin/integrations/issues/<id>/resolve  Mark a problem fixed  system.issue_resolve
     POST /admin/locations/<id>/booking         Switch a city's booking  settings.manage
+    POST /admin/integrations/class-search      Sites that may show the class search  settings.manage
 
 Every action is written to the action log in the same transaction as its
 change (the sync itself keeps its own record in integration_runs).
@@ -145,6 +146,31 @@ def ghl_create_fields():
     except IntegrationError as exc:
         flash(str(exc), "error")
     return redirect(url_for("admin.integrations"))
+
+
+@bp.post("/integrations/class-search")
+@auth.permission_required("settings.manage")
+def class_search_sites():
+    """Which websites may show the class search in a frame (blank or * for any website)."""
+    from .vendors import parse_sites
+    raw = request.form.get("sites", "").strip()
+    sites, bad = parse_sites(raw or "*")
+    if bad:
+        flash("These aren't website addresses (use https://example.com): " + ", ".join(bad) + ". Nothing was changed.",
+              "error")
+        return redirect(url_for("admin.integrations") + "#class-search")
+    value = " ".join(sites)
+    with db.transaction() as conn:
+        before = conn.execute(text("SELECT value #>> '{}' FROM app_settings WHERE key = 'class_search_embed_sites'")).scalar()
+        conn.execute(text("""UPDATE app_settings SET value = to_jsonb(CAST(:v AS text)), updated_by_user_id = :u,
+                                    updated_at = now() WHERE key = 'class_search_embed_sites'"""),
+                     {"v": value, "u": auth.current_user().id})
+        audit.record(conn, "settings.change", "app_setting", None, before={"key": "class_search_embed_sites",
+                                                                          "value": before},
+                     after={"key": "class_search_embed_sites", "value": value})
+    flash("Saved: " + ("any website can show the class search." if value == "*" else "only " + value + " can show it."),
+          "ok")
+    return redirect(url_for("admin.integrations") + "#class-search")
 
 
 @bp.post("/integrations/queue/run")

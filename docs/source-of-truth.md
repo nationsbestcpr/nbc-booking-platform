@@ -161,7 +161,8 @@ screens are live (`app/areas.py`).
 | Data | Engine stores | Why |
 |---|---|---|
 | Roster export (RCLC-ready) | Generated on demand. `sessions.roster_exported_at` plus an audit row. | |
-| Certificates, online coursework completion | **Not stored** | They live in RCLC. Only Instructor Training prerequisites received are noted (`registrations.prerequisites_done_at`), because the policy's 3-day deadline depends on it. |
+| Certificates, online coursework completion | **Not stored**, except the link | They live in RCLC. Only Instructor Training prerequisites received are noted (`registrations.prerequisites_done_at`), because the policy's 3-day deadline depends on it. |
+| Certificate link (0024) | **Copy**: `registrations.certificate_url`, recorded by the Ops Hub (`PUT /api/v1/bookings/<seat>/certificate`) | The student's page shows the link, or a delay notice when none is recorded 24 hours after class (12/16 decision: replaces the hub's delay messages). The certificate itself stays in RCLC. |
 
 ### Zapier
 
@@ -180,6 +181,8 @@ nothing here is stored for it.
 - Booking questions and their answers (`booking_questions`, `booking_answers`), and add-ons with what each order bought (`addons`, `order_addons`): set up by staff in Admin → Booking setup, so a new question or add-on is data, not a release
 - Who booked whom: `orders.buyer_*` / `buyer_user_id` against each `registrations.attendee_*`, friends' seats (`registrations.is_bring_a_friend`) and follow-up purchases (`orders.parent_order_id`), and attendee invites (`action_tokens`, `notifications`)
 - The same-course rule (one email, one seat in a course per `same_course_block_months`), enforced by a trigger on `registrations`
+- Credit codes (0024): a seat turned into a code worth what it paid (`credit_codes`), and where each code was used (`credit_redemptions`). Stripe only sees the amount taken off a checkout (a one-time coupon); the code and its balance live here
+- Self-service transfers (0024): `registration_transfers` with `via = 'customer_link'`, the 24-hour rule and the once-per-seat limit, enforced by a trigger
 
 ## Environments
 

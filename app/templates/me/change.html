@@ -1,0 +1,55 @@
+{% extends "dash/layout.html" %}
+{% block title %}Change booking · {{ r.course_name }}{% endblock %}
+{% block heading %}Change <span class="accent">Your Booking</span>{% endblock %}
+{% block subhead %}<p>{{ r.course_name }} · {{ class_date(r.starts_at, r.time_zone) }} · {{ r.site_name }}{% if not r.mine %} · seat for {{ r.attendee_first_name }} {{ r.attendee_last_name }}{% endif %}</p>{% endblock %}
+{% block panel %}
+<p class="small"><a href="{{ url_for('me.booking', public_id=r.public_id) }}">← Back to the booking</a></p>
+{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+<section class="panel" aria-labelledby="move-title">
+  <h2 id="move-title">{% if moves.displaced %}Pick a new class{% else %}Move to another date{% endif %}</h2>
+  {% if moves.allowed %}
+    <p class="small muted">{% if moves.displaced %}We cancelled your class, so moving is free.{% else %}Free, once per seat, up to {{ moves.cfg.cutoff_hours }} hours before class.{% endif %}
+      These are {{ r.course_name }} classes within {{ moves.cfg.miles }} miles over the next {{ moves.cfg.days }} days, at the same price.</p>
+    {% if moves.classes %}
+    <form method="post" action="{{ url_for('me.move', public_id=r.public_id) }}">
+      {{ csrf_input() }}
+      <fieldset class="field">
+        <legend class="sr-only">New class</legend>
+        <div class="choice-list">
+          {% for c in moves.classes %}
+          <label class="tile wide"><input type="radio" name="to" value="{{ c.public_id }}" required {{ 'checked' if loop.first }}>
+            <strong class="num">{{ class_date(c.starts_at, c.time_zone) }} · {{ class_time(c.starts_at, c.ends_at, c.time_zone) }}</strong>
+            <span>{{ c.site_name }} · {{ c.address_line1 }}, {{ c.site_city }}, {{ c.site_state }}{% if c.miles is not none %} · <span class="num">{{ c.miles|round(1) }} mi</span>{% endif %}</span></label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <p class="small muted">Your seat moves straight away and we email you the new date and place.</p>
+      <button class="pill red" type="submit">Move my seat <span class="arrow" aria-hidden="true">→</span></button>
+    </form>
+    {% else %}
+    <div class="empty">No other {{ r.course_name }} class nearby has a seat in the next {{ moves.cfg.days }} days. You can turn the seat into credit below, or email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a> and we'll find you a date.</div>
+    {% endif %}
+  {% else %}
+    <p class="notice warn">{{ moves.why }}</p>
+  {% endif %}
+</section>
+
+<section class="panel" aria-labelledby="credit-title">
+  <h2 id="credit-title">Turn it into credit</h2>
+  {% if credit.allowed %}
+    <p>Give up this seat for a credit code worth <strong class="num">{{ credit.amount_cents|money }}</strong>, good for {{ credit.valid_days }} days on any class. Anyone can use the code, so you can pass it to a friend.</p>
+    <form method="post" action="{{ url_for('me.credit', public_id=r.public_id) }}" class="book-form" style="max-width:34rem">
+      {{ csrf_input() }}
+      <div class="field"><label for="gift_email">Email it to a friend too <span class="muted">(optional)</span></label>
+        <input type="email" id="gift_email" name="gift_email" value="{{ form.get('gift_email', '') }}" placeholder="friend@example.com">
+        <span class="hint">We always email the code to you; add a friend's email to send it to them as well.</span></div>
+      <label class="check"><input type="checkbox" name="confirm" value="yes" {{ 'checked' if form.get('confirm') == 'yes' }}> I understand my seat in this class is given up for the credit.</label>
+      <button class="pill plain" type="submit" style="align-self:flex-start">Get my credit code <span class="arrow" aria-hidden="true">→</span></button>
+    </form>
+  {% else %}
+    <p class="notice warn">{{ credit.why }}</p>
+  {% endif %}
+</section>
+<p class="small muted">Transfers and credits more than 24 hours before class have no fee. Within 24 hours of class, or for instructor training, email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a>. Refunds follow our terms and are handled by our team.</p>
+{% endblock %}

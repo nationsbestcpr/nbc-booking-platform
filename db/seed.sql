@@ -345,3 +345,27 @@ UPDATE roles SET description = 'Every customer account: book classes, see their 
                                'certificates. Given when the account is made. Instructor and staff accounts '
                                'never hold it: they book with a separate student account.'
  WHERE code = 'student';
+
+-- Self-service transfers, credit codes and certificate links (0024).
+INSERT INTO app_settings (key, value, description) VALUES
+  ('transfer_cutoff_hours', '24',
+   'Transfers: no move inside this many hours of either class (self-service, or a customer''s request to customer service).'),
+  ('self_transfer_days', '14',
+   'Self-service transfers: classes starting within this many days are offered.'),
+  ('self_transfer_miles', '15',
+   'Self-service transfers: classes within this many miles of the booked location are offered.'),
+  ('self_transfers_per_seat', '1',
+   'Self-service transfers: how many times a student can move one seat themselves (a class NBC cancelled doesn''t count).'),
+  ('credit_valid_days', '365',
+   'Credit codes: how many days a new credit code can be used.'),
+  ('credit_reminder_days', '30',
+   'Credit codes: remind the holder of an unused credit this often (in days); 0 sends no reminders.'),
+  ('certificate_delay_hours', '24',
+   'Certificates: the student''s page shows a delay notice when no certificate link is recorded this many hours after class.'),
+  ('class_search_embed_sites', '"*"',
+   'Class search on another website: the sites allowed to show it in a frame, separated by spaces (* for any website).');
+INSERT INTO permissions (code, area, description, own_records_only) VALUES
+  ('booking.credit',     'Bookings', 'Turn a booked seat into a credit code', false),
+  ('certificate.record', 'Bookings', 'Record a student''s Red Cross certificate link', false);
+INSERT INTO role_permissions (role_code, permission_code)
+VALUES ('customer_service', 'booking.credit'), ('customer_service', 'certificate.record');

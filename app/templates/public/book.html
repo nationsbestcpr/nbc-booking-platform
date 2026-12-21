@@ -14,7 +14,7 @@
         <li><span>{{ s.delivery_mode|capitalize }} class{% if s.delivery_mode == 'blended' %}: an online part before class day, then the skills session here{% endif %}</span></li>
         {% if s.parking_notes_public %}<li><span>Parking: {{ s.parking_notes_public }}</span></li>{% endif %}
       </ul>
-      <p class="num" style="color:#d9d9ee">{% if s.on_sale and s.seats_left > 0 %}{{ s.seats_left }} of {{ s.seat_limit }} seats left{% elif s.on_sale %}This class is full.{% if s.waitlist_count %} {{ s.waitlist_count }} waiting.{% endif %}{% else %}This class isn't on sale.{% endif %}</p>
+      <p class="num" style="color:#d9d9ee">{% if s.on_sale and s.seats_left > 0 %}Seats available{% elif s.on_sale %}This class is full.{% else %}This class isn't on sale.{% endif %}</p>
     </aside>
 
     {% if s.on_sale and s.seats_left <= 0 and wait.open %}
@@ -133,7 +133,11 @@
           </div>
 
           <h2>Who's attending</h2>
-          <p class="notice email-rule" role="note"><strong>Every person needs their own email address.</strong> The Red Cross emails each certificate to the person's own address, so two people can't share one, even when one person pays.</p>
+          <div class="notice email-rule" role="note" id="email-rule">
+            <p><strong>Every person needs their own email address.</strong> The Red Cross emails each certificate to the person's own address, so two people can't share one, even when one person pays (an employer booking a team, for example).</p>
+            <p class="small">One email can take the same course once every 18 months. Different courses on one email are fine.</p>
+          </div>
+          <p class="alert" role="alert" id="email-clash" hidden></p>
           {% for i in range(seats) %}
           <fieldset class="field attendee{{ ' first-seat' if i == 0 }}">
             <legend>Seat {{ i + 1 }}</legend>
@@ -209,10 +213,16 @@
           </fieldset>
           {% endif %}
 
+          <div class="field credit-field">
+            <label for="credit_code">Credit code <span class="muted">(optional)</span></label>
+            <input type="text" id="credit_code" name="credit_code" value="{{ form.get('credit_code', '') }}" placeholder="NBC-XXXX-XXXX" autocomplete="off" maxlength="20" style="max-width:16rem;text-transform:uppercase">
+            <span class="hint">Have an NBC credit code from an earlier booking? Its amount comes off this booking.</span>
+          </div>
+
           <div class="total-bar" aria-live="polite">
             <span>Total</span>
             <strong class="num" id="book-total" data-seats="{{ seats }}">{{ (s.offers[0].price_cents * seats)|money if s.offers else '' }}</strong>
-            <span class="small muted">Discount codes go in on the payment page.</span>
+            <span class="small muted">Discount codes go in on the payment page; a credit code above comes off there.</span>
           </div>
 
           {% if testing %}
@@ -245,6 +255,42 @@
           }
           form.addEventListener('change', update);
           update();
+
+          // Each person needs their own email: say so as soon as two seats share one.
+          var clash = document.getElementById('email-clash');
+          var mine = {{ (buyer.email or '')|lower|tojson }};
+          function emails() {
+            var list = [];
+            var attends = form.querySelector('input[name="buyer_attends"]:checked');
+            if (!attends || attends.value === 'yes') list.push({el: null, v: mine, who: 'You'});
+            form.querySelectorAll('input[type="email"][name^="a"]').forEach(function (el) {
+              if (el.closest('.friend-fields')) {
+                var friend = form.querySelector('input[name="bring_friend"]');
+                if (!friend || !friend.checked) return;
+              }
+              var seat = el.closest('.attendee');
+              if (seat && seat.classList.contains('first-seat') && (!attends || attends.value === 'yes')) return;
+              var v = (el.value || '').trim().toLowerCase();
+              if (v) list.push({el: el, v: v});
+            });
+            return list;
+          }
+          function checkEmails() {
+            var seen = {}, dup = null;
+            form.querySelectorAll('input[type="email"][aria-invalid]').forEach(function (el) { el.removeAttribute('aria-invalid'); });
+            emails().forEach(function (e) {
+              if (seen[e.v]) { dup = e; if (e.el) e.el.setAttribute('aria-invalid', 'true'); if (seen[e.v].el) seen[e.v].el.setAttribute('aria-invalid', 'true'); }
+              else seen[e.v] = e;
+            });
+            clash.hidden = !dup;
+            if (dup) clash.textContent = dup.v + ' is used for more than one person. Each person needs their own email address, because the Red Cross sends each certificate to its own email.';
+            return !dup;
+          }
+          form.addEventListener('input', function (ev) { if (ev.target.type === 'email') checkEmails(); });
+          form.addEventListener('change', checkEmails);
+          form.addEventListener('submit', function (ev) {
+            if (!checkEmails()) { ev.preventDefault(); clash.scrollIntoView({block: 'center'}); }
+          });
         })();
       </script>
     </div>

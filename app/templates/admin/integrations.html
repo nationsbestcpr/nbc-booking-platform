@@ -49,6 +49,25 @@
 </div>
 <p class="muted small">Secrets are checked by name only; their values are never shown. Add them in Replit's Secrets (workspace) and the published app's secrets, then republish.</p>
 
+<section class="panel" id="class-search" aria-labelledby="search-title">
+  <h2 id="search-title">Class search on the NBC website</h2>
+  <p class="small muted">The same class search as the booking site's home page (city, course, dates, “Use my location”), to show on the NBC website. Paste this code into a Custom HTML or Code element on the page. Booking opens in a new tab.</p>
+  <textarea class="code-box" readonly rows="6" onclick="this.select()">&lt;iframe id="nbc-class-search" src="{{ search.url }}" title="Find a CPR class" allow="geolocation" loading="lazy" style="width:100%;min-height:900px;border:0"&gt;&lt;/iframe&gt;
+&lt;script&gt;window.addEventListener("message",function(e){if(e.origin!=="{{ search.url.split('/classes')[0] }}"||!e.data||e.data.type!=="nbc-class-search-height")return;document.getElementById("nbc-class-search").style.height=e.data.height+"px";});&lt;/script&gt;</textarea>
+  <p class="small"><a href="{{ search.url }}" target="_blank" rel="noopener">Preview it on its own</a> · Show one city or course by adding <code>?city=richmond-va</code> or <code>?course=BLS</code> to the address.</p>
+  {% if 'settings.manage' in can %}
+  <form method="post" action="{{ url_for('admin.class_search_sites') }}" class="book-form" style="max-width:40rem">
+    {{ csrf_input() }}
+    <div class="field"><label for="cs-sites">Websites allowed to show it</label>
+      <input type="text" id="cs-sites" name="sites" value="{{ '' if search.sites == ['*'] else search.sites|join(' ') }}" placeholder="Any website (or: https://nationsbestcpr.com https://*.nationsbestcpr.com)">
+      <span class="hint">Leave blank for any website. Separate several with spaces.</span></div>
+    <button class="btn-small" type="submit" style="align-self:flex-start">Save</button>
+  </form>
+  {% else %}
+  <p class="small muted">Allowed websites: {{ 'any' if search.sites == ['*'] else search.sites|join(', ') }}.</p>
+  {% endif %}
+</section>
+
 <section class="panel" aria-labelledby="unsynced-title">
   <div class="panel-head">
     <h2 id="unsynced-title">Not synced yet</h2>

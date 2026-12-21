@@ -518,3 +518,14 @@ button[disabled].pill { opacity: 0.5; cursor: not-allowed; }
   .table.roster .mark-row { display: flex; flex-wrap: wrap; gap: 8px; }
   .table.roster .mark-row .btn-small { padding: 10px 16px; }
 }
+
+/* Changing a booking (0024): the list of classes to move to, the credit-code box, the embed code. */
+.choice-list { display: grid; gap: 10px; margin-bottom: 12px; }
+.tile.wide { flex-direction: column; }
+.inline-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.inline-form input { padding: 8px 12px; border: 1.5px solid var(--line); border-radius: 10px; font: inherit; }
+.code-box { width: 100%; font: 0.8125rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 12px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--mist); resize: vertical; }
+.email-rule p { margin: 0 0 4px; }
+.email-rule p:last-child { margin: 0; }
+input[aria-invalid="true"] { border-color: var(--red) !important; box-shadow: 0 0 0 2px rgba(182, 13, 3, .15); }
+body.class-embed main { padding: 16px 0 24px; }

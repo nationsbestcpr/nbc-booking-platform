@@ -63,10 +63,12 @@ def _call(method: str, path: str, data: Any = None, *, idempotency_key: str | No
 
 def create_checkout_session(*, order_public_id: str, hold_public_id: str | None, line_items: list[dict],
                             customer_email: str, expires_at: int, success_url: str, cancel_url: str,
-                            allow_codes: bool = True, save_card: bool = False) -> dict:
+                            allow_codes: bool = True, save_card: bool = False, credit_cents: int = 0,
+                            credit_label: str = "") -> dict:
     """line_items: [{name, description, unit_amount_cents, quantity}] (seats, a friend's seat, add-ons).
     hold_public_id is None for a page that collects money without holding a seat (a transfer's price
-    difference); discount codes are off there (allow_codes=False)."""
+    difference); discount codes are off there (allow_codes=False). credit_cents: an NBC credit code's amount, taken
+    off as a one-time Stripe coupon (Stripe codes can't be added on top of it)."""
     data: list[tuple[str, str]] = [
         ("mode", "payment"),
         ("payment_method_types[0]", "card"),     # paid at once: no bank debits that clear after class day
@@ -81,6 +83,14 @@ def create_checkout_session(*, order_public_id: str, hold_public_id: str | None,
         if item.get("description"):
             data.append((f"line_items[{i}][price_data][product_data][description]", item["description"][:500]))
     summary = ", ".join(f"{it['name']} × {it['quantity']}" for it in line_items)
+    if credit_cents > 0:
+        coupon = _call("POST", "coupons", [("amount_off", str(credit_cents)), ("currency", "usd"),
+                                           ("duration", "once"), ("max_redemptions", "1"),
+                                           ("name", (credit_label or "NBC credit")[:40]),
+                                           ("metadata[order]", order_public_id)],
+                       idempotency_key=f"coupon-{order_public_id}")
+        data.append(("discounts[0][coupon]", coupon["id"]))
+        allow_codes = False
     data += [
         ("allow_promotion_codes", "true" if allow_codes else "false"),
         ("customer_email", customer_email),

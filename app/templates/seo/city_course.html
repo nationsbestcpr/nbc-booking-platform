@@ -4,7 +4,7 @@
 <section class="seo-hero">
   <span class="eyebrow">{{ m.name }}, {{ m.state_code }}</span>
   <h1 class="title">{{ cf.name }} <span class="accent">Classes in {{ m.name }}</span></h1>
-  {% if copy.intro %}<div class="copy">{{ copy.intro }}</div>{% else %}<p class="lead">American Red Cross {{ cf.name }} classes in {{ m.name }}, {{ m.state_code }}. Every date below shows its location, price and seats left.</p>{% endif %}
+  {% if copy.intro %}<div class="copy">{{ copy.intro }}</div>{% else %}<p class="lead">American Red Cross {{ cf.name }} classes in {{ m.name }}, {{ m.state_code }}. Every date below shows its location and price.</p>{% endif %}
   {% if prices %}
   <ul class="price-chips">
     {% for p in prices %}<li><strong>{{ p.short_name }}</strong> <span class="num">{{ p.low|money }}{% if p.high != p.low %}–{{ p.high|money }}{% endif %}</span><span class="muted small">{{ p.name }}</span></li>{% endfor %}

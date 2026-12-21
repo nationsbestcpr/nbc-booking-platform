@@ -31,7 +31,8 @@ from flask import Blueprint, Response, abort, g, jsonify, request
 from sqlalchemy import text
 from werkzeug.exceptions import HTTPException
 
-from .. import apikeys, attendance, audit, auth, bidding, certified_helpers, db, desk, instructor_portal, refunds, waitlist
+from .. import (apikeys, attendance, audit, auth, bidding, certified_helpers, db, desk, instructor_portal, refunds,
+               selfservice, waitlist)
 from . import console
 
 bp = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -502,6 +503,100 @@ def booking_cancel(public_id: str):
     except refunds.RefundError as exc:
         return ok({"cancelled": True, "refund": None}, refund_error=str(exc))
     return ok({"cancelled": True, "refund": _refund_out(done["refund"]["id"]) if done.get("refund") else None})
+
+
+@bp.get("/bookings/<public_id>/credit-preview")
+@needs("booking.credit")
+def booking_credit_preview(public_id: str):
+    """Whether a seat can be turned into a credit code, and for how much (what it paid, less refunds)."""
+    r = console._booking_or_404(public_id)
+    in_city("booking.credit", r["metro_id"])
+    return ok(selfservice.credit_options(r["id"], staff=True))
+
+
+@bp.post("/bookings/<public_id>/credit")
+@needs("booking.credit")
+def booking_credit(public_id: str):
+    """Turn a seat into a credit code for the buyer: {"gift_email": "...", "note": "..."} (both optional). The seat is
+    cancelled ('credit'), its place goes to the waiting list first, and GHL emails the code (and to gift_email)."""
+    r = console._booking_or_404(public_id)
+    in_city("booking.credit", r["metro_id"])
+    b = body()
+    try:
+        made = selfservice.to_credit(r["id"], gift_email=str(b.get("gift_email") or ""), staff=True,
+                                     note=str(b.get("note") or "")[:500])
+    except selfservice.SelfServiceError as exc:
+        return refuse(400, str(exc))
+    return ok({"code": made["code"], "amount_cents": made["amount_cents"], "expires_at": made["expires_at"],
+               "seat": public_id}, 201)
+
+
+@bp.get("/credits")
+@needs("booking.credit")
+def credits_list():
+    """Credit codes by holder email (?email=) or code (?code=), newest first, with what was used and where."""
+    email = (request.args.get("email") or "").strip()
+    code = selfservice.clean_code(request.args.get("code")) if request.args.get("code") else ""
+    if not email and not code:
+        return refuse(400, "Send ?email= (the holder) or ?code= (NBC-XXXX-XXXX).")
+    rows = db.fetch_all("""
+        SELECT c.code, c.amount_cents, c.balance_cents, c.status, c.via, c.issued_to_first_name, c.issued_to_email,
+               c.gift_email, c.gift_sent_at, c.expires_at, c.created_at, r.public_id AS from_seat,
+               (SELECT json_agg(json_build_object('order', o.public_id, 'amount_cents', d.amount_cents,
+                                                  'at', d.created_at, 'given_back', d.reversed_at) ORDER BY d.id)
+                  FROM credit_redemptions d JOIN orders o ON o.id = d.order_id WHERE d.credit_code_id = c.id) AS used
+          FROM credit_codes c LEFT JOIN registrations r ON r.id = c.source_registration_id
+         WHERE (:e = '' OR c.issued_to_email = :e OR c.gift_email = :e) AND (:c = '' OR c.code = :c)
+         ORDER BY c.created_at DESC LIMIT 200
+    """, e=email, c=code)
+    return ok(rows, count=len(rows))
+
+
+@bp.put("/bookings/<public_id>/certificate")
+@needs("certificate.record")
+def booking_certificate(public_id: str):
+    """Record a student's Red Cross certificate link: {"url": "https://..."} (null clears it). The student's page then
+    shows it instead of the delay notice."""
+    r = console._booking_or_404(public_id)
+    in_city("certificate.record", r["metro_id"])
+    try:
+        url = selfservice.clean_certificate_url(body().get("url"))
+    except selfservice.SelfServiceError as exc:
+        return refuse(400, str(exc))
+    with db.transaction() as conn:
+        changed = selfservice.record_certificate(conn, r["id"], url)
+    return ok({"seat": public_id, "url": url, "changed": changed})
+
+
+@bp.post("/certificates")
+@needs("certificate.record")
+def certificates_bulk():
+    """Many certificate links at once: {"certificates": [{"booking_id": "...", "url": "https://..."}, ...]} (up to
+    2000). Unknown bookings and bad links are listed, not fatal."""
+    items = body().get("certificates")
+    if not isinstance(items, list) or not items or len(items) > 2000:
+        return refuse(400, "Send certificates: a list of {booking_id, url} (up to 2000).")
+    user = auth.current_user()
+    changed, unknown, refused, problems = 0, [], [], []
+    with db.transaction() as conn:
+        for it in items:
+            bid = str((it or {}).get("booking_id") or "")
+            row = db.fetch_one("""SELECT r.id, s.metro_id FROM registrations r JOIN sessions s ON s.id = r.session_id
+                                   WHERE r.public_id = CAST(:p AS uuid)""", p=bid) \
+                if re.fullmatch(r"[0-9a-fA-F-]{36}", bid) else None
+            if row is None:
+                unknown.append(bid)
+                continue
+            if not user.can("certificate.record", row["metro_id"]):
+                refused.append(bid)
+                continue
+            try:
+                url = selfservice.clean_certificate_url(it.get("url"))
+            except selfservice.SelfServiceError as exc:
+                problems.append({"booking_id": bid, "problem": str(exc)})
+                continue
+            changed += selfservice.record_certificate(conn, row["id"], url)
+    return ok({"changed": changed, "unknown": unknown, "not_your_city": refused, "problems": problems})
 
 
 @bp.get("/bookings/<public_id>/refund-preview")

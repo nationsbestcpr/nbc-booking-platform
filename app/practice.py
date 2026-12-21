@@ -482,7 +482,7 @@ def _moves(conn: Connection, user_id: int) -> None:
                           AND x.id <> s.id AND x.starts_at BETWEEN s.starts_at - interval '30 days' AND s.starts_at
                         ORDER BY x.starts_at DESC LIMIT 1) o ON true
           JOIN LATERAL (SELECT product_id FROM session_products WHERE session_id = o.id ORDER BY price_cents LIMIT 1) sp ON true
-         WHERE r.attendee_email LIKE :d AND r.status IN ('confirmed', 'completed')
+         WHERE r.attendee_email LIKE :d AND r.status = 'completed'      -- history only (classes that happened)
            AND NOT EXISTS (SELECT 1 FROM registration_transfers t WHERE t.registration_id = r.id)
          ORDER BY md5(CAST(r.id AS text)) LIMIT 25
     """), {"d": "%@" + DOMAIN}).mappings().all()

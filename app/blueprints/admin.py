@@ -742,8 +742,11 @@ def integrations():
           FROM unsynced_items u ORDER BY u.created_at DESC LIMIT 50
     """)
     set_secrets = {n for c in INTEGRATIONS for n in c.get("optional", []) if os.environ.get(n)}
+    from .public import embed_sites
+    from ..waitlist import base_url
+    search = {"url": f"{base_url()}/classes/embed", "sites": embed_sites()}
     return render_template("admin/integrations.html", cards=cards, issues=issues, runs=runs, unsynced=unsynced,
-                           set_secrets=set_secrets, tabs=areas.tabs_for(auth.current_user()))
+                           set_secrets=set_secrets, search=search, tabs=areas.tabs_for(auth.current_user()))
 
 
 # --- Test data (test site only) -------------------------------------------------------------

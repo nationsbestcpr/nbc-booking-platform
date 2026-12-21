@@ -148,14 +148,16 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
            base_url: str, buyer_user_id: int | None = None, client_ip: str | None = None,
            user_agent: str | None = None, booking_answers: dict[int, str] | None = None,
            booking_addon_ids: list[int] | None = None, parent_order_id: int | None = None,
-           staff_user_id: int | None = None, ship_to: dict | None = None) -> dict:
+           staff_user_id: int | None = None, ship_to: dict | None = None, credit_code: str = "") -> dict:
     """Hold the seats and open Stripe Checkout.
 
     attendees may include one friend's seat (is_friend: priced with the bring-a-friend
     discount), each with their question answers and per-seat add-ons;
     booking_answers / booking_addon_ids are the once-per-booking ones. With
     staff_user_id it's a phone booking: a longer 'phone_link' hold, made by that person. ship_to is the address for
-    add-ons that ship (a kit), required when one is chosen and the test-site switch is on (app/replacing.py)."""
+    add-ons that ship (a kit), required when one is chosen and the test-site switch is on (app/replacing.py).
+    credit_code is a credit code (app/selfservice.py): its amount is held for this order and taken off the total
+    (a Stripe coupon for that amount); a code that covers everything books at once, with nothing to pay."""
     testing = test_checkout()
     if not testing and stripe_api.check_key_for_environment():
         raise BookingError("Online booking isn't open yet. Call us to book this class.")
@@ -202,6 +204,13 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
     subtotal = sum(friend_price if a.is_friend else price for a in attendees) \
         + sum(seat_addons[aid]["price_cents"] for a in attendees for aid in a.addon_ids) \
         + sum(order_addons_[aid]["price_cents"] for aid in booking_addon_ids or [])
+    credit = None
+    if (credit_code or "").strip():
+        from .. import selfservice
+        try:
+            credit = selfservice.credit_for_checkout(credit_code, subtotal, livemode=livemode)
+        except selfservice.SelfServiceError as exc:
+            raise BookingError(str(exc)) from exc
     try:
         with db.transaction() as conn:
             if staff_user_id:
@@ -249,7 +258,15 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
             if ships:
                 from ..replacing import add_shipments
                 add_shipments(conn, order["id"], ship_to)
+            if credit and credit["apply_cents"] > 0:
+                conn.execute(text("""INSERT INTO credit_redemptions (credit_code_id, order_id, amount_cents)
+                                      VALUES (:c, :o, :a)"""),
+                             {"c": credit["credit_id"], "o": order["id"], "a": credit["apply_cents"]})
+                conn.execute(text("""UPDATE orders SET discount_cents = :a, total_cents = subtotal_cents - :a
+                                      WHERE id = :o"""), {"a": credit["apply_cents"], "o": order["id"]})
     except DBAPIError as exc:
+        if "credit code" in str(exc.orig):
+            raise BookingError("That credit code was just used or has run out. Check it and try again.") from exc
         if "same course within" in str(exc.orig):
             raise BookingError(_clash_message(booking_setup.same_course_clashes(s["id"], emails)
                                               or [{"email": "Someone in this booking", "course_name": s["course_name"],
@@ -261,9 +278,11 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
 
     made = {"order_id": order["id"], "order_public_id": str(order["public_id"]), "testing": testing,
             "hold_expires_at": hold["expires_at"]}
-    if testing:
-        # Confirmed now, exactly as a Stripe payment would (seats, records, GHL), with no payment row.
-        amounts = {"subtotal": subtotal, "discount": 0, "tax": 0, "total": subtotal}
+    credit_cents = credit["apply_cents"] if credit else 0
+    if testing or (credit_cents and credit_cents >= subtotal):
+        # Confirmed now, exactly as a Stripe payment would (seats, records, GHL), with no payment row: the test
+        # site without Stripe, or a credit code that covers everything.
+        amounts = {"subtotal": subtotal, "discount": credit_cents, "tax": 0, "total": subtotal - credit_cents}
         with db.transaction() as conn:
             found = _lock_order(conn, order["id"], hold["id"], None)
             _confirm(conn, found, {"id": None, "customer": None, "payment_intent": None}, amounts)
@@ -287,7 +306,8 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
             order_public_id=str(order["public_id"]), hold_public_id=str(hold["public_id"]), line_items=items,
             customer_email=buyer.email, expires_at=expires_at,
             success_url=f"{base_url}/book/done?order={order['public_id']}",
-            cancel_url=f"{base_url}/book/cancelled?order={order['public_id']}", save_card=replacing)
+            cancel_url=f"{base_url}/book/cancelled?order={order['public_id']}", save_card=replacing,
+            credit_cents=credit_cents, credit_label=f"Credit {credit['code']}" if credit else "")
     except IntegrationError as exc:
         with db.transaction() as conn:
             _release(conn, order["id"], hold["id"], "checkout_error", "cancelled")

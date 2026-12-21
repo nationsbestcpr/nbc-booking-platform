@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Find a class | Nation's Best CPR</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <base target="_blank">
+</head>
+{% import "_classes.html" as cl with context %}
+<body class="embedded class-embed">
+  {% if config.APP_ENV == 'staging' %}
+  <div class="preview-banner test-site" role="note"><div class="wrap">
+    <strong>Test site</strong><span>Bookings made here aren't real, and no real money is charged.</span>
+  </div></div>
+  {% endif %}
+  <main class="wrap" id="classes">
+    {{ cl.search(found, 'public.embed', link_target='_blank', city_links=false) }}
+  </main>
+  {{ cl.script() }}
+  <script>
+    // Filters and pages stay in the frame; class pages and booking open in a new tab (see <base>).
+    document.querySelectorAll('form.finder, form.per-page, .pager a, .near-bar a').forEach(function (el) {
+      el.setAttribute('target', '_self');
+    });
+    // Grow the frame to fit: the page holding it listens for this (Integrations has the snippet).
+    (function () {
+      if (window.parent === window) return;
+      function send() {
+        try { window.parent.postMessage({type: 'nbc-class-search-height', height: Math.ceil(document.documentElement.scrollHeight)}, '*'); } catch (e) {}
+      }
+      window.addEventListener('load', send);
+      window.addEventListener('resize', send);
+      if (window.ResizeObserver) new ResizeObserver(send).observe(document.body);
+      send();
+    })();
+  </script>
+</body>
+</html>

@@ -200,6 +200,14 @@ CONTACT_FIELD_KEYS = {
     "contact_portal_link": "contact.nbc_portal_link",
     # An instructor's first sign-in on the live site: the one-time "choose your password" link (app/password_setup.py).
     "contact_password_link": "contact.nbc_password_link",
+    # A booking's details and its page, for the "enrolled from the waiting list" and "class changed" emails (0024).
+    "contact_class_details": "contact.nbc_class_details",
+    "contact_booking_link": "contact.nbc_booking_link",
+    # A credit code (0024): the code, what's left on it, until when, and who sent it (a friend's gift).
+    "contact_credit_code": "contact.nbc_credit_code",
+    "contact_credit_amount": "contact.nbc_credit_amount",
+    "contact_credit_expires": "contact.nbc_credit_expires",
+    "contact_credit_from": "contact.nbc_credit_from",
 }
 DEFAULT_TAGS = {"student": "nbc-student", "booked_self": "nbc-booked-self",
                 "booked_by_other": "nbc-booked-by-someone-else", "booker": "nbc-booker",
@@ -211,7 +219,9 @@ DEFAULT_TAGS = {"student": "nbc-student", "booked_self": "nbc-booked-self",
                 "course_prefix": "nbc-course-", "city_prefix": "nbc-city-", "addon_prefix": "nbc-addon-",
                 "instructor": "nbc-instructor", "instructor_open_classes": "nbc-instructor-open-classes",
                 "instructor_class_awarded": "nbc-instructor-class-awarded",
-                "instructor_set_password": "nbc-instructor-set-password"}
+                "instructor_set_password": "nbc-instructor-set-password",
+                "credit_issued": "nbc-credit-issued", "credit_gift": "nbc-credit-gift",
+                "credit_reminder": "nbc-credit-reminder"}
 
 
 def load_custom_fields() -> dict:
@@ -259,6 +269,9 @@ FIELD_NAMES = {
     "contact_open_classes": "NBC Open Classes", "contact_awarded_class": "NBC Awarded Class",
     "contact_portal_link": "NBC Portal Link",
     "contact_password_link": "NBC Password Link",
+    "contact_class_details": "NBC Class Details", "contact_booking_link": "NBC Booking Link",
+    "contact_credit_code": "NBC Credit Code", "contact_credit_amount": "NBC Credit Amount",
+    "contact_credit_expires": "NBC Credit Expires", "contact_credit_from": "NBC Credit From",
 }
 
 
@@ -461,8 +474,11 @@ def upsert_contact(first: str, last: str, email: str, phone: str | None) -> tupl
     # no contact, no tag, no workflow, no email or text.
     if is_practice_address(email):
         raise NotSent(f"{email} is a made-up test address; GHL is never sent one.")
-    body ={"locationId": location_id(), "firstName": first, "lastName": last, "email": email,
-            "source": "NBC booking engine"}
+    body = {"locationId": location_id(), "email": email, "source": "NBC booking engine"}
+    if first:
+        body["firstName"] = first          # left out when unknown (a friend's gift), so a name GHL has is kept
+    if last:
+        body["lastName"] = last
     if phone:
         body["phone"] = phone
     res = _call("POST", "/contacts/upsert", json_body=body)
@@ -638,7 +654,40 @@ def move_registration(job: dict) -> None:
     contact_id = reg["ghl_contact_id"] or upsert_contact(
         reg["first_name"] or reg["attendee_first_name"], reg["last_name"] or reg["attendee_last_name"],
         reg["email"] or reg["attendee_email"], reg["phone_e164"] or reg["attendee_phone_e164"])[0]
+    _booking_details(contact_id, [reg])
     _retag(contact_id, tags()["class_moved"])
+
+
+def class_details(regs: list[dict], *, paid_cents: int | None = None) -> str:
+    """The booking in a few lines for an email (plain text; the class's own time zone):
+
+        First Aid / CPR / AED – Adult & Pediatric
+        Monday, January 11, 2027 · 9:00 AM–1:00 PM EST
+        Good Shepherd Episcopal Church, 123 Main St, Richmond, VA 23220
+        For: Avery Lee, Jordan Lee
+        Paid: $180.00
+    """
+    from ..filters import class_time, local_dt
+    r = regs[0]
+    when = local_dt(r["starts_at"], r["time_zone"]).strftime("%A, %B %-d, %Y")
+    lines = [r["product_name"], f"{when} · {class_time(r['starts_at'], r['ends_at'], r['time_zone'])}",
+             f"{r['site_name']}, {r['address_line1']}, {r['site_city']}, {r['site_state']} {r['postal_code']}",
+             "For: " + ", ".join(f"{x['attendee_first_name']} {x['attendee_last_name']}" for x in regs)]
+    if paid_cents:
+        lines.append(f"Paid: ${paid_cents / 100:,.2f}")
+    return "\n".join(lines)
+
+
+def _booking_details(contact_id: str, regs: list[dict], *, paid_cents: int | None = None) -> None:
+    """The booking's details and its page on the contact, when those fields exist in GHL (Create missing fields)."""
+    ids = _field_ids()
+    if not regs or not ids.get("contact_class_details"):
+        return
+    from ..waitlist import base_url
+    values = {"contact_class_details": class_details(regs, paid_cents=paid_cents)[:2900]}
+    if ids.get("contact_booking_link"):
+        values["contact_booking_link"] = f"{base_url()}/my/bookings/{regs[0]['public_id']}"
+    set_contact_fields(contact_id, values)
 
 
 @handler("ghl", "send_payment_link")
@@ -716,6 +765,22 @@ def sync_waitlist_entry(job: dict) -> None:
                           t["city_prefix"] + _slug(entry["metro_slug"])])
 
 
+def _enrolled_seats(entry: dict, order_id: int | None) -> list[dict]:
+    """The seats a waiting-list place became (its order), the person who joined first."""
+    with db.engine().connect() as conn:
+        if not order_id:
+            order_id = conn.execute(text("""SELECT order_id FROM waitlist_offers WHERE waitlist_entry_id = :e
+                                             AND status = 'accepted' AND order_id IS NOT NULL
+                                           ORDER BY id DESC LIMIT 1"""), {"e": entry["id"]}).scalar()
+        if not order_id:
+            return []
+        ids = conn.execute(text("""SELECT id FROM registrations WHERE order_id = :o
+                                       AND status IN ('confirmed', 'awaiting_payment')
+                                     ORDER BY (attendee_email = :em) DESC, id"""),
+                           {"o": order_id, "em": entry["email"]}).scalars().all()
+    return [r for r in (_registration(i) for i in ids) if r]
+
+
 def _waitlist_link(contact_id: str, entry: dict) -> None:
     """The place's own page (change the card, leave the list) on the contact, when the field exists in GHL."""
     if _field_ids().get("contact_waitlist_link"):
@@ -745,6 +810,10 @@ def waitlist_notice(job: dict) -> None:
     elif p["kind"] == "expired":
         _retag(contact_id, t["offer_expired"])
     elif p["kind"] == "enrolled":
+        # Enrolled from the list (charged to the saved card, or paid through an offer link): this email is the
+        # booking confirmation for the person who joined, so it carries the class details and the booking's page.
+        regs = _enrolled_seats(entry, p.get("order_id"))
+        _booking_details(contact_id, regs, paid_cents=p.get("amount_cents"))
         _retag(contact_id, t["waitlist_enrolled"])
     elif p["kind"] == "card_declined":
         _waitlist_link(contact_id, entry)
@@ -887,3 +956,39 @@ def instructor_password_link(job: dict) -> None:
             VALUES ('instructor_password_link', 'instructor', 'email', 'ghl', :to, 'user_account', :u, :k, 'sent', now())
             ON CONFLICT (dedupe_key) DO NOTHING
         """), {"to": acct["email"], "u": acct["id"], "k": f"ghl:{job.get('idempotency_key') or job.get('id')}"})
+
+
+# --- Credit codes (0024) ------------------------------------------------------------------------------------------
+
+@handler("ghl", "credit_notice")
+def credit_notice(job: dict) -> None:
+    """A credit code for the person who turned their seat in ("issued"), for the friend they sent it to ("gift"), or
+    a reminder that it's still unused ("reminder"): the code, what's left on it and until when on the contact, then
+    the tag a GHL workflow emails from."""
+    p = job["payload"]
+    with db.engine().connect() as conn:
+        c = conn.execute(text("""SELECT id, code, status, balance_cents, expires_at, issued_to_first_name,
+                                        issued_to_email, gift_email, expires_at > now() AS live
+                                   FROM credit_codes WHERE id = :id"""), {"id": p["credit_id"]}).mappings().first()
+    if c is None or c["status"] == "void":
+        return
+    if p["kind"] == "reminder" and (c["status"] != "active" or not c["live"] or c["balance_cents"] <= 0):
+        return
+    ids = _field_ids()
+    if not ids.get("contact_credit_code"):
+        raise IntegrationError("GHL: no contact fields for credit codes. Press “Create missing fields in GHL” on the "
+                               "Integrations page (it adds NBC Credit Code, Amount, Expires and From), then Retry.",
+                               retry=False)
+    if p["kind"] == "gift":
+        if not c["gift_email"]:
+            return
+        contact_id, _ = upsert_contact(None, None, c["gift_email"], None)
+    else:
+        contact_id, _ = upsert_contact(c["issued_to_first_name"], None, c["issued_to_email"], None)
+    values = {"contact_credit_code": c["code"], "contact_credit_amount": f"{c['balance_cents'] / 100:.2f}",
+              "contact_credit_expires": c["expires_at"].strftime("%B %-d, %Y")}
+    if p["kind"] == "gift" and ids.get("contact_credit_from"):
+        values["contact_credit_from"] = c["issued_to_first_name"]
+    set_contact_fields(contact_id, {k: v for k, v in values.items() if ids.get(k)})
+    t = tags()
+    _retag(contact_id, t[{"issued": "credit_issued", "gift": "credit_gift", "reminder": "credit_reminder"}[p["kind"]]])

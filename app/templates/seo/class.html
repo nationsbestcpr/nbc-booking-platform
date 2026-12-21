@@ -24,7 +24,7 @@
       {% for o in offers %}<li><strong>{{ o.short_name }}</strong> <span class="num">{{ o.price_cents|money }}</span><span class="muted small">{{ o.name }}</span></li>{% endfor %}
     </ul>
     {% if on_sale %}
-      <p class="num"><strong>{{ c.seats_left }}</strong> of {{ c.seat_limit }} seats left</p>
+      <p>Seats available.</p>
       <a class="pill red" href="{{ url_for('book.form', public_id=c.public_id) }}" style="align-self:flex-start">Book this class <span class="arrow" aria-hidden="true">→</span></a>
       <p class="small muted">Your seat is held for 15 minutes while you pay. Each person needs their own email address for their Red Cross certificate.</p>
     {% elif c.status != 'cancelled' %}

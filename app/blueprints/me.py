@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 from sqlalchemy import text
 
-from .. import areas, auth, booking_setup, classes, db, invites
+from .. import areas, auth, booking_setup, classes, db, invites, selfservice
 from ..integrations.outbox import enqueue
 
 bp = Blueprint("me", __name__)
@@ -48,7 +48,8 @@ def home():
         r["booked_by_other"] = r["mine"] and not r["bought_here"] and (r["buyer_email"] or "").lower() != me_email
     booked_for_others = [r for r in mine["upcoming"] if r["bought_here"] and not r["mine"]]
     invite_status = invites.status_for([r["id"] for r in booked_for_others])
-    return render_template("me/home.html", upcoming=mine["upcoming"], past=mine["past"][:10],
+    credits = selfservice.my_credits(user.email, user.id, user.email_verified)
+    return render_template("me/home.html", upcoming=mine["upcoming"], past=mine["past"][:10], credits=credits,
                            more_past=len(mine["past"]) > 10, waiting=waiting, found=found,
                            others=booked_for_others, invite_status=invite_status,
                            friend=booking_setup.bring_a_friend(), tabs=areas.tabs_for(user))
@@ -92,7 +93,90 @@ def booking(public_id: str):
     if seat is None:
         abort(404)
     seat["mine"] = (seat["attendee_email"] or "").lower() == user.email.lower()
-    return render_template("me/booking.html", r=seat, tabs=areas.tabs_for(user))
+    can_change = seat["status"] in ("confirmed", "displaced") and seat["class_status"] in ("scheduled", "cancelled")
+    return render_template("me/booking.html", r=seat, tabs=areas.tabs_for(user), can_change=can_change,
+                           certificate=selfservice.certificate_state(seat))
+
+
+def _paid_by(seat: dict, user) -> bool:
+    """Only the person who paid for a seat can turn it into credit (the money is theirs)."""
+    return bool(seat["bought_here"]) or (seat["buyer_email"] or "").lower() == user.email.lower()
+
+
+def _change_page(seat: dict, user, *, error: str | None = None, form=None, code: int = 200):
+    seat["mine"] = (seat["attendee_email"] or "").lower() == user.email.lower()
+    moves = selfservice.move_options(seat["id"])
+    credit = selfservice.credit_options(seat["id"])
+    if credit["allowed"] and not _paid_by(seat, user):
+        credit = {**credit, "allowed": False, "why": f"Only the person who paid for this seat "
+                                                     f"({seat['buyer_first_name']} {seat['buyer_last_name']}) can turn it "
+                                                     "into credit."}
+    return render_template("me/change.html", r=seat, moves=moves, credit=credit, error=error, form=form or {},
+                           tabs=areas.tabs_for(user)), code
+
+
+@bp.get("/my/bookings/<public_id>/change")
+@auth.login_required
+def change(public_id: str):
+    """Move this seat to another class nearby, or turn it into a credit code (12/16 decisions)."""
+    user = auth.current_user()
+    seat = classes.seat(user.id, user.email, user.email_verified, public_id)
+    if seat is None:
+        abort(404)
+    return _change_page(seat, user)
+
+
+@bp.post("/my/bookings/<public_id>/move")
+@auth.login_required
+def move(public_id: str):
+    user = auth.current_user()
+    seat = classes.seat(user.id, user.email, user.email_verified, public_id)
+    if seat is None:
+        abort(404)
+    to = db.fetch_value("SELECT id FROM sessions WHERE public_id = CAST(:p AS uuid)", p=request.form.get("to", "")) \
+        if classes_is_uuid(request.form.get("to", "")) else None
+    if not to:
+        return _change_page(seat, user, error="Pick the class you'd like to move to.", code=400)
+    try:
+        selfservice.move(seat["id"], to)
+    except selfservice.SelfServiceError as exc:
+        return _change_page(seat, user, error=str(exc), code=400)
+    flash("Done: you're booked in your new class. We're emailing you the new date and place.", "ok")
+    return redirect(url_for("me.booking", public_id=public_id))
+
+
+@bp.post("/my/bookings/<public_id>/credit")
+@auth.login_required
+def credit(public_id: str):
+    user = auth.current_user()
+    seat = classes.seat(user.id, user.email, user.email_verified, public_id)
+    if seat is None:
+        abort(404)
+    if not _paid_by(seat, user):
+        return _change_page(seat, user, error="Only the person who paid for this seat can turn it into credit.",
+                            code=403)
+    if request.form.get("confirm") != "yes":
+        return _change_page(seat, user, form=request.form, code=400,
+                            error="Tick the box to confirm: your seat is given up for the credit.")
+    try:
+        made = selfservice.to_credit(seat["id"], gift_email=request.form.get("gift_email", ""))
+    except selfservice.SelfServiceError as exc:
+        return _change_page(seat, user, error=str(exc), form=request.form, code=400)
+    flash(f"Your credit code is {made['code']} ({made['amount_cents'] / 100:,.2f} dollars). We're emailing it to you"
+          + (" and your friend" if request.form.get("gift_email", "").strip() else "") + ". Use it when you book.", "ok")
+    return redirect(url_for("me.home") + "#credits")
+
+
+@bp.post("/my/credits/<public_id>/gift")
+@auth.login_required
+def credit_gift(public_id: str):
+    """Email an unused credit code to a friend."""
+    try:
+        selfservice.send_gift(public_id, request.form.get("email", ""))
+        flash(f"We're emailing your credit code to {request.form.get('email', '').strip()}.", "ok")
+    except selfservice.SelfServiceError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("me.home") + "#credits")
 
 
 @bp.get("/my/bookings/<public_id>/class.ics")

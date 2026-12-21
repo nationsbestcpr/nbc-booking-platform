@@ -9,9 +9,10 @@
 <section class="panel" aria-labelledby="when-title">
   <h2 id="when-title">When and where</h2>
   {% if r.class_status == 'cancelled' or r.status == 'displaced' %}
-    <p class="notice error">This class was cancelled{% if r.class_cancel_reason %} ({{ r.class_cancel_reason }}){% endif %}. We'll contact you to move you to another date or refund you.</p>
+    <p class="notice error">This class was cancelled{% if r.class_cancel_reason %} ({{ r.class_cancel_reason }}){% endif %}. Pick a new class nearby (free), or turn your seat into a credit code.</p>
+    {% if can_change %}<p><a class="pill red" href="{{ url_for('me.change', public_id=r.public_id) }}">Pick a new class <span class="arrow" aria-hidden="true">→</span></a></p>{% endif %}
   {% elif r.status in ('cancelled', 'forfeited') %}
-    <p class="notice warn">This booking was cancelled{% if r.cancelled_at %} on {{ r.cancelled_at|office_time }}{% endif %}.</p>
+    <p class="notice warn">{% if r.cancel_reason_code == 'credit' %}This seat was turned into credit{% if r.credit_code and r.bought_here %} (code <strong class="num">{{ r.credit_code }}</strong>){% endif %}{% else %}This booking was cancelled{% endif %}{% if r.cancelled_at %} on {{ r.cancelled_at|office_time }}{% endif %}.</p>
   {% endif %}
   <dl class="kv">
     <dt>Date</dt><dd class="num">{{ class_date(r.starts_at, r.time_zone) }}</dd>
@@ -32,7 +33,14 @@
   <h2 id="status-title">{% if upcoming %}Before class{% else %}Your result{% endif %}</h2>
   {% if r.status == 'completed' %}
     <p><span class="status ok">Completed</span> {% if r.completed_at %}<span class="small muted">{{ r.completed_at|office_time }}</span>{% endif %}</p>
-    <p class="small">Your Red Cross digital certificate comes by email from the American Red Cross, usually within a few days. Can't find it? Email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a>.</p>
+    {% if certificate == 'ready' %}
+    <p><a class="pill red" href="{{ r.certificate_url }}" target="_blank" rel="noopener">Open my certificate <span class="arrow" aria-hidden="true">→</span></a></p>
+    <p class="small muted">The American Red Cross also emails it to {{ r.attendee_email }}.</p>
+    {% elif certificate == 'late' %}
+    <p class="notice warn" role="status"><strong>Your certificate is taking longer than usual.</strong> We're working on it with the American Red Cross and it will show here as soon as it's ready: there's nothing you need to do. It also comes by email to {{ r.attendee_email }} (check your spam folder).</p>
+    {% else %}
+    <p class="small">Your Red Cross digital certificate will show here and come by email from the American Red Cross, usually within 24 hours.</p>
+    {% endif %}
   {% elif r.status == 'no_show' %}
     <p><span class="status bad">No show</span></p>
     <p class="small">Missed it? Email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a> about booking another date.</p>
@@ -42,7 +50,7 @@
       {% if r.delivery_mode == 'blended' %}<li><span><strong>Finish the online part first.</strong> The link is in your confirmation email; bring proof you finished it.</span></li>{% endif %}
       {% if r.requires_prerequisites %}<li><span><strong>Prerequisites:</strong> {% if r.prerequisites_done_at %}received, thank you.{% else %}send your current certificate to info@nationsbestcpr.com before class.{% endif %}</span></li>{% endif %}
       <li><span>Bring a photo ID and arrive 10 minutes early. On the day, you'll sign the class roster on your instructor's tablet.</span></li>
-      <li><span>Need to change or cancel? Email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a>.</span></li>
+      <li><span>Need another date? {% if can_change %}<a href="{{ url_for('me.change', public_id=r.public_id) }}">Change date or get credit</a> (up to 24 hours before class), or email{% else %}Email{% endif %} <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a>.</span></li>
     </ul>
     {% if r.signed_at %}<p class="small"><span class="status ok">Signed in</span> {{ r.signed_at|office_time }}</p>{% endif %}
   {% else %}
