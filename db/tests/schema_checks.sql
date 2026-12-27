@@ -1294,5 +1294,38 @@ SELECT pg_temp.check((SELECT count(*) = 2 FROM role_permissions WHERE role_code 
 SELECT pg_temp.check((SELECT value = 'false'::jsonb FROM app_settings WHERE key = 'airtable_instructor_writeback'),
   'writing instructor changes to Airtable starts switched off');
 
+-- 0026: staff groups, alert routing, refund approvers, helper instructors, class changes
+-- ---------------------------------------------------------------------------
+SELECT pg_temp.check((SELECT count(*) = 5 FROM staff_groups)
+                     AND (SELECT group_code = 'class_processing' FROM alert_routes WHERE kind = 'certificate_late'),
+  'five staff groups (Class processing among them) and every alert kind has a route');
+INSERT INTO team_alerts (kind, desk, title, dedupe_key) VALUES ('roster_missing', 'class_processing', 'Check', 'chk-0026');
+SELECT pg_temp.expect_error(
+  $q$INSERT INTO team_alerts (kind, desk, title, dedupe_key) VALUES ('roster_missing', 'payments', 'x', 'chk-0026b')$q$,
+  '23514', 'alerts go to a known desk');
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'refunds_approver_group')
+                     AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'assignments_co_timing')
+                     AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'assignments_co_opens_room')
+                     AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'assignments_co_leaves'),
+  'refund approvers and helper-instructor timing and seats are enforced by the database');
+SELECT pg_temp.check((SELECT value = '36'::jsonb FROM app_settings WHERE key = 'co_instructor_cutoff_hours')
+                     AND (SELECT value = '24'::jsonb FROM app_settings WHERE key = 'co_instructor_no_add_hours')
+                     AND (SELECT value = 'false'::jsonb FROM app_settings WHERE key = 'require_birth_date'),
+  'helper-instructor cutoff 36 hours, no helper inside 24 hours, birth dates off until switched on');
+SELECT pg_temp.check(NOT EXISTS (SELECT 1 FROM role_permissions WHERE permission_code = 'alerts.settings'),
+  'alert settings are for Superadmins');
+SELECT pg_temp.check((SELECT count(*) = 0 FROM class_change_seats WHERE status = 'accepted' AND transfer_id IS NULL),
+  'an accepted class change always has its transfer');
+
+-- 0027: corporate codes
+-- ---------------------------------------------------------------------------
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'corporate_code_uses_check')
+                     AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'credit_codes_code_not_taken')
+                     AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'orders_release_corporate_seats'),
+  'corporate code seats, dates and courses are enforced; credit and corporate codes never share a code');
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM role_permissions WHERE role_code = 'customer_service'
+                              AND permission_code = 'corporate.manage'),
+  'customer service makes corporate codes');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

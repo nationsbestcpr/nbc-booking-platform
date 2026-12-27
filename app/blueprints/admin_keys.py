@@ -24,7 +24,8 @@ DESK_PERMISSIONS = [
     "class.red_cross_number", "shipping.manage", "payment.charge_saved_card", "pay.adjust",   # replacing Enrollware
     "pay.view_all", "booking.credit", "certificate.record",          # credit codes, certificate links (0024)
     "alerts.view", "history.view",                                    # team alerts, Enrollware history (0025)
-]
+    "student.edit", "alerts.settings", "class.change", "corporate.manage",  # desk messages, alert settings,
+]                                                                     # class changes (0026), company codes (0027)
 
 
 def _page(new_key: str | None = None, error: str | None = None, form: dict | None = None, code: int = 200):

@@ -71,6 +71,24 @@
 </section>
 </div>
 
+{% if extras %}
+<section class="panel" id="extras" aria-labelledby="extras-title">
+  <h2 id="extras-title">Add extras</h2>
+  <form method="post" action="{{ url_for('me.buy_addons', public_id=r.public_id) }}" class="stack">
+    {{ csrf_input() }}
+    <div class="choice-list">
+    {% for a in extras %}
+      <label class="choice"><input type="checkbox" name="addon_id" value="{{ a.id }}">
+        <span><strong>{{ a.name }}</strong> · <span class="num">{{ a.price_cents|money }}</span>{% if a.for_seat %} <span class="muted small">for {{ r.attendee_first_name }} in this class</span>{% endif %}
+        {% if a.description %}<br><span class="small muted">{{ a.description }}</span>{% endif %}</span></label>
+    {% endfor %}
+    </div>
+    <button class="pill red" type="submit" style="align-self:flex-start">Add and pay <span class="arrow" aria-hidden="true">→</span></button>
+    <p class="small muted">Extras aren't refundable.</p>
+  </form>
+</section>
+{% endif %}
+
 <section class="panel" aria-labelledby="money-title">
   <h2 id="money-title">Booking</h2>
   <dl class="kv">

@@ -208,10 +208,16 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
         + sum(order_addons_[aid]["price_cents"] for aid in booking_addon_ids or [])
     credit = None
     if (credit_code or "").strip():
-        from .. import selfservice
+        from .. import corporate, selfservice
         try:
-            credit = selfservice.credit_for_checkout(credit_code, subtotal, livemode=livemode)
-        except selfservice.SelfServiceError as exc:
+            if corporate.is_corporate(credit_code):
+                # A company code (0027): whole seats of an allowed course, never the friend's seat or add-ons.
+                credit = corporate.for_checkout(credit_code, course_family_id=s["course_family_id"],
+                                                seats=sum(1 for a in attendees if not a.is_friend),
+                                                price_cents=price, livemode=livemode)
+            else:
+                credit = selfservice.credit_for_checkout(credit_code, subtotal, livemode=livemode)
+        except (selfservice.SelfServiceError, corporate.CorporateError) as exc:
             raise BookingError(str(exc)) from exc
     try:
         with db.transaction() as conn:
@@ -239,6 +245,7 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
                 RETURNING id, public_id, expires_at
             """), {"s": s["id"], "o": order["id"], "q": quantity, "m": hold_minutes,
                    "kind": "phone_link" if staff_user_id else "checkout"}).mappings().one()
+            covered = credit["seats"] if credit and credit.get("kind") == "corporate" else 0
             for a in attendees:
                 reg_id = conn.execute(text("""
                     INSERT INTO registrations (order_id, seat_hold_id, session_id, product_id, attendee_first_name,
@@ -250,6 +257,13 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
                        "ln": a.last_name, "em": a.email, "ph": a.phone_e164, "price": price,
                        "disc": price - friend_price if a.is_friend else 0, "friend": a.is_friend,
                        "dob": a.birth_date}).scalar_one()
+                if covered and not a.is_friend:
+                    conn.execute(text("""INSERT INTO corporate_code_uses (corporate_code_id, registration_id, order_id)
+                                          VALUES (:c, :r, :o)"""), {"c": credit["corporate_id"], "r": reg_id,
+                                                                    "o": order["id"]})
+                    conn.execute(text("UPDATE registrations SET discount_cents = unit_price_cents WHERE id = :r"),
+                                 {"r": reg_id})
+                    covered -= 1
                 for aid in a.addon_ids:
                     _add_addon(conn, order["id"], seat_addons[aid], reg_id)
                 for qid, answer in a.answers.items():
@@ -261,7 +275,11 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
             if ships:
                 from ..replacing import add_shipments
                 add_shipments(conn, order["id"], ship_to)
-            if credit and credit["apply_cents"] > 0:
+            if credit and credit.get("kind") == "corporate":
+                conn.execute(text("""UPDATE orders SET discount_cents = :a, total_cents = subtotal_cents - :a,
+                                            promotion_code = :code WHERE id = :o"""),
+                             {"a": credit["apply_cents"], "o": order["id"], "code": credit["code"]})
+            elif credit and credit["apply_cents"] > 0:
                 conn.execute(text("""INSERT INTO credit_redemptions (credit_code_id, order_id, amount_cents)
                                       VALUES (:c, :o, :a)"""),
                              {"c": credit["credit_id"], "o": order["id"], "a": credit["apply_cents"]})
@@ -270,6 +288,8 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
     except DBAPIError as exc:
         if "credit code" in str(exc.orig):
             raise BookingError("That credit code was just used or has run out. Check it and try again.") from exc
+        if "corporate code" in str(exc.orig):
+            raise BookingError("That company code just ran out of seats or doesn't cover this course.") from exc
         if "same course within" in str(exc.orig):
             raise BookingError(_clash_message(booking_setup.same_course_clashes(s["id"], emails)
                                               or [{"email": "Someone in this booking", "course_name": s["course_name"],
@@ -310,7 +330,9 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
             customer_email=buyer.email, expires_at=expires_at,
             success_url=f"{base_url}/book/done?order={order['public_id']}",
             cancel_url=f"{base_url}/book/cancelled?order={order['public_id']}", save_card=replacing,
-            credit_cents=credit_cents, credit_label=f"Credit {credit['code']}" if credit else "")
+            credit_cents=credit_cents,
+            credit_label=(f"Company code {credit['code']}" if credit.get("kind") == "corporate"
+                          else f"Credit {credit['code']}") if credit else "")
     except IntegrationError as exc:
         with db.transaction() as conn:
             _release(conn, order["id"], hold["id"], "checkout_error", "cancelled")
@@ -615,15 +637,22 @@ def _confirm(conn: Connection, found: dict, cs: dict, amounts: dict) -> None:
         raise NoSeat("the class had already started or was cancelled when the payment arrived")
     regs = conn.execute(text("""
         SELECT id, attendee_first_name, attendee_last_name, attendee_email, attendee_phone_e164, unit_price_cents,
-               is_bring_a_friend, CASE WHEN is_bring_a_friend THEN discount_cents ELSE 0 END AS preset_discount
+               is_bring_a_friend,
+               CASE WHEN is_bring_a_friend THEN discount_cents
+                    WHEN EXISTS (SELECT 1 FROM corporate_code_uses u WHERE u.registration_id = registrations.id
+                                    AND u.reversed_at IS NULL) THEN discount_cents
+                    ELSE 0 END AS preset_discount,
+               EXISTS (SELECT 1 FROM corporate_code_uses u WHERE u.registration_id = registrations.id
+                          AND u.reversed_at IS NULL) AS company_seat
           FROM registrations WHERE order_id = :o AND status IN ('pending', 'expired') ORDER BY id
     """), {"o": found["order_id"]}).mappings().all()
     addons = conn.execute(text("""
         SELECT id, unit_price_cents * quantity AS price FROM order_addons
          WHERE order_id = :o AND status IN ('pending', 'expired') ORDER BY id
     """), {"o": found["order_id"]}).mappings().all()
-    # A discount code's amount goes to the seats first (evenly, never below zero), then to add-ons.
-    left = amounts["discount"]
+    # A discount code's amount goes to the seats first (evenly, never below zero), then to add-ons. Seats a company
+    # code paid for are already whole (0027), so that part of the discount isn't shared again.
+    left = max(amounts["discount"] - sum(r["preset_discount"] for r in regs if r["company_seat"]), 0)
     room = [r["unit_price_cents"] - r["preset_discount"] for r in regs]
     code_share = [0] * len(regs)
     while left > 0 and any(code_share[i] < room[i] for i in range(len(regs))):
@@ -769,6 +798,31 @@ def open_difference_page(order_id: int, base_url: str) -> str | None:
     return cs["url"]
 
 
+def open_addon_page(order_id: int, base_url: str) -> str | None:
+    """A Stripe page for add-ons bought after booking (app/addons_after.py; no seat hold). Returns its URL, or None on
+    the test site without Stripe, where it's recorded as paid at once (no money moves)."""
+    order = db.fetch_one("SELECT id, public_id, total_cents, buyer_email FROM orders WHERE id = :o", o=order_id)
+    items = db.fetch_all("SELECT name, unit_price_cents, quantity FROM order_addons WHERE order_id = :o ORDER BY id",
+                         o=order_id)
+    if test_checkout():
+        with db.transaction() as conn:
+            _settle_order(conn, order_id, order["total_cents"], method=None, reference=None, livemode=False)
+        return None
+    expires_at = int((datetime.now(timezone.utc) + timedelta(hours=23)).timestamp())
+    cs = stripe_api.create_checkout_session(
+        order_public_id=str(order["public_id"]), hold_public_id=None, allow_codes=False,
+        line_items=[{"name": i["name"], "quantity": i["quantity"], "description": "Added to your booking",
+                     "unit_amount_cents": i["unit_price_cents"]} for i in items],
+        customer_email=order["buyer_email"], expires_at=expires_at,
+        success_url=f"{base_url}/book/done?order={order['public_id']}", cancel_url=f"{base_url}/my")
+    with db.transaction() as conn:
+        conn.execute(text("""
+            INSERT INTO checkout_sessions (order_id, seat_hold_id, stripe_checkout_session_id, url, stripe_expires_at)
+            VALUES (:o, NULL, :cs, :url, to_timestamp(:exp))
+        """), {"o": order_id, "cs": cs["id"], "url": cs.get("url"), "exp": expires_at})
+    return cs["url"]
+
+
 def _difference_paid(row: dict, cs: dict, amounts: dict) -> str:
     with db.transaction() as conn:
         order = conn.execute(text("SELECT status, livemode FROM orders WHERE id = :o FOR NO KEY UPDATE"),
@@ -810,6 +864,15 @@ def _settle_order(conn: Connection, order_id: int, amount_cents: int, *, method:
          WHERE order_id = :o AND status IN ('awaiting_payment', 'completed', 'no_show')
            AND amount_paid_cents = 0
     """), {"o": order_id})
+    # Add-ons waiting on this payment (bought after booking, or on an invoice) are paid now; GHL's opportunity for
+    # each seat gets them (0026).
+    seats = conn.execute(text("""
+        UPDATE order_addons SET status = 'paid', amount_paid_cents = unit_price_cents * quantity - discount_cents
+         WHERE order_id = :o AND status = 'pending' RETURNING registration_id
+    """), {"o": order_id}).scalars().all()
+    for rid in {x for x in seats if x}:
+        enqueue(conn, "ghl", "sync_registration", key=f"ghl-addons-{order_id}-{rid}", entity_type="registration",
+                entity_id=rid, payload={"registration_id": rid, "refresh": True})
     # A price difference adds to what the moved seat has paid (so a later refund can include it).
     conn.execute(text("""
         UPDATE registrations r SET amount_paid_cents = r.amount_paid_cents + :a

@@ -223,6 +223,26 @@ it in `enrollware_history_classes` and `enrollware_history_seats` (never seats
 here); `enrollware_name_maps` holds Bre's course and location name maps, used by
 both Enrollware imports.
 
+**Desks, alerts and classes** (0026): `staff_groups` and `staff_group_members`
+(Class processing, Refund approvers and the desks; not roles) and
+`alert_routes` (which group gets each alert, urgent ones also posted to Teams,
+emailed through GHL). A refund that needs approval can only be approved by a
+Refund approver while that group has members (`trg_refund_approver_group`). A
+helper instructor can't be added inside `co_instructor_no_add_hours`, opens the
+class to the room's maximum when secured, and takes the seats away again when
+they leave (never below the seats taken); `co_cancelled_at` marks a helper
+slot released at the cutoff. `class_changes` and `class_change_seats` record a
+class replaced by another and each student's answer; `assignments.
+unassign_reported_at` is the Ops Hub's unassign time for the 24-hour pay rule;
+`sessions.cancel_notified_at` that a cancelled class's students and
+instructors were told; `registrations.attendee_birth_date` when birth dates
+are asked.
+
+**Corporate codes** (0027): `corporate_codes` (seats, courses, until when, the
+contact's account) and `corporate_code_uses` (each seat paid for). The
+database enforces the seats, the date and the courses, gives seats back when
+an order lapses, and never lets a code be both a credit and a corporate code.
+
 ## What the database guarantees on its own
 
 These hold however the code is written. Each is covered by

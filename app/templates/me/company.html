@@ -1,0 +1,38 @@
+{% extends "dash/layout.html" %}
+{% block title %}Company seats{% endblock %}
+{% block heading %}Company <span class="accent">Seats</span>{% endblock %}
+{% block subhead %}<p>Share your company code with your team: each person books their own class with it at checkout. Each person needs their own email for their Red Cross certificate.</p>{% endblock %}
+{% block panel %}
+{% for c in codes %}
+<section class="panel" aria-labelledby="code-{{ loop.index }}">
+  <h2 id="code-{{ loop.index }}">{{ c.company_name }}</h2>
+  <div class="stats">
+    <div class="stat"><strong class="num">{{ c.seats_left }}</strong><span>Seats left</span></div>
+    <div class="stat"><strong class="num">{{ c.seats_used }}</strong><span>Used</span></div>
+    <div class="stat"><strong class="num">{{ c.seats_total }}</strong><span>Bought</span></div>
+  </div>
+  <dl class="kv">
+    <dt>Code</dt><dd><code class="num">{{ c.code }}</code>{% if c.status != 'active' %} <span class="status bad">Stopped</span>{% endif %}</dd>
+    <dt>Good until</dt><dd class="num">{{ c.expires_at.strftime('%B %-d, %Y') }}</dd>
+    <dt>Courses</dt><dd>{{ c.courses|join(', ') if c.courses else 'Any course' }}</dd>
+  </dl>
+  {% if c.uses %}
+  <div class="table-wrap"><table class="data">
+    <thead><tr><th scope="col">Person</th><th scope="col">Course</th><th scope="col">Class</th><th scope="col">Status</th><th scope="col">Certificate</th></tr></thead>
+    <tbody>
+    {% for u in c.uses %}
+      <tr><td>{{ u.first_name }} {{ u.last_name }}<br><span class="small muted">{{ u.email }}</span></td>
+        <td>{{ u.course }}</td>
+        <td class="num">{{ class_date(u.starts_at, u.time_zone) }}<br><span class="small muted">{{ u.location }}</span></td>
+        <td>{{ {'confirmed': 'Booked', 'completed': 'Completed', 'no_show': 'No show', 'cancelled': 'Cancelled', 'displaced': 'Class cancelled: picking a new date'}.get(u.status, u.status|capitalize) }}</td>
+        <td>{% if u.certificate_url %}<a href="{{ u.certificate_url }}" target="_blank" rel="noopener">Open</a>{% else %}<span class="muted small">Not yet</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <p class="muted small">Nobody has used this code yet.</p>
+  {% endif %}
+  <p class="small">Need more seats or a later date? Email <a href="mailto:info@nationsbestcpr.com?subject={{ ('More seats for ' ~ c.company_name)|urlencode }}">info@nationsbestcpr.com</a> and we'll add them to this code.</p>
+</section>
+{% endfor %}
+{% endblock %}

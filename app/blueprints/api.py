@@ -540,6 +540,145 @@ def booking_survey_link(public_id: str):
     return ok({"url": url})
 
 
+@bp.get("/payments-due")
+@needs("payment.view")
+def payments_due():
+    """What's still to be paid, for the payment desk's reminders (Build checklist e14): phone bookings with an open
+    payment link (the link, when it runs out, who made the sale), invoices awaiting payment (due date, PO, company)
+    and class changes' price differences. `city` (id) narrows it. Staff can open a payment link and type the card
+    in themselves while on the phone; Stripe saves the card for later charges where it's switched on."""
+    city = request.args.get("city", type=int)
+    rows = db.fetch_all("""
+        SELECT o.public_id AS order_id, o.channel, o.status, o.total_cents, o.amount_paid_cents, o.created_at,
+               o.invoice_due_on, o.po_number, o.buyer_company, o.buyer_first_name, o.buyer_last_name, o.buyer_email,
+               o.buyer_phone_e164, u.display_name AS sold_by, u.email AS sold_by_email,
+               link.url AS payment_url, link.expires_at AS link_expires_at,
+               (SELECT max(n.sent_at) FROM notifications n WHERE n.subject_type = 'order' AND n.subject_id = o.id)
+                 AS last_reminder_at,
+               s.public_id AS class_id, s.starts_at, s.time_zone, cf.name AS course, si.name AS location,
+               m.id AS city_id, m.name AS city
+          FROM orders o
+          LEFT JOIN user_accounts u ON u.id = o.created_by_user_id
+          LEFT JOIN LATERAL (SELECT c.url, coalesce(h.expires_at, c.stripe_expires_at) AS expires_at
+                               FROM checkout_sessions c LEFT JOIN seat_holds h ON h.id = c.seat_hold_id
+                              WHERE c.order_id = o.id AND c.status = 'open' ORDER BY c.id DESC LIMIT 1) link ON true
+          LEFT JOIN LATERAL (SELECT r.session_id FROM registrations r WHERE r.order_id = o.id ORDER BY r.id LIMIT 1) first ON true
+          LEFT JOIN registration_transfers t ON t.settlement_order_id = o.id
+          JOIN sessions s ON s.id = coalesce(first.session_id, t.to_session_id)
+          JOIN course_families cf ON cf.id = s.course_family_id JOIN sites si ON si.id = s.site_id
+          JOIN metros m ON m.id = s.metro_id
+         WHERE ((o.status = 'open' AND o.channel IN ('phone', 'transfer_adjustment') AND link.url IS NOT NULL)
+                OR o.status = 'awaiting_payment')
+           AND user_has_permission(:uid, 'payment.view', s.metro_id)
+           AND (CAST(:city AS bigint) IS NULL OR m.id = CAST(:city AS bigint))
+         ORDER BY coalesce(o.invoice_due_on, (link.expires_at)::date), o.created_at
+         LIMIT 500
+    """, uid=auth.current_user().id, city=city)
+    return ok(rows, count=len(rows))
+
+
+@bp.get("/bookings/<public_id>/addon-options")
+@needs("student.view")
+def booking_addon_options(public_id: str):
+    """The extras this seat can still get (for its course; less those already paid for it)."""
+    from .. import addons_after
+    r = console._booking_or_404(public_id)
+    in_city("student.view", r["metro_id"])
+    return ok(addons_after.options(r["id"]))
+
+
+@bp.post("/bookings/<public_id>/addons")
+@needs("booking.create_phone", "student.edit")
+def booking_addons(public_id: str):
+    """Customer service adds extras after booking: {"addon_ids": [..], "send_link": true}. Makes a small order (you're
+    recorded as the seller) and its payment link; with send_link, GHL texts and emails it to the buyer. You can also
+    open the link and type the card in while on the phone."""
+    from .. import addons_after
+    r = console._booking_or_404(public_id)
+    in_city("student.edit", r["metro_id"])
+    b = body()
+    ids = b.get("addon_ids")
+    if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
+        return refuse(400, "Send addon_ids: a list of add-on ids from addon-options.")
+    try:
+        made = addons_after.buy(r["id"], ids, base_url=base_url(), staff=True)
+    except addons_after.AddonError as exc:
+        return refuse(400, str(exc))
+    if made["payment_url"] and b.get("send_link"):
+        addons_after.send_link(made["order_id"], made["payment_url"])
+    made.pop("order_id")
+    return ok(made, 201)
+
+
+# --- Corporate codes (0027) --------------------------------------------------------------------
+
+def _date_arg(raw) -> date | None:
+    try:
+        return date.fromisoformat(str(raw)) if raw else None
+    except ValueError:
+        return None
+
+
+@bp.post("/corporate-codes")
+@needs("corporate.manage")
+def corporate_create():
+    """{"company", "poc_email", "poc_first_name", "poc_last_name", "seats", "expires_on" (YYYY-MM-DD), "courses"
+    (course codes; empty = any), "note"}. The contact gets a student account (if new) and a link to choose a
+    password (GHL). Returns the code."""
+    from .. import corporate
+    b = body()
+    try:
+        made = corporate.create(company=str(b.get("company", "")), poc_email=str(b.get("poc_email", "")),
+                                poc_first_name=str(b.get("poc_first_name", "")),
+                                poc_last_name=str(b.get("poc_last_name", "")), seats=b.get("seats"),
+                                expires_on=_date_arg(b.get("expires_on")), course_codes=b.get("courses") or [],
+                                note=str(b.get("note", "")))
+    except corporate.CorporateError as exc:
+        return refuse(400, str(exc))
+    return ok(made, 201)
+
+
+@bp.get("/corporate-codes")
+@needs("corporate.manage")
+def corporate_list():
+    """Corporate codes, newest first: `q` (company, contact email or the code)."""
+    from .. import corporate
+    return ok(corporate.listing(request.args.get("q", "")))
+
+
+@bp.get("/corporate-codes/<code>")
+@needs("corporate.manage")
+def corporate_detail(code: str):
+    """One code: seats bought, used and left, until when, the courses, and every seat it paid for (person, class,
+    status, certificate)."""
+    from .. import corporate
+    found = corporate.find(code)
+    return ok(found) if found else refuse(404, "No such code.")
+
+
+@bp.post("/corporate-codes/<code>/seats")
+@needs("corporate.manage")
+def corporate_seats(code: str):
+    """More seats bought: {"add": n, "expires_on": "YYYY-MM-DD" (optional, never earlier than now)}."""
+    from .. import corporate
+    b = body()
+    try:
+        return ok(corporate.add_seats(code, b.get("add", 0), _date_arg(b.get("expires_on"))))
+    except corporate.CorporateError as exc:
+        return refuse(400, str(exc))
+
+
+@bp.post("/corporate-codes/<code>/void")
+@needs("corporate.manage")
+def corporate_void(code: str):
+    """Stop a code: {"why"}. Seats already booked stay booked."""
+    from .. import corporate
+    try:
+        return ok(corporate.void(code, str(body().get("why", ""))))
+    except corporate.CorporateError as exc:
+        return refuse(404, str(exc))
+
+
 @bp.post("/students/password-reset")
 @needs("student.edit")
 def student_password_reset():

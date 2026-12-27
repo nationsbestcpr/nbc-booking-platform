@@ -220,9 +220,9 @@
           {% endif %}
 
           <div class="field credit-field">
-            <label for="credit_code">Credit code <span class="muted">(optional)</span></label>
+            <label for="credit_code">Credit or company code <span class="muted">(optional)</span></label>
             <input type="text" id="credit_code" name="credit_code" value="{{ form.get('credit_code', '') }}" placeholder="NBC-XXXX-XXXX" autocomplete="off" maxlength="20" style="max-width:16rem;text-transform:uppercase">
-            <span class="hint">Have an NBC credit code from an earlier booking? Its amount comes off this booking.</span>
+            <span class="hint">An NBC credit code from an earlier booking takes its amount off. A company code from your employer pays for the seats it covers.</span>
           </div>
 
           <div class="total-bar" aria-live="polite">

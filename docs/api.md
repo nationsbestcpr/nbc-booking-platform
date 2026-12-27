@@ -142,6 +142,33 @@ an instructor who can't teach a class (vendor relations), a payment that came in
 (customer service), a completed seat with no certificate link 24 hours after class (customer service), and a
 waiting-list place skipped by the 18-month rule (customer service). The Ops Hub decides who on a desk sees which.
 
+### Desk actions, class changes, alert settings and company codes (0026, 0027)
+
+| Method | Path | Needs | What it does |
+|---|---|---|---|
+| POST | `/api/v1/bookings/<seat>/resend-confirmation` | student.edit | The booking confirmation again (GHL emails it; 202) |
+| POST | `/api/v1/bookings/<seat>/send-receipt` | student.edit | A link to the order's receipt (GHL emails it) |
+| POST | `/api/v1/bookings/<seat>/review-link` | student.edit | The Google review link, once the class is completed (off while `google_review_url` is blank) |
+| GET | `/api/v1/bookings/<seat>/survey-link` | student.view | The class survey link with the student's details filled in (`class_survey_url`) |
+| POST | `/api/v1/students/password-reset` | student.edit | `{"email"}`: a "choose a new password" link (GHL emails it). Students ask for one themselves on the sign-in page |
+| GET | `/api/v1/bookings/<seat>/addon-options` | student.view | Extras the seat can still get |
+| POST | `/api/v1/bookings/<seat>/addons` | booking.create_phone or student.edit | `{"addon_ids": [..], "send_link": true}`: a small order for the extras (you're the seller) and its payment link. Extras are never refunded |
+| GET | `/api/v1/payments-due` | payment.view | Phone links still open, invoices awaiting payment and price differences: amount, link and when it runs out, who sold it, last reminder. `city` |
+| GET | `/api/v1/disputes/<id>/evidence` | payment.view | One dispute's evidence: order, payments, refunds, the terms agreed (when, IP, browser), each seat's class, attendance, certificate, roster signature (when, name, IP) and moves |
+| GET / PUT | `/api/v1/alert-settings` | alerts.settings | Who gets each kind of team alert (`routes`: group, urgent = also Teams, email = each member emailed) and the staff groups' members (`groups`: `{"class_processing": ["ella@…"], …}`). Groups: vendor_relations, customer_service, va_manager, class_processing, refund_approvers |
+| GET | `/api/v1/unconfirmed` | teaching.coverage_view | Classes in the next `days` (default 3) with an instructor who hasn't confirmed, with their phone. `format=csv` gives Phone, First Name, Last Name, Notes for DialMyCalls |
+| POST | `/api/v1/classes/<class>/unassigned` | teaching.award or teaching.helper_assign | `{"instructor_id" (or Airtable record id), "at", "reason"}`: the Ops Hub's unassign time, used for the 24-hour pay rule when the Airtable sync removes them |
+| POST | `/api/v1/classes/<class>/replace` | class.change | `{"to_class", "what_changed": date \| time \| location \| several, "note"}`: each student gets an Accept link; they stay in this class until they accept |
+| GET | `/api/v1/classes/<class>/changes` | class.view | The class's changes with each student's answer (waiting, accepted, declined) |
+| POST | `/api/v1/corporate-codes` | corporate.manage | `{"company", "poc_email", "poc_first_name", "poc_last_name", "seats", "expires_on", "courses", "note"}`: a company code; the contact gets a student account and a password link |
+| GET | `/api/v1/corporate-codes`, `/corporate-codes/<code>` | corporate.manage | Codes (`q`), or one code with seats left and every seat it paid for (person, class, status, certificate) |
+| POST | `/api/v1/corporate-codes/<code>/seats`, `/void` | corporate.manage | `{"add", "expires_on"}` more seats (and a later date); `{"why"}` stop it |
+
+`GET /api/v1/classes/<class>` also gives `helper_instructor` (secured, asking, cancelled at the cutoff) and
+`instructor_history` (each assignment with its release time, the Ops Hub's unassign time and the hours of notice).
+Refunds: while the Refund approvers group has members, every refund from anyone else waits for one of them and only
+they approve (the database refuses anyone else). The Red Cross class number routes are on everywhere now (0026).
+
 ### Waiting lists
 
 | Method | Path | Needs | What it does |

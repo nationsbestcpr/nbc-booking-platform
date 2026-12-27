@@ -73,6 +73,14 @@ uses another name.
 | `nbc-credit-issued` | whoever turned a seat into credit (or the buyer, when customer service did) | the code, amount and expiry are on the contact (`nbc_credit_code`, `nbc_credit_amount`, `nbc_credit_expires`) |
 | `nbc-credit-gift` | the friend a credit was sent to | the same fields, plus `nbc_credit_from` (the sender's first name) |
 | `nbc-instructor-confirm-reminder` | an assigned instructor who hasn't confirmed | every 20 hours from 5 days out; the class is on `nbc_confirm_class` and the link straight to it on `nbc_confirm_link` |
+| `nbc-resend-confirmation` | customer service or the student asks for the confirmation again | the booking on `nbc_class_details`, its page on `nbc_booking_link` |
+| `nbc-send-receipt` | customer service sends the receipt | `nbc_receipt_link` |
+| `nbc-google-review` | customer service sends the review link | `nbc_review_link` |
+| `nbc-password-reset` | a student asks on the sign-in page, or customer service sends one; a new company contact | `nbc_password_link` (a /reset/ link, one use, a week) |
+| `nbc-class-cancelled` | NBC cancelled the student's class (the seat stays booked; moving is free) | `nbc_class_details`, `nbc_booking_link` |
+| `nbc-class-change` | the class was replaced by another (date, time or place) | the new class on `nbc_class_details`, the Accept link on `nbc_change_link` |
+| `nbc-instructor-class-cancelled`, `nbc-instructor-class-change`, `nbc-helper-released` | an instructor's class was cancelled, changed, or lost its helper at the cutoff | the class on `nbc_awarded_class` |
+| `nbc-team-alert` | a team alert for a member of the group it goes to (staff contacts) | `nbc_alert_text` |
 | `nbc-credit-reminder` | the holder of an unused credit | every `credit_reminder_days` (30) until it's used or runs out |
 
 ## 3. Workflows to build from the templates

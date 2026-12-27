@@ -465,3 +465,122 @@ def test_the_bring_a_friend_price_is_a_setting(app, run):
 def test_refunds_module_knows_its_approvers(app, run):
     with app.app_context():
         assert refunds.approvers() == []
+
+
+# --- The payment desk (e14), add-ons after booking (e18), corporate codes (e13), the bidding directory (e37) --------
+
+def addon(run, code: str, cents: int, per: str = "seat") -> int:
+    return run("""INSERT INTO addons (code, name, price_cents, per, show_on_booking_page)
+                  VALUES (:c, :n, :p, :per, true)
+                  ON CONFLICT (code) DO UPDATE SET price_cents = EXCLUDED.price_cents, show_on_booking_page = true
+                  RETURNING id""", c=code, n=f"Test {code}", p=cents, per=per)[0]["id"]
+
+
+def test_extras_are_bought_after_booking_by_the_student_and_by_the_desk(client, sign_in, api, app, run, q):
+    lam = addon(run, f"lam-{uuid.uuid4().hex[:4]}", 1500)
+    c = new_class(run, seats=3)
+    seat = paid_seat(run, q, c["id"])
+    run("UPDATE registrations SET attendee_email = 'riley.brooks@example.test' WHERE id = :r", r=seat["id"])
+    sign_in("riley.brooks@example.test")
+    page = f"/my/bookings/{seat['public_id']}"
+    assert "Add extras" in text_of(client.get(page))
+    res = client.post(f"{page}/addons", data={"csrf_token": csrf_from(client, page), "addon_id": [str(lam)]})
+    assert res.status_code == 302                                  # the test site records it as paid at once
+    paid = q("""SELECT oa.status, oa.registration_id, o.channel, o.parent_order_id, o.status AS order_status
+                  FROM order_addons oa JOIN orders o ON o.id = oa.order_id WHERE oa.addon_id = :a""", a=lam)
+    assert paid and paid[0]["status"] == "paid" and paid[0]["registration_id"] == seat["id"]
+    assert paid[0]["channel"] == "web" and paid[0]["parent_order_id"] == seat["order_id"]
+    assert "Add extras" not in text_of(client.get(page)) or str(lam) not in text_of(client.get(page))
+    # The desk adds one too (recorded as the seller).
+    other = addon(run, f"kit-{uuid.uuid4().hex[:4]}", 2000, per="booking")
+    k = make_key(client, sign_in, permissions=["student.view", "student.edit", "booking.create_phone"])
+    opts = api("GET", f"/bookings/{seat['public_id']}/addon-options", k, who="manager@example.test").json["data"]
+    assert other in [o["id"] for o in opts] and lam not in [o["id"] for o in opts]
+    res = api("POST", f"/bookings/{seat['public_id']}/addons", k, who="manager@example.test", json={"addon_ids": [other]})
+    assert res.status_code == 201 and res.json["data"]["total_cents"] == 2000
+    sold = q("""SELECT o.channel, u.email FROM orders o JOIN order_addons oa ON oa.order_id = o.id
+                  JOIN user_accounts u ON u.id = o.created_by_user_id WHERE oa.addon_id = :a""", a=other)[0]
+    assert (sold["channel"], sold["email"]) == ("admin", "manager@example.test")
+    run("UPDATE addons SET show_on_booking_page = false WHERE id IN (:a, :b)", a=lam, b=other)
+
+
+def test_the_payment_desk_lists_what_is_still_due(client, sign_in, api, run, q):
+    c = new_class(run, seats=3)
+    seat = paid_seat(run, q, c["id"], paid=False, channel="invoice")
+    run("""UPDATE orders SET status = 'awaiting_payment', invoice_due_on = current_date + 14,
+                  buyer_company = 'Harbor Shipyard', amount_paid_cents = 0 WHERE id = :o""", o=seat["order_id"])
+    k = make_key(client, sign_in, permissions=["payment.view"])
+    rows = api("GET", "/payments-due", k, who="admin@example.test").json["data"]
+    mine = [r for r in rows if r["buyer_email"] == seat["attendee_email"]]
+    assert mine and mine[0]["buyer_company"] == "Harbor Shipyard" and mine[0]["status"] == "awaiting_payment"
+
+
+def test_a_company_code_pays_for_whole_seats_and_its_contact_sees_who_used_them(client, sign_in, api, app, run, q):
+    from datetime import date
+    from app.integrations import checkout
+    k = make_key(client, sign_in, permissions=["corporate.manage"])
+    email = f"poc-{uuid.uuid4().hex[:6]}@example.test"
+    res = api("POST", "/corporate-codes", k, who="manager@example.test", json={
+        "company": "Harbor Shipyard", "poc_email": email, "poc_first_name": "Pat", "poc_last_name": "Lead",
+        "seats": 2, "expires_on": (date.today() + timedelta(days=90)).isoformat(), "courses": ["FA_CPR_AED"]})
+    assert res.status_code == 201, res.json
+    code = res.json["data"]["code"]
+    assert res.json["data"]["poc_account_created"]
+    assert q("SELECT 1 FROM user_roles ur JOIN user_accounts a ON a.id = ur.user_account_id "
+             "WHERE a.email = :e AND ur.role_code = 'student'", e=email)
+    assert jobs(q, "password_reset")                                  # the contact gets a link to choose a password
+    c = new_class(run, seats=4)
+    product = q("SELECT product_id, price_cents FROM session_products WHERE session_id = :s ORDER BY price_cents DESC LIMIT 1",
+                s=c["id"])[0]
+    people = [checkout.Person("Ana", "One", f"a-{uuid.uuid4().hex[:6]}@example.test"),
+              checkout.Person("Ben", "Two", f"b-{uuid.uuid4().hex[:6]}@example.test")]
+    with app.test_request_context():
+        made = checkout._start(session_public_id=c["public_id"], product_id=product["product_id"],
+                               buyer=checkout.Person("Pat", "Lead", email), attendees=people,
+                               base_url="http://localhost", credit_code=code.lower())
+    order = q("SELECT status, total_cents, discount_cents, amount_paid_cents FROM orders WHERE id = :o", o=made["order_id"])[0]
+    assert order["status"] == "paid" and order["total_cents"] == 0 and order["discount_cents"] == 2 * product["price_cents"]
+    seats = q("SELECT status, discount_cents, amount_paid_cents FROM registrations WHERE order_id = :o", o=made["order_id"])
+    assert all(s["status"] == "confirmed" and s["amount_paid_cents"] == 0 for s in seats)
+    detail = api("GET", f"/corporate-codes/{code}", k, who="manager@example.test").json["data"]
+    assert detail["seats_left"] == 0 and len(detail["uses"]) == 2
+    # No seats left: the next booking is refused, and the database refuses a third seat on its own.
+    with app.test_request_context(), pytest.raises(checkout.BookingError, match="no seats left"):
+        checkout.start(session_public_id=c["public_id"], product_id=product["product_id"],
+                       buyer=checkout.Person("Cy", "Three", f"c-{uuid.uuid4().hex[:6]}@example.test"),
+                       attendees=[checkout.Person("Cy", "Three", f"c-{uuid.uuid4().hex[:6]}@example.test")],
+                       base_url="http://localhost", credit_code=code)
+    more = api("POST", f"/corporate-codes/{code}/seats", k, who="manager@example.test", json={"add": 3})
+    assert more.json["data"]["seats_left"] == 3
+    # The contact's page.
+    run("""INSERT INTO user_identities (user_account_id, provider, subject, password_hash, password_changed_at)
+           SELECT a.id, 'password', a.email, i.password_hash, now() FROM user_accounts a,
+                  (SELECT password_hash FROM user_identities x JOIN user_accounts y ON y.id = x.user_account_id
+                    WHERE y.email = 'admin@example.test' AND x.provider = 'password') i WHERE a.email = :e""", e=email)
+    sign_in(email)
+    assert "Your company's seats" in text_of(client.get("/my"))
+    page = text_of(client.get("/my/company"))
+    assert "Harbor Shipyard" in page and code in page and "Ana One" in page and "First Aid" in page
+
+
+def test_credit_and_company_codes_never_share_a_code(run, q):
+    code = q("SELECT code FROM credit_codes LIMIT 1")
+    if not code:
+        pytest.skip("no credit code in the demo")
+    with pytest.raises(Exception, match="already taken"):
+        run("""INSERT INTO corporate_codes (code, company_name, poc_user_id, seats_total, expires_at, livemode,
+                                            created_by_user_id)
+               SELECT :c, 'X', id, 1, now() + interval '1 day', false, id FROM user_accounts WHERE email = 'admin@example.test'""",
+            c=code[0]["code"])
+
+
+def test_instructors_search_every_open_class_by_zip_and_miles(client, sign_in, run, q):
+    sign_in("priya.raman@example.test")
+    page = text_of(client.get("/teach/open-classes"))
+    assert "ZIP code" in page and "See every open class" in page
+    zip_code = q("SELECT postal_code FROM sites WHERE latitude IS NOT NULL AND postal_code IS NOT NULL LIMIT 1")
+    if zip_code:
+        res = text_of(client.get(f"/teach/open-classes?zip={zip_code[0]['postal_code']}&miles=50"))
+        assert "Open classes" in res and "Just the ones I can request" in res
+    unknown = text_of(client.get("/teach/open-classes?zip=99999"))
+    assert "don't have locations near ZIP 99999" in unknown

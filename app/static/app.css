@@ -558,3 +558,8 @@ body.class-embed main { padding: 16px 0 24px; }
 .name-fix summary { cursor: pointer; font-weight: 600; }
 .change-card { border: 1px solid var(--line, #e3e5ef); border-radius: 12px; padding: 16px; display: grid; gap: 8px; }
 .change-card .was { text-decoration: line-through; color: var(--muted, #6b6f82); }
+.class-finder { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 14px; }
+.class-finder .field { min-width: 120px; }
+.choice-list .choice { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 12px; cursor: pointer; }
+.choice-list .choice:has(input:checked) { border-color: var(--navy); background: var(--mist); }
+.choice-list .choice input { margin-top: 4px; }

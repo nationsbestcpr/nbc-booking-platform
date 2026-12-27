@@ -468,7 +468,7 @@ def _registration(reg_id: int) -> dict | None:
         reg = dict(reg)
         reg["addons"] = [dict(a) for a in conn.execute(text("""
             SELECT a.code, oa.name FROM order_addons oa JOIN addons a ON a.id = oa.addon_id
-             WHERE oa.order_id = :o AND oa.status = 'paid' AND (oa.registration_id = :r OR oa.registration_id IS NULL)
+             WHERE oa.status = 'paid' AND (oa.registration_id = :r OR (oa.registration_id IS NULL AND oa.order_id = :o))
              ORDER BY oa.id
         """), {"o": reg["order_id"], "r": reg_id}).mappings()]
         reg["answers"] = [dict(a) for a in conn.execute(text("""

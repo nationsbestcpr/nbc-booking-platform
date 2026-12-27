@@ -254,6 +254,49 @@ def open_for(instructor_id: int) -> list[dict]:
     """, i=instructor_id)
 
 
+MILES_CHOICES = (10, 25, 50, 100, 250)
+
+
+def zip_point(zip_code: str) -> tuple[float, float] | None:
+    """Where a ZIP code is, from NBC's own locations: the centre of the sites with that ZIP, else those sharing its
+    first three digits (the same postal area). None when NBC has no location near it."""
+    z = (zip_code or "").strip()[:5]
+    if not z.isdigit() or len(z) != 5:
+        return None
+    for pattern in (z, z[:3] + "%"):
+        row = db.fetch_one("""SELECT avg(latitude) AS lat, avg(longitude) AS lng FROM sites
+                               WHERE postal_code LIKE :z AND latitude IS NOT NULL AND longitude IS NOT NULL""", z=pattern)
+        if row and row["lat"] is not None:
+            return float(row["lat"]), float(row["lng"])
+    return None
+
+
+def directory(instructor_id: int, point: tuple[float, float] | None, miles: int | None) -> list[dict]:
+    """Every class open for requests, like a directory (Build checklist e37, decided 12/17), nearest first when a ZIP
+    code is given, with the distance and, where this instructor can't request it, why (the database's own rules:
+    cities they teach in, certifications, a clash, the HUB's first week). Classes they've requested already are left
+    out (they're under "Your requests")."""
+    lat, lng = point if point else (None, None)
+    rows = db.fetch_all(f"""
+        SELECT {_CLASS_COLS}, bid_block_reason(:i, o.id) AS blocked,
+               CASE WHEN CAST(:lat AS float) IS NULL OR si.latitude IS NULL THEN NULL
+                    ELSE 3958.8 * 2 * asin(sqrt(power(sin(radians((si.latitude - CAST(:lat AS float)) / 2)), 2)
+                         + cos(radians(CAST(:lat AS float))) * cos(radians(si.latitude))
+                         * power(sin(radians((si.longitude - CAST(:lng AS float)) / 2)), 2))) END AS miles
+          FROM class_offers o {_CLASS_JOINS}
+         WHERE o.status = 'open' AND s.status = 'scheduled' AND s.starts_at > now()
+           AND NOT EXISTS (SELECT 1 FROM class_offer_requests r WHERE r.class_offer_id = o.id AND r.instructor_id = :i
+                             AND r.status <> 'withdrawn')
+         ORDER BY s.starts_at
+         LIMIT 500
+    """, i=instructor_id, lat=lat, lng=lng)
+    if point and miles:
+        rows = [r for r in rows if r["miles"] is not None and r["miles"] <= miles]
+    if point:
+        rows.sort(key=lambda r: (r["miles"] is None, r["miles"] or 0, r["starts_at"]))
+    return rows
+
+
 def hub_only_count(instructor_id: int) -> int:
     """Open classes in the instructor's cities that are HUB-only for now (shown as a count)."""
     return db.fetch_value("""

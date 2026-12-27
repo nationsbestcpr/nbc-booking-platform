@@ -50,8 +50,10 @@ def home():
     invite_status = invites.status_for([r["id"] for r in booked_for_others])
     credits = selfservice.my_credits(user.email, user.id, user.email_verified)
     community = db.fetch_value("SELECT value #>> '{}' FROM app_settings WHERE key = 'community_url'") or ""
+    company = db.fetch_all("""SELECT company_name, code FROM corporate_codes WHERE poc_user_id = :u AND status = 'active'
+                               ORDER BY created_at DESC""", u=user.id)
     return render_template("me/home.html", upcoming=mine["upcoming"], past=mine["past"][:10], credits=credits,
-                           community_url=community,
+                           community_url=community, company=company,
                            more_past=len(mine["past"]) > 10, waiting=waiting, found=found,
                            others=booked_for_others, invite_status=invite_status,
                            friend=booking_setup.bring_a_friend(), tabs=areas.tabs_for(user))
@@ -86,6 +88,18 @@ def resend_invite(reg_public_id: str):
     return redirect(url_for("me.home") + "#people")
 
 
+@bp.get("/my/company")
+@auth.login_required
+def company():
+    """A company's point of contact (0027): each code with the seats left, who used them and their certificates."""
+    from .. import corporate
+    user = auth.current_user()
+    codes = corporate.for_contact(user.id)
+    if not codes:
+        abort(404)
+    return render_template("me/company.html", codes=codes, tabs=areas.tabs_for(user))
+
+
 @bp.get("/my/bookings/<public_id>")
 @auth.login_required
 def booking(public_id: str):
@@ -97,8 +111,31 @@ def booking(public_id: str):
     seat["mine"] = (seat["attendee_email"] or "").lower() == user.email.lower()
     can_change = seat["status"] in ("confirmed", "displaced") and seat["class_status"] in ("scheduled", "cancelled")
     support = db.fetch_value("SELECT value FROM app_settings WHERE key = 'red_cross_support'") or {}
+    from .. import addons_after
+    extras = addons_after.options(seat["id"]) if seat["class_status"] == "scheduled" else []
     return render_template("me/booking.html", r=seat, tabs=areas.tabs_for(user), can_change=can_change,
-                           certificate=selfservice.certificate_state(seat), red_cross=support)
+                           certificate=selfservice.certificate_state(seat), red_cross=support, extras=extras)
+
+
+@bp.post("/my/bookings/<public_id>/addons")
+@auth.login_required
+def buy_addons(public_id: str):
+    """Add extras to my booking after booking (e18): a Stripe page for just those."""
+    from .. import addons_after
+    user = auth.current_user()
+    seat = classes.seat(user.id, user.email, user.email_verified, public_id)
+    if seat is None:
+        abort(404)
+    ids = [int(x) for x in request.form.getlist("addon_id") if x.isdigit()]
+    try:
+        made = addons_after.buy(seat["id"], ids, base_url=request.host_url.rstrip("/"), staff=False)
+    except addons_after.AddonError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("me.booking", public_id=public_id) + "#extras")
+    if made["payment_url"]:
+        return redirect(made["payment_url"], code=303)
+    flash("Added to your booking (test booking: no payment taken).", "ok")
+    return redirect(url_for("me.booking", public_id=public_id) + "#extras")
 
 
 @bp.post("/my/bookings/<public_id>/resend")

@@ -9,24 +9,39 @@
 </section>
 {% else %}
 <section class="panel" aria-labelledby="open-title">
-  <h2 id="open-title">You can request</h2>
+  <h2 id="open-title">{{ 'Open classes' if browse else 'You can request' }}</h2>
+  <form method="get" class="toolbar class-finder" role="search" aria-label="Find open classes">
+    <div class="field"><label for="zip">ZIP code</label><input type="text" inputmode="numeric" id="zip" name="zip" value="{{ zip_code }}" maxlength="5" placeholder="e.g. 23233" autocomplete="postal-code"></div>
+    <div class="field"><label for="miles">Within</label>
+      <select id="miles" name="miles"><option value="">Any distance</option>
+        {% for m in miles_choices %}<option value="{{ m }}" {{ 'selected' if miles == m }}>{{ m }} miles</option>{% endfor %}
+      </select></div>
+    <button class="btn-small primary" type="submit">Search</button>
+    {% if browse %}<a class="btn-small plain" href="{{ url_for('teach.open_classes') }}">Just the ones I can request</a>
+    {% else %}<a class="btn-small plain" href="{{ url_for('teach.open_classes', all=1) }}">See every open class</a>{% endif %}
+  </form>
+  {% if zip_unknown %}<p class="notice warn small" role="status">We don't have locations near ZIP {{ zip_code }}, so classes are shown by date.</p>{% endif %}
   {% if offers %}
   <ul class="list">
     {% for o in offers %}
     <li>
       <span><strong>{{ o.course_name }}</strong><br>
         <span class="meta num">{{ class_date(o.starts_at, o.time_zone) }} · {{ class_time(o.starts_at, o.ends_at, o.time_zone) }}</span><br>
-        <span class="meta">{{ o.site_name }}, {{ o.city_name }}{% if o.rate_cents %} · <span class="num">${{ '%.2f'|format(o.rate_cents / 100) }}</span>{% endif %}</span></span>
+        <span class="meta">{{ o.site_name }}, {{ o.city_name }}{% if o.get('miles') is not none %} · <span class="num">{{ '%.0f'|format(o.miles) }} mi</span>{% endif %}{% if o.rate_cents %} · <span class="num">${{ '%.2f'|format(o.rate_cents / 100) }}</span>{% endif %}</span></span>
       <span class="stack" style="align-items:flex-end;gap:6px">
         <span class="status {{ 'ok' if o.role == 'lead' else 'wait' }}">{{ roles[o.role] }}</span>
+        {% if o.get('blocked') %}
+        <span class="small muted" style="max-width:240px;text-align:right">{{ o.blocked }}</span>
+        {% else %}
         <form method="post" action="{{ url_for('teach.open_class_request', offer_id=o.offer_id) }}">{{ csrf_input() }}
           <button class="btn-small primary" type="submit">Request this class</button></form>
+        {% endif %}
       </span>
     </li>
     {% endfor %}
   </ul>
   {% else %}
-  <div class="empty">No open classes for you right now. You'll get an email when new ones open.</div>
+  <div class="empty">{% if browse %}No open classes match.{% else %}No open classes for you right now. You'll get an email when new ones open.{% endif %}</div>
   {% endif %}
   {% if hub_only %}
   <p class="small muted">{{ hub_only }} more open class{{ 'es' if hub_only != 1 }} in your cities {{ 'are' if hub_only != 1 else 'is' }} with the city's HUB instructors for their first week. If still open after that, {{ 'they' if hub_only != 1 else 'it' }}'ll show here.</p>

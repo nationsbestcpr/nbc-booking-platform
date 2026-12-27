@@ -434,3 +434,9 @@ INSERT INTO alert_routes (kind, group_code, urgent, email) VALUES
   ('instructor_drop_after_hours', 'class_processing', true, true),
   ('class_cancelled_location', 'customer_service', false, true),
   ('co_instructor_released', 'vendor_relations', false, true);
+
+-- 0027: corporate codes
+INSERT INTO permissions (code, area, description, own_records_only) VALUES
+  ('corporate.manage', 'Payments', 'Make corporate codes, add seats, see who used them', false);
+INSERT INTO role_permissions (role_code, permission_code) VALUES ('customer_service', 'corporate.manage');
+

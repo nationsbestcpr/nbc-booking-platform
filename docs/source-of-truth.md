@@ -185,6 +185,10 @@ nothing here is stored for it.
 - The same-course rule (one email, one seat in a course per `same_course_block_months`), enforced by a trigger on `registrations`
 - Credit codes (0024): a seat turned into a code worth what it paid (`credit_codes`), and where each code was used (`credit_redemptions`). Stripe only sees the amount taken off a checkout (a one-time coupon); the code and its balance live here
 - Team alerts (0025): `team_alerts`, raised by the engine, handled from the Ops Hub
+- Staff groups and alert routes (0026): `staff_groups`, `staff_group_members`, `alert_routes`, set from the Ops Hub's
+  settings page through the API
+- Class changes (0026): `class_changes`, `class_change_seats`
+- Corporate codes (0027): `corporate_codes`, `corporate_code_uses`
 - Self-service transfers (0024): `registration_transfers` with `via = 'customer_link'`, the 24-hour rule and the once-per-seat limit, enforced by a trigger
 
 ## Environments

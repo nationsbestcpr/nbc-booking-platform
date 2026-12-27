@@ -72,6 +72,13 @@
 </section>
 {% endif %}
 
+{% if company %}
+<div class="community-card" role="region" aria-label="Company seats">
+  <p><strong>Your company's seats</strong><br><span class="small muted">{{ company|map(attribute='company_name')|unique|join(', ') }}: see the seats left, who's booked and their certificates.</span></p>
+  <a class="pill small-pill" href="{{ url_for('me.company') }}">Open <span class="arrow" aria-hidden="true">→</span></a>
+</div>
+{% endif %}
+
 {% if community_url %}
 <div class="community-card" role="region" aria-label="NBC community">
   <p><strong>Join the NBC community</strong><br><span class="small muted">Tips, reminders and answers from instructors and other students.</span></p>

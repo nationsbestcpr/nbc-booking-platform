@@ -171,8 +171,18 @@ def request_withdraw(request_id: int):
 def open_classes():
     """Classes open for requests that this instructor qualifies for, and what became of their requests."""
     iid = _my_instructor_id()
-    offers = bidding.open_for(iid) if iid else []
-    return render_template("teach/open_classes.html", linked=iid is not None, offers=offers,
+    zip_code = (request.args.get("zip") or "").strip()[:5]
+    miles = request.args.get("miles", type=int)
+    miles = miles if miles in bidding.MILES_CHOICES else None
+    browse = request.args.get("all") == "1" or bool(zip_code)
+    point = bidding.zip_point(zip_code) if zip_code else None
+    if iid and browse:
+        offers = bidding.directory(iid, point, miles)
+    else:
+        offers = bidding.open_for(iid) if iid else []
+    return render_template("teach/open_classes.html", linked=iid is not None, offers=offers, browse=browse,
+                           zip_code=zip_code, miles=miles, miles_choices=bidding.MILES_CHOICES,
+                           zip_unknown=bool(zip_code) and point is None,
                            bids=bidding.my_bids(iid) if iid else [], hub_only=bidding.hub_only_count(iid) if iid else 0,
                            roles=bidding.ROLE_LABEL, tabs=areas.tabs_for(auth.current_user()))
 
