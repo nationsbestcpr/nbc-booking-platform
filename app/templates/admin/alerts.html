@@ -1,0 +1,46 @@
+{% extends "dash/layout.html" %}
+{% block title %}Team alerts{% endblock %}
+{% block heading %}Team <span class="accent">Alerts</span>{% endblock %}
+{% block subhead %}<p>What a desk needs to act on. Mark each one handled once it's dealt with, so everyone sees it's done.</p>{% endblock %}
+{% block panel %}
+{% set total_open = counts.values()|sum %}
+<nav class="filters" aria-label="Desk">
+  <a class="filter" href="{{ url_for('admin.alerts_page', status=status) }}" aria-current="{{ 'true' if not desk else 'false' }}">All desks{% if total_open %} · {{ total_open }}{% endif %}</a>
+  {% for key, label in desks.items() %}
+  <a class="filter" href="{{ url_for('admin.alerts_page', status=status, desk=key) }}" aria-current="{{ 'true' if desk == key else 'false' }}">{{ label }}{% if counts.get(key) %} · {{ counts[key] }}{% endif %}</a>
+  {% endfor %}
+</nav>
+<p class="small" style="margin:12px 0 18px">Show:
+  {% for key, label in [('open', 'To handle'), ('handled', 'Handled'), ('all', 'Everything')] %}
+  {% if status == key %}<strong>{{ label }}</strong>{% else %}<a href="{{ url_for('admin.alerts_page', status=key, desk=desk) }}">{{ label }}</a>{% endif %}{{ ' · ' if not loop.last }}
+  {% endfor %}</p>
+
+{% if rows %}
+<ul class="alert-list">
+  {% for a in rows %}
+  <li class="alert-card {{ 'done' if a.handled_at }}">
+    <div class="alert-main">
+      <p class="eyebrow small">{{ desks[a.desk] }} · {{ kinds[a.kind][1] }}{% if a.city_name %} · {{ a.city_name }}{% endif %}</p>
+      <h3>{{ a.title }}</h3>
+      {% if a.detail %}<p class="small">{{ a.detail }}</p>{% endif %}
+      <p class="small muted">Raised {{ a.created_at|office_time }}{% if a.handled_at %} · handled by {{ a.handled_by }} {{ a.handled_at|office_time }}{% if a.handled_note %}: “{{ a.handled_note }}”{% endif %}{% endif %}</p>
+    </div>
+    {% if not a.handled_at %}
+    <form method="post" action="{{ url_for('admin.alerts_page_handled', alert_id=a.id) }}" class="alert-act">
+      {{ csrf_input() }}
+      <input type="hidden" name="status" value="{{ status }}"><input type="hidden" name="desk" value="{{ desk }}">
+      <label class="sr-only" for="note-{{ a.id }}">What was done (optional)</label>
+      <input type="text" id="note-{{ a.id }}" name="note" placeholder="What was done (optional)" maxlength="1000">
+      <button class="pill small-pill" type="submit">Handled <span class="arrow" aria-hidden="true">✓</span></button>
+    </form>
+    {% else %}
+    <span class="status ok">Handled</span>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="empty">{% if status == 'open' %}Nothing to handle{% if desk %} for {{ desks[desk] }}{% endif %}. New alerts show here as soon as they come in.{% else %}No alerts here.{% endif %}</div>
+{% endif %}
+<p class="muted small">Alerts come from the booking engine: an instructor who hasn't confirmed 36 hours before class, an instructor who can't teach, a payment with no seat left, a certificate link missing after 24 hours, and a waiting-list place skipped by the 18-month rule.</p>
+{% endblock %}

@@ -707,6 +707,14 @@ def _paid_without_seat(conn: Connection, found: dict, cs: dict, amounts: dict, r
                message=f"{found['buyer_first_name']} {found['buyer_last_name']} ({found['buyer_email']}) paid, but "
                        f"no seat could be given: {reason}. The payment is being refunded automatically; "
                        "contact them to offer another date.")
+    from .. import alerts
+    sess = conn.execute(text("""SELECT s.id, s.metro_id FROM seat_holds h JOIN sessions s ON s.id = h.session_id
+                                 WHERE h.id = :h"""), {"h": found["seat_hold_id"]}).mappings().first()
+    alerts.raise_alert(conn, "paid_without_seat", f"paid_without_seat:{found['order_id']}",
+                       f"{found['buyer_first_name']} {found['buyer_last_name']} paid, but no seat was left",
+                       detail=f"{reason}. The payment is being refunded automatically. Contact "
+                              f"{found['buyer_email']} to offer another date.",
+                       metro_id=sess["metro_id"] if sess else None, session_id=sess["id"] if sess else None)
 
 
 def _stripe_expired(cs: dict) -> str:

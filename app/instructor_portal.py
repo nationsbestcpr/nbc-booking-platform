@@ -100,9 +100,33 @@ def cant_teach(s: dict, reason: str) -> int:
                          {"a": a["id"]})
             audit.record(conn, "instructor_request.cant_teach", "instructor_request", rid,
                          after={"session_id": s["id"], "reason": reason[:200]})
+            _cant_teach_alert(conn, rid)
     except DBAPIError as exc:
         raise PortalError(_db_message(exc)) from None
     return rid
+
+
+def _cant_teach_alert(conn, request_id: int) -> None:
+    """Vendor relations finds another instructor: a team alert with the class and the reason."""
+    from . import alerts
+    from .filters import class_date
+    r = conn.execute(text("""
+        SELECT r.reason, coalesce(i.full_name, i.first_name || ' ' || i.last_name) AS who, s.id AS session_id,
+               s.metro_id, s.starts_at, s.time_zone, cf.name AS course_name, si.name AS site_name
+          FROM instructor_requests r
+          JOIN instructors i ON i.id = r.instructor_id
+          JOIN assignments a ON a.id = r.assignment_id
+          JOIN sessions s ON s.id = a.session_id
+          JOIN course_families cf ON cf.id = s.course_family_id
+          JOIN sites si ON si.id = s.site_id
+         WHERE r.id = :r"""), {"r": request_id}).mappings().first()
+    if r is None:
+        return
+    alerts.raise_alert(conn, "instructor_cant_teach", f"instructor_cant_teach:{request_id}",
+                       f"{r['who']} can't teach {r['course_name']}",
+                       detail=f"{class_date(r['starts_at'], r['time_zone'])} · {r['site_name']}. Reason: "
+                              f"{(r['reason'] or '')[:500]}",
+                       metro_id=r["metro_id"], session_id=r["session_id"])
 
 
 def withdraw(request_id: int) -> None:
@@ -216,12 +240,13 @@ def request_availability(instructor_id: int, form: dict, decisions: dict[str, st
                 if conn.execute(text("""SELECT 1 FROM instructor_requests WHERE assignment_id = :a
                                           AND kind = 'cant_teach' AND status = 'open'"""), {"a": c["assignment_id"]}).first():
                     continue
-                conn.execute(text("""
+                notice = conn.execute(text("""
                     INSERT INTO instructor_requests (instructor_id, kind, assignment_id, availability_request_id,
                                                      reason, created_by_user_id)
-                    VALUES (:i, 'cant_teach', :a, :r, :why, :u)
+                    VALUES (:i, 'cant_teach', :a, :r, :why, :u) RETURNING id
                 """), {"i": instructor_id, "a": c["assignment_id"], "r": rid, "why": reasons[key].strip()[:2000],
-                       "u": user.id})
+                       "u": user.id}).scalar_one()
+                _cant_teach_alert(conn, notice)
                 conn.execute(text("UPDATE assignments SET confirmed_at = NULL, confirmed_by_user_id = NULL WHERE id = :a"),
                              {"a": c["assignment_id"]})
             audit.record(conn, "instructor_request.availability", "instructor_request", rid,

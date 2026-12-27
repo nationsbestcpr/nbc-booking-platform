@@ -626,6 +626,12 @@ def _skip(offer_id: int, reason: str) -> None:
                    entity_id=o["waitlist_entry_id"], external_ref=f"waitlist_entry:{o['waitlist_entry_id']}",
                    message=f"{o['first_name']} {o['last_name']} ({o['email']}) was next on a waiting list, but {reason} "
                            "They weren't charged; the seat went to the next person.")
+        from . import alerts
+        metro = conn.execute(text("SELECT metro_id FROM sessions WHERE id = :s"), {"s": o["session_id"]}).scalar()
+        alerts.raise_alert(conn, "waitlist_skipped", f"waitlist_skipped:{o['waitlist_entry_id']}",
+                           f"{o['first_name']} {o['last_name']} was skipped on a waiting list",
+                           detail=f"{reason} They weren't charged; the seat went to the next person. Email: {o['email']}.",
+                           metro_id=metro, session_id=o["session_id"])
     offer_free_seats(o["session_id"])
 
 

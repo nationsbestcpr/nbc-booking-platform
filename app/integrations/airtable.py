@@ -2,7 +2,8 @@
 
 Secrets: AIRTABLE_TOKEN (a personal access token with data.records:read and
 schema.bases:read on the NBC Master Base only) and AIRTABLE_BASE_ID ('app…').
-Staging and production read the same base; neither writes to it here.
+Staging and production read the same base. The only write is an approved instructor availability change
+(patch_record, app/instructor_writeback.py), behind the airtable_instructor_writeback switch, off by default.
 
 Field names live in FIELDS below and nowhere else. Each logical field lists
 the names it may have in the base (matched without regard to case or
@@ -306,6 +307,29 @@ def _get(path: str, params: Any = None) -> dict:
 
 def _norm(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def patch_record(table: str, record_id: str, fields: dict) -> dict:
+    """Change some fields of one record (0025: approved instructor changes only, behind a switch). The token needs
+    data.records:write as well; typecast lets Airtable turn text into its select options."""
+    global _last_call
+    token = os.environ.get("AIRTABLE_TOKEN", "").strip()
+    if not token or not base_id():
+        raise NotConfigured("Airtable: AIRTABLE_TOKEN and AIRTABLE_BASE_ID are not both set.")
+    wait = MIN_SECONDS_BETWEEN_CALLS - (time.monotonic() - _last_call)
+    if wait > 0:
+        time.sleep(wait)
+    _last_call = time.monotonic()
+    try:
+        return request("PATCH", f"{API}/{base_id()}/{_quote(table)}/{record_id}", service="Airtable", attempts=2,
+                       rate_limit_wait=30, json={"fields": fields, "typecast": True},
+                       headers={"Authorization": f"Bearer {token}"})
+    except IntegrationError as exc:
+        if exc.status in (401, 403):
+            raise IntegrationError("Airtable refused the change: the token needs the data.records:write scope (on "
+                                   "airtable.com/create/tokens, edit the token and add it).", status=exc.status,
+                                   retry=False) from exc
+        raise
 
 
 def read_schema() -> dict[str, dict[str, dict]]:

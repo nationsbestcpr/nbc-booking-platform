@@ -369,3 +369,20 @@ INSERT INTO permissions (code, area, description, own_records_only) VALUES
   ('certificate.record', 'Bookings', 'Record a student''s Red Cross certificate link', false);
 INSERT INTO role_permissions (role_code, permission_code)
 VALUES ('customer_service', 'booking.credit'), ('customer_service', 'certificate.record');
+
+-- Team alerts, confirm reminders, Airtable write-back, reports, community link, Enrollware history (0025).
+INSERT INTO app_settings (key, value, description) VALUES
+  ('community_url', '""',
+   'Student portal: the address of the NBC community in GHL (blank hides the link).'),
+  ('unconfirmed_alert_hours', '36',
+   'Instructors: alert vendor relations when an assigned instructor hasn''t confirmed this many hours before class.'),
+  ('confirm_reminder_hours', '20',
+   'Instructors: hours between confirm reminders to an instructor who hasn''t confirmed a class.'),
+  ('airtable_instructor_writeback', 'false',
+   'Instructors: write availability changes to Airtable''s Instructors table when the team approves them.');
+INSERT INTO permissions (code, area, description, own_records_only) VALUES
+  ('alerts.view',    'Oversight', 'See team alerts and mark them handled', false),
+  ('reports.view',   'Oversight', 'See manager reports (bookings, money, classes)', false),
+  ('history.view',   'Bookings',  'See a student''s Enrollware history', false);
+INSERT INTO role_permissions (role_code, permission_code)
+VALUES ('customer_service', 'alerts.view'), ('customer_service', 'history.view');

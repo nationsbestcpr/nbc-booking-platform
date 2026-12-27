@@ -128,6 +128,20 @@ course and price within 15 miles over the next 14 days (once per seat; free and 
 or turn the seat into a credit code. Never inside 24 hours of class, and never for instructor training (customer
 service handles those). Without a certificate link 24 hours after class, the student's page shows a delay notice.
 
+### Team alerts, history and approvals (0025)
+
+| Method | Path | Needs | What it does |
+|---|---|---|---|
+| GET | `/api/v1/alerts` | alerts.view | Team alerts in your cities: `?status=open` (default) \| `handled` \| `all`, `?desk=vendor_relations` \| `customer_service` \| `va_manager`. Each: kind, desk, title, detail, class, seat, when raised, who handled it. `open` counts per desk |
+| POST | `/api/v1/alerts/<id>/handled` | alerts.view | `{"note"}` (optional): marks it handled, with who and when |
+| GET | `/api/v1/history?email=` | history.view | The student's Enrollware history, newest first: course, location, date, instructor, Enrollware status (Completed, No show, Cancelled, Booked, Waiting list) and what was paid |
+| POST | `/api/v1/instructor-requests/<id>/approve` | instructor.requests | `{"note"}`: an availability change is written to the instructor's Airtable record, then closed as done (the note goes to the instructor). Refused while the Airtable write switch is off (Integrations). The request list now shows `airtable_written_at` and `airtable_problem` |
+
+Alerts the engine raises (each once): an instructor still unconfirmed 36 hours before class (vendor relations),
+an instructor who can't teach a class (vendor relations), a payment that came in after the seat was gone
+(customer service), a completed seat with no certificate link 24 hours after class (customer service), and a
+waiting-list place skipped by the 18-month rule (customer service). The Ops Hub decides who on a desk sees which.
+
 ### Waiting lists
 
 | Method | Path | Needs | What it does |

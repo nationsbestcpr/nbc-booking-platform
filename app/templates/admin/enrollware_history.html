@@ -1,0 +1,116 @@
+{% extends "dash/layout.html" %}
+{% block title %}Enrollware history{% endblock %}
+{% block heading %}Enrollware <span class="accent">History</span>{% endblock %}
+{% block subhead %}<p>Every class and registration Enrollware had, past years included, kept as Enrollware had it. Nothing here becomes a seat or sends a message.</p>{% endblock %}
+{% block panel %}
+{% set can_load = 'system.cutover' in current_user.permissions %}
+{% set can_look = 'history.view' in current_user.permissions %}
+
+<div class="stats" style="margin-bottom:22px">
+  <div class="stat"><strong class="num">{{ '{:,}'.format(totals.seats or 0) }}</strong><span>Registrations</span></div>
+  <div class="stat"><strong class="num">{{ '{:,}'.format(totals.students or 0) }}</strong><span>Students</span></div>
+  <div class="stat"><strong class="num">{{ '{:,}'.format(totals.classes or 0) }}</strong><span>Classes{% if totals.classes %} ({{ totals.matched }} matched to classes here){% endif %}</span></div>
+  <div class="stat"><strong class="num">{{ totals.first.strftime('%Y') if totals.first else '–' }}–{{ totals.last.strftime('%Y') if totals.last else '' }}</strong><span>Years covered</span></div>
+</div>
+
+{% if can_look %}
+<section class="panel" aria-labelledby="look-title">
+  <h2 id="look-title">Look up a student</h2>
+  <form method="get" class="inline-form">
+    <label class="sr-only" for="email">Student's email</label>
+    <input type="email" id="email" name="email" value="{{ email }}" placeholder="Student's email" required style="min-width:18rem">
+    <button class="pill small-pill" type="submit">Look up <span class="arrow" aria-hidden="true">→</span></button>
+  </form>
+  {% if found is not none %}
+    {% if found %}
+    <div class="scroll-x" style="margin-top:14px"><table class="table">
+      <thead><tr><th>Class date</th><th>Course</th><th>Location</th><th>Instructor</th><th>Status in Enrollware</th><th class="num">Paid</th></tr></thead>
+      <tbody>{% for h in found %}
+        <tr><td class="num">{{ h.starts_local.strftime('%b %-d, %Y') }}</td><td>{{ h.course_name }}</td><td class="small">{{ h.location_name }}</td>
+          <td class="small">{{ h.instructor_names or '–' }}</td>
+          <td><span class="status {{ 'ok' if h.status_group == 'completed' else ('bad' if h.status_group in ('no_show', 'cancelled') else 'wait') }}">{{ h.status_label }}</span> <span class="small muted">{{ h.enrollware_status }}</span></td>
+          <td class="num">{{ (h.total_cents - h.balance_due_cents)|money }}</td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    {% else %}<div class="empty" style="margin-top:14px">No Enrollware history for {{ email }}.</div>{% endif %}
+  {% endif %}
+</section>
+{% endif %}
+
+{% if can_load %}
+<section class="panel" aria-labelledby="load-title">
+  <h2 id="load-title">Load an Enrollware export</h2>
+  <p class="small">In Enrollware, export registrations (Reports → Registrations, as Excel) for any date range: a year or two at a time works best. Load as many as you need; a student's registration is kept once and updated by a newer export. Each class is matched to the class here at the same location and start time, and its instructor is compared with the lead instructor here.</p>
+  {% if report %}
+    {% set s = report.summary() %}
+    <div class="notice">
+      <p><strong>{{ 'Loaded' if report.committed else 'Checked' }} {{ report.file_name }}</strong>: {{ report.rows_total }} row(s).{% if not report.committed %} Nothing has been saved yet.{% endif %}</p>
+      <div class="stats">
+        <div class="stat"><strong class="num">{{ report.counts.get('new', 0) }}</strong><span>New registrations</span></div>
+        <div class="stat"><strong class="num">{{ report.counts.get('updated', 0) }}</strong><span>Updated</span></div>
+        <div class="stat"><strong class="num">{{ report.classes_seen }}</strong><span>Classes ({{ report.classes_matched }} matched here)</span></div>
+        <div class="stat"><strong class="num">{{ s.no_location + s.no_class_here + s.instructor_mismatch }}</strong><span>Need a look</span></div>
+      </div>
+      <p class="small">By status: {% for g, n in report.statuses.items() %}{{ labels[g] }} {{ n }}{{ ', ' if not loop.last }}{% endfor %}. By year: {% for y, n in s.years.items() %}{{ y }} {{ n }}{{ ', ' if not loop.last }}{% endfor %}.</p>
+      {% if not report.committed %}
+      <form method="post" action="{{ url_for('admin.history_import') }}">{{ csrf_input() }}
+        <input type="hidden" name="token" value="{{ token }}"><input type="hidden" name="action" value="import">
+        <button class="pill" type="submit">Save {{ report.counts.get('new', 0) + report.counts.get('updated', 0) }} registrations to the history</button>
+      </form>
+      {% endif %}
+    </div>
+    {% if report.no_location %}
+    <details open><summary><strong>{{ report.no_location|length }} class(es) at a location this app doesn't know</strong> <span class="small muted">· add the name to the location map below, then check again</span></summary>
+      <div class="scroll-x"><table class="table"><thead><tr><th>Enrollware location</th><th>Course</th><th>Date</th><th>Class ID</th></tr></thead><tbody>
+      {% for c in report.no_location[:200] %}<tr><td>{{ c.location }}</td><td class="small">{{ c.course }}</td><td class="num">{{ c.when.strftime('%b %-d, %Y %-I:%M %p') }}</td><td class="small">{{ c.ref }}</td></tr>{% endfor %}
+      </tbody></table></div></details>
+    {% endif %}
+    {% if report.no_class_here %}
+    <details><summary><strong>{{ report.no_class_here|length }} class(es) with no matching class here</strong> <span class="small muted">· same location, but no class at that date and time</span></summary>
+      <div class="scroll-x"><table class="table"><thead><tr><th>Date</th><th>Course</th><th>Location</th><th>Class ID</th></tr></thead><tbody>
+      {% for c in report.no_class_here[:200] %}<tr><td class="num">{{ c.when.strftime('%b %-d, %Y %-I:%M %p') }}</td><td class="small">{{ c.course }}</td><td class="small">{{ c.location }}</td><td class="small">{{ c.ref }}</td></tr>{% endfor %}
+      </tbody></table></div></details>
+    {% endif %}
+    {% if report.instructor_mismatch %}
+    <details><summary><strong>{{ report.instructor_mismatch|length }} class(es) where the instructor differs</strong> <span class="small muted">· Enrollware's instructor vs the lead instructor here</span></summary>
+      <div class="scroll-x"><table class="table"><thead><tr><th>Date</th><th>Course</th><th>Enrollware says</th><th>Here</th></tr></thead><tbody>
+      {% for c in report.instructor_mismatch[:200] %}<tr><td class="num">{{ c.when.strftime('%b %-d, %Y') }}</td><td class="small">{{ c.course }}<br>{{ c.location }}</td><td>{{ c.enrollware }}</td><td class="small">{{ c.here }}</td></tr>{% endfor %}
+      </tbody></table></div></details>
+    {% endif %}
+  {% endif %}
+  <form method="post" action="{{ url_for('admin.history_import') }}" enctype="multipart/form-data">{{ csrf_input() }}
+    <input type="hidden" name="action" value="check">
+    <div class="field"><label for="file">Enrollware export (.xlsx or .csv)</label><input type="file" id="file" name="file" accept=".xlsx,.csv" required></div>
+    <button class="pill plain" type="submit">Check the file</button>
+  </form>
+  <p class="muted small">Checking runs the whole load and undoes it, so you see what would be saved, and what doesn't match, before anything changes.</p>
+</section>
+
+<section class="panel" aria-labelledby="maps-title">
+  <h2 id="maps-title">Course and location names</h2>
+  <p class="small">Where Enrollware's names differ from the ones here, load a mapping file: two columns, Enrollware's name then the name here (an Airtable location or course name). The history and cutover imports both use them. Loading a name again replaces it.</p>
+  <p class="small">Loaded: <strong>{{ maps.get('course', 0) }}</strong> course name(s) · <strong>{{ maps.get('location', 0) }}</strong> location name(s).</p>
+  <form method="post" action="{{ url_for('admin.history_map') }}" enctype="multipart/form-data" class="inline-form">{{ csrf_input() }}
+    <label class="sr-only" for="kind">Which names</label>
+    <select id="kind" name="kind" required><option value="location">Location names</option><option value="course">Course names</option></select>
+    <label class="sr-only" for="mapfile">Mapping file</label>
+    <input type="file" id="mapfile" name="file" accept=".xlsx,.csv" required>
+    <button class="btn-small" type="submit">Load names</button>
+  </form>
+</section>
+
+{% if loads %}
+<section class="panel" aria-labelledby="loads-title">
+  <h2 id="loads-title">Exports loaded</h2>
+  <div class="scroll-x"><table class="table">
+    <thead><tr><th>When</th><th>File</th><th class="num">Rows</th><th class="num">New</th><th class="num">Updated</th><th class="num">Need a look</th><th>By</th></tr></thead>
+    <tbody>{% for i in loads %}{% set s = i.summary if i.summary is mapping else {} %}{% set c = s.get('counts', {}) %}
+      <tr><td class="num">{{ i.created_at|office_time }}</td><td>{{ i.file_name }}</td><td class="num">{{ i.rows_total }}</td>
+        <td class="num">{{ c.get('new', 0) }}</td><td class="num">{{ c.get('updated', 0) }}</td>
+        <td class="num">{{ s.get('no_location', 0) + s.get('no_class_here', 0) + s.get('instructor_mismatch', 0) }}</td><td>{{ i.by_name }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

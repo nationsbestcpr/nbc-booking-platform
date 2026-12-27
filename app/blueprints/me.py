@@ -49,7 +49,9 @@ def home():
     booked_for_others = [r for r in mine["upcoming"] if r["bought_here"] and not r["mine"]]
     invite_status = invites.status_for([r["id"] for r in booked_for_others])
     credits = selfservice.my_credits(user.email, user.id, user.email_verified)
+    community = db.fetch_value("SELECT value #>> '{}' FROM app_settings WHERE key = 'community_url'") or ""
     return render_template("me/home.html", upcoming=mine["upcoming"], past=mine["past"][:10], credits=credits,
+                           community_url=community,
                            more_past=len(mine["past"]) > 10, waiting=waiting, found=found,
                            others=booked_for_others, invite_status=invite_status,
                            friend=booking_setup.bring_a_friend(), tabs=areas.tabs_for(user))

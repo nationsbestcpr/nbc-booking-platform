@@ -27,7 +27,7 @@ def create_app(overrides: dict | None = None) -> Flask:
     filters.init_app(app)
     cli.init_app(app)
 
-    from .blueprints import (account, admin, admin_cutover, admin_integrations, admin_keys, api_feeds, api_replacing, admin_records, admin_setup,  # noqa: F401
+    from .blueprints import (account, admin, admin_cutover, admin_integrations, admin_oversight, admin_keys, api_feeds, api_replacing, admin_records, admin_setup,  # noqa: F401
                              api, associates, book, console, health, me, public, seo, teach, vendors, waiting,
                              webhooks)
 

@@ -208,6 +208,9 @@ CONTACT_FIELD_KEYS = {
     "contact_credit_amount": "contact.nbc_credit_amount",
     "contact_credit_expires": "contact.nbc_credit_expires",
     "contact_credit_from": "contact.nbc_credit_from",
+    # An assigned class the instructor hasn't confirmed yet, and the link straight to it (0025).
+    "contact_confirm_class": "contact.nbc_confirm_class",
+    "contact_confirm_link": "contact.nbc_confirm_link",
 }
 DEFAULT_TAGS = {"student": "nbc-student", "booked_self": "nbc-booked-self",
                 "booked_by_other": "nbc-booked-by-someone-else", "booker": "nbc-booker",
@@ -221,7 +224,8 @@ DEFAULT_TAGS = {"student": "nbc-student", "booked_self": "nbc-booked-self",
                 "instructor_class_awarded": "nbc-instructor-class-awarded",
                 "instructor_set_password": "nbc-instructor-set-password",
                 "credit_issued": "nbc-credit-issued", "credit_gift": "nbc-credit-gift",
-                "credit_reminder": "nbc-credit-reminder"}
+                "credit_reminder": "nbc-credit-reminder",
+                "instructor_confirm_reminder": "nbc-instructor-confirm-reminder"}
 
 
 def load_custom_fields() -> dict:
@@ -272,6 +276,7 @@ FIELD_NAMES = {
     "contact_class_details": "NBC Class Details", "contact_booking_link": "NBC Booking Link",
     "contact_credit_code": "NBC Credit Code", "contact_credit_amount": "NBC Credit Amount",
     "contact_credit_expires": "NBC Credit Expires", "contact_credit_from": "NBC Credit From",
+    "contact_confirm_class": "NBC Confirm Class", "contact_confirm_link": "NBC Confirm Link",
 }
 
 
@@ -992,3 +997,39 @@ def credit_notice(job: dict) -> None:
     set_contact_fields(contact_id, {k: v for k, v in values.items() if ids.get(k)})
     t = tags()
     _retag(contact_id, t[{"issued": "credit_issued", "gift": "credit_gift", "reminder": "credit_reminder"}[p["kind"]]])
+
+
+# --- Confirm reminders (0025) --------------------------------------------------------------------------------------
+
+@handler("ghl", "instructor_confirm_reminder")
+def instructor_confirm_reminder(job: dict) -> None:
+    """An assigned class the instructor hasn't confirmed: the class and a link straight to it on their contact, then
+    the tag (a GHL workflow emails them). Nothing is sent if they confirmed, or the class changed hands, meanwhile."""
+    with db.engine().connect() as conn:
+        a = conn.execute(text("""
+            SELECT a.id, a.role, a.status, a.confirmed_at, a.instructor_id, s.public_id, s.starts_at, s.ends_at,
+                   s.time_zone, s.status AS class_status, cf.name AS course_name, si.name AS site_name,
+                   m.name AS city_name
+              FROM assignments a JOIN sessions s ON s.id = a.session_id
+              JOIN course_families cf ON cf.id = s.course_family_id JOIN sites si ON si.id = s.site_id
+              JOIN metros m ON m.id = s.metro_id
+             WHERE a.id = :a"""), {"a": job["payload"]["assignment_id"]}).mappings().first()
+    if a is None or a["status"] != "assigned" or a["confirmed_at"] is not None or a["class_status"] != "scheduled":
+        return
+    person = _instructor(a["instructor_id"])
+    if person is None or not person["email"] or person["status"] != "active":
+        return
+    ids = _field_ids()
+    if not ids.get("contact_confirm_class"):
+        raise IntegrationError("GHL: no contact field for the class to confirm. Press “Create missing fields in GHL” "
+                               "on the Integrations page (it adds NBC Confirm Class and NBC Confirm Link), then "
+                               "Retry.", retry=False)
+    contact_id, _ = upsert_contact(person["first_name"], person["last_name"], person["email"], person["phone_e164"])
+    link = _portal_link().replace("/open-classes", f"/classes/{a['public_id']}")
+    values = {"contact_confirm_class": class_line(dict(a))}
+    if ids.get("contact_confirm_link"):
+        values["contact_confirm_link"] = link
+    set_contact_fields(contact_id, values)
+    t = tags()
+    add_tags(contact_id, [t["instructor"]])
+    _retag(contact_id, t["instructor_confirm_reminder"])

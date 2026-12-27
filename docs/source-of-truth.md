@@ -162,6 +162,8 @@ screens are live (`app/areas.py`).
 |---|---|---|
 | Roster export (RCLC-ready) | Generated on demand. `sessions.roster_exported_at` plus an audit row. | |
 | Certificates, online coursework completion | **Not stored**, except the link | They live in RCLC. Only Instructor Training prerequisites received are noted (`registrations.prerequisites_done_at`), because the policy's 3-day deadline depends on it. |
+| Enrollware history (0025) | **Copy**: `enrollware_history_classes`, `enrollware_history_seats` | Enrollware is retired at the switch-over, so its history (past years included) is kept here as Enrollware had it: the Ops Hub's customer history and the launch cross-check of class dates and instructors read it. Loaded from Enrollware's exports; nothing else changes it. |
+| Instructor availability (0025) | **Airtable** owns it; the engine writes an approved change back | An instructor's availability change, once the team approves it, is written to their Airtable record (behind a switch, off by default); the next sync brings it back. |
 | Certificate link (0024) | **Copy**: `registrations.certificate_url`, recorded by the Ops Hub (`PUT /api/v1/bookings/<seat>/certificate`) | The student's page shows the link, or a delay notice when none is recorded 24 hours after class (12/16 decision: replaces the hub's delay messages). The certificate itself stays in RCLC. |
 
 ### Zapier
@@ -182,6 +184,7 @@ nothing here is stored for it.
 - Who booked whom: `orders.buyer_*` / `buyer_user_id` against each `registrations.attendee_*`, friends' seats (`registrations.is_bring_a_friend`) and follow-up purchases (`orders.parent_order_id`), and attendee invites (`action_tokens`, `notifications`)
 - The same-course rule (one email, one seat in a course per `same_course_block_months`), enforced by a trigger on `registrations`
 - Credit codes (0024): a seat turned into a code worth what it paid (`credit_codes`), and where each code was used (`credit_redemptions`). Stripe only sees the amount taken off a checkout (a one-time coupon); the code and its balance live here
+- Team alerts (0025): `team_alerts`, raised by the engine, handled from the Ops Hub
 - Self-service transfers (0024): `registration_transfers` with `via = 'customer_link'`, the 24-hour rule and the once-per-seat limit, enforced by a trigger
 
 ## Environments

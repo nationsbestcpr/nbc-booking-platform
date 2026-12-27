@@ -1274,5 +1274,25 @@ SELECT pg_temp.check((SELECT count(*) = 2 FROM role_permissions WHERE role_code 
                        AND permission_code IN ('booking.credit', 'certificate.record')),
   'customer service can turn seats into credit and record certificate links');
 
+-- ---------------------------------------------------------------------------
+-- 0025: team alerts, confirm reminders, Enrollware history
+-- ---------------------------------------------------------------------------
+INSERT INTO team_alerts (kind, desk, title, dedupe_key) VALUES ('certificate_late', 'customer_service', 'Check', 'chk-0025');
+SELECT pg_temp.expect_error(
+  $q$INSERT INTO team_alerts (kind, desk, title, dedupe_key) VALUES ('certificate_late', 'customer_service', 'Again', 'chk-0025')$q$,
+  '23505', 'a team alert is raised once (dedupe_key)');
+SELECT pg_temp.expect_error(
+  $q$UPDATE team_alerts SET handled_at = now() WHERE dedupe_key = 'chk-0025'$q$,
+  '23514', 'a handled alert says who handled it');
+SELECT pg_temp.check((SELECT column_default = '0' FROM information_schema.columns
+                       WHERE table_name = 'assignments' AND column_name = 'confirm_reminders_sent'),
+  'assignments count confirm reminders, from 0');
+SELECT pg_temp.check((SELECT count(*) = 2 FROM role_permissions WHERE role_code = 'customer_service'
+                       AND permission_code IN ('alerts.view', 'history.view'))
+                     AND NOT EXISTS (SELECT 1 FROM role_permissions WHERE permission_code = 'reports.view'),
+  'customer service sees alerts and history; reports are for Superadmins');
+SELECT pg_temp.check((SELECT value = 'false'::jsonb FROM app_settings WHERE key = 'airtable_instructor_writeback'),
+  'writing instructor changes to Airtable starts switched off');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

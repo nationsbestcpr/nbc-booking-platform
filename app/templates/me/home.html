@@ -72,6 +72,13 @@
 </section>
 {% endif %}
 
+{% if community_url %}
+<div class="community-card" role="region" aria-label="NBC community">
+  <p><strong>Join the NBC community</strong><br><span class="small muted">Tips, reminders and answers from instructors and other students.</span></p>
+  <a class="pill small-pill" href="{{ community_url }}" target="_blank" rel="noopener">Open the community <span class="arrow" aria-hidden="true">→</span></a>
+</div>
+{% endif %}
+
 {% if credits %}
 <section class="panel" id="credits" aria-labelledby="credits-title">
   <h2 id="credits-title">Your credit codes</h2>

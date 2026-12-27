@@ -72,6 +72,7 @@ uses another name.
 | `nbc-waitlist-no-seat` | someone waiting | the list closed (cut-off) and no seat opened |
 | `nbc-credit-issued` | whoever turned a seat into credit (or the buyer, when customer service did) | the code, amount and expiry are on the contact (`nbc_credit_code`, `nbc_credit_amount`, `nbc_credit_expires`) |
 | `nbc-credit-gift` | the friend a credit was sent to | the same fields, plus `nbc_credit_from` (the sender's first name) |
+| `nbc-instructor-confirm-reminder` | an assigned instructor who hasn't confirmed | every 20 hours from 5 days out; the class is on `nbc_confirm_class` and the link straight to it on `nbc_confirm_link` |
 | `nbc-credit-reminder` | the holder of an unused credit | every `credit_reminder_days` (30) until it's used or runs out |
 
 ## 3. Workflows to build from the templates
@@ -85,6 +86,7 @@ uses another name.
 | Class changed | Contact tag added: `nbc-class-moved` | The updated confirmation: `{{contact.nbc_class_details}}` (course, date and time, place, who, in the class's time zone) and `{{contact.nbc_booking_link}}`. Sent for customer service moves and the student's own |
 | Joined the waiting list (card saved) | Contact tag added: `nbc-waitlist` | "You're on the list": if a seat opens 24+ hours before class we charge your card and book it; leave or change the card at `{{contact.nbc_waitlist_link}}` |
 | Enrolled from the waiting list | Contact tag added: `nbc-waitlist-enrolled` | The booking confirmation for the person who joined (their Waitlisted opportunity moves to Pending, so "opportunity created" doesn't fire for them): `{{contact.nbc_class_details}}` and the button `{{contact.nbc_booking_link}}`. Others in their group get new opportunities, so the usual confirmation |
+| Instructors: Please confirm your class | Contact tag added: `nbc-instructor-confirm-reminder` | The class (`{{contact.nbc_confirm_class}}`) and a "Confirm my class" button (`{{contact.nbc_confirm_link}}`); unconfirmed 36 hours out, vendor relations gets a team alert |
 | Credit code issued | Contact tag added: `nbc-credit-issued` | The code, amount and use-by date; book at the site |
 | Credit code from a friend | Contact tag added: `nbc-credit-gift` | "{{contact.nbc_credit_from}} sent you a class credit" with the code |
 | Credit code reminder | Contact tag added: `nbc-credit-reminder` | "Your class credit is waiting" with the code and what's left |

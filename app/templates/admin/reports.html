@@ -1,0 +1,97 @@
+{% extends "dash/layout.html" %}
+{% block title %}Reports{% endblock %}
+{% block heading %}Manager <span class="accent">Reports</span>{% endblock %}
+{% block subhead %}<p>Bookings, money and classes for {{ r.d0.strftime('%b %-d, %Y') }} to {{ r.d1.strftime('%b %-d, %Y') }}{% if r.city_id %} in {{ (cities|selectattr('id', 'equalto', r.city_id)|first).name }}{% endif %}.</p>{% endblock %}
+{% block panel %}
+{% set q = {'from': r.d0.isoformat(), 'to': r.d1.isoformat(), 'city': r.city_id or ''} %}
+<form method="get" class="report-filters" aria-label="Filter the reports">
+  <div class="field"><label for="from">From</label><input type="date" id="from" name="from" value="{{ r.d0.isoformat() }}"></div>
+  <div class="field"><label for="to">To</label><input type="date" id="to" name="to" value="{{ r.d1.isoformat() }}"></div>
+  <div class="field"><label for="city">City</label>
+    <select id="city" name="city"><option value="">All cities</option>
+      {% for c in cities %}<option value="{{ c.id }}" {{ 'selected' if r.city_id == c.id }}>{{ c.name }}, {{ c.state_code }}</option>{% endfor %}
+    </select></div>
+  <button class="pill small-pill" type="submit">Show <span class="arrow" aria-hidden="true">→</span></button>
+</form>
+
+{% set t = r.totals %}
+<div class="stats" style="margin:18px 0 24px">
+  <div class="stat"><strong class="num">{{ '{:,}'.format(t.seats) }}</strong><span>Seats sold</span></div>
+  <div class="stat"><strong class="num">{{ t.net|money }}</strong><span>Money taken, after refunds</span></div>
+  <div class="stat"><strong class="num">{{ t.classes }}</strong><span>Classes ({{ t.held }} held so far)</span></div>
+  <div class="stat"><strong class="num">{{ t.fill ~ '%' if t.fill is not none else '–' }}</strong><span>Average class fill</span></div>
+  <div class="stat"><strong class="num">{{ t.no_show_rate ~ '%' if t.no_show_rate is not none else '–' }}</strong><span>No-show rate</span></div>
+  <div class="stat"><strong class="num">{{ t.credit_open|money }}</strong><span>Credit codes not yet used</span></div>
+</div>
+
+<section class="panel" aria-labelledby="month-title">
+  <div class="panel-head"><h2 id="month-title">Seats sold by month</h2><a class="small" href="{{ url_for('admin.reports_page', export='months', **q) }}">Download CSV</a></div>
+  {% set n = r.months|length %}
+  {% if n %}
+  <svg class="bar-chart" viewBox="0 0 {{ n * 64 + 20 }} 230" role="img" aria-label="Seats sold each month">
+    <line x1="10" y1="190" x2="{{ n * 64 + 10 }}" y2="190" stroke="#dfe1ea"/>
+    {% for m in r.months %}
+      {% set h = (160 * m.seats / peak)|round|int %}
+      <g>
+        <title>{{ m.label }}: {{ m.seats }} seats in {{ m.classes }} classes{% if m.fill is not none %}, {{ m.fill }}% full{% endif %}</title>
+        <rect x="{{ 22 + loop.index0 * 64 }}" y="{{ 190 - h }}" width="40" height="{{ h }}" rx="6" fill="#2c2c60"/>
+        <text x="{{ 42 + loop.index0 * 64 }}" y="{{ 182 - h }}" text-anchor="middle" font-size="13" font-weight="700" fill="#2c2c60">{{ m.seats }}</text>
+        <text x="{{ 42 + loop.index0 * 64 }}" y="208" text-anchor="middle" font-size="12" fill="#6b6f82">{{ m.short }}</text>
+        {% if m.fill is not none %}<text x="{{ 42 + loop.index0 * 64 }}" y="224" text-anchor="middle" font-size="11" fill="#b60d03">{{ m.fill }}%</text>{% endif %}
+      </g>
+    {% endfor %}
+  </svg>
+  <p class="small muted">Navy bars: seats sold in classes held that month. Red figure: how full those classes were.{% if not r.city_id %} Money by month is in the CSV.{% endif %}</p>
+  {% endif %}
+</section>
+
+{% macro grouped(rows, key, heading, first) %}
+<section class="panel" aria-labelledby="{{ key }}-title">
+  <div class="panel-head"><h2 id="{{ key }}-title">{{ heading }}</h2><a class="small" href="{{ url_for('admin.reports_page', export=key, **q) }}">Download CSV</a></div>
+  {% if rows %}
+  <div class="scroll-x"><table class="table">
+    <thead><tr><th>{{ first }}</th><th class="num">Classes</th><th class="num">Seats sold</th><th>Fill</th><th class="num">No-shows</th></tr></thead>
+    <tbody>{% for x in rows %}
+      <tr><td>{{ x.label }}</td><td class="num">{{ x.classes }}</td><td class="num">{{ x.seats }}</td>
+        <td>{% if x.fill is not none %}<span class="meter" aria-hidden="true"><span style="width:{{ [x.fill, 100]|min }}%"></span></span> <span class="num small">{{ x.fill }}%</span>{% else %}–{% endif %}</td>
+        <td class="num">{{ x.no_show }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<div class="empty">No classes in this range.</div>{% endif %}
+</section>
+{% endmacro %}
+
+<div class="report-grid">
+  {{ grouped(r.city, 'city', 'By city', 'City') }}
+  {{ grouped(r.course, 'course', 'By course', 'Course') }}
+</div>
+
+<div class="report-grid">
+  <section class="panel" aria-labelledby="channel-title">
+    <div class="panel-head"><h2 id="channel-title">How seats were booked</h2><a class="small" href="{{ url_for('admin.reports_page', export='channel', **q) }}">Download CSV</a></div>
+    {% if r.channel %}
+    <ul class="list">{% for c in r.channel %}
+      <li><span>{{ c.label }}<br><span class="meta"><span class="meter" aria-hidden="true"><span style="width:{{ c.share }}%"></span></span> {{ c.share }}%</span></span><span class="num"><strong>{{ c.seats }}</strong> <span class="small muted">· {{ c.paid|money }}</span></span></li>
+    {% endfor %}</ul>
+    {% else %}<div class="empty">No seats in this range.</div>{% endif %}
+  </section>
+  <section class="panel" aria-labelledby="wait-title">
+    <div class="panel-head"><h2 id="wait-title">Waiting lists</h2><a class="small" href="{{ url_for('admin.reports_page', export='waiting', **q) }}">Download CSV</a></div>
+    <ul class="list">{% for w in r.waiting %}
+      <li><span>{{ w.label }}{% if w.note %}<br><span class="meta small">{{ w.note }}</span>{% endif %}</span><strong class="num">{{ w.value }}</strong></li>
+    {% endfor %}</ul>
+  </section>
+</div>
+
+<div class="report-grid">
+  {{ grouped(r.locations, 'locations', 'Busiest locations', 'Location') }}
+  <section class="panel" aria-labelledby="changes-title">
+    <div class="panel-head"><h2 id="changes-title">Moves, refunds and credit</h2><a class="small" href="{{ url_for('admin.reports_page', export='changes', **q) }}">Download CSV</a></div>
+    <ul class="list">{% for c in r.changes %}
+      <li><span>{{ c.label }}{% if c.note %}<br><span class="meta small">{{ c.note }}</span>{% endif %}</span><strong class="num">{{ c.value|money if c.money else c.value }}</strong></li>
+    {% endfor %}</ul>
+    <p class="small muted">Money taken: {{ t.money_in|money }} in, {{ t.refunded|money }} refunded.</p>
+  </section>
+</div>
+<p class="muted small">Seats, classes and fill count classes whose date is in the range (cancelled classes left out). Money counts payments received and refunds paid in the range{% if config.APP_ENV != 'production' %}; on the test site that's test-mode money only{% endif %}.</p>
+{% endblock %}

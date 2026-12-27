@@ -211,6 +211,18 @@ credited seat can't also be refunded. Certificate links the Ops Hub records sit
 on `registrations.certificate_url`; the student's page shows a delay notice when
 none is recorded `certificate_delay_hours` after class.
 
+**Team alerts, reminders and history** (0025): `team_alerts` holds what a desk
+must act on, raised once by the engine (`dedupe_key`) and marked handled from
+the Ops Hub. Assigned instructors who haven't confirmed get a reminder every
+`confirm_reminder_hours` from `confirm_days_before` out
+(`assignments.confirm_reminders_sent`); `unconfirmed_alert_hours` (36) before
+class, vendor relations gets an alert. Approved availability changes can be
+written to Airtable's Instructors table (`airtable_instructor_writeback`, off by
+default). Enrollware's history, past years included, is kept as Enrollware had
+it in `enrollware_history_classes` and `enrollware_history_seats` (never seats
+here); `enrollware_name_maps` holds Bre's course and location name maps, used by
+both Enrollware imports.
+
 ## What the database guarantees on its own
 
 These hold however the code is written. Each is covered by

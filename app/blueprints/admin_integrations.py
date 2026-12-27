@@ -9,12 +9,17 @@
     POST /admin/integrations/issues/<id>/resolve  Mark a problem fixed  system.issue_resolve
     POST /admin/locations/<id>/booking         Switch a city's booking  settings.manage
     POST /admin/integrations/class-search      Sites that may show the class search  settings.manage
+    POST /admin/integrations/community         The student portal's community link   settings.manage
+    POST /admin/integrations/airtable-writeback  Write approved instructor changes  settings.manage
 
 Every action is written to the action log in the same transaction as its
 change (the sync itself keeps its own record in integration_runs).
 """
 
 from __future__ import annotations
+
+import json
+import re
 
 from flask import flash, redirect, render_template, request, url_for
 from sqlalchemy import text
@@ -171,6 +176,44 @@ def class_search_sites():
     flash("Saved: " + ("any website can show the class search." if value == "*" else "only " + value + " can show it."),
           "ok")
     return redirect(url_for("admin.integrations") + "#class-search")
+
+
+def _set(conn, key: str, value, before) -> None:
+    conn.execute(text("""UPDATE app_settings SET value = CAST(:v AS jsonb), updated_by_user_id = :u, updated_at = now()
+                          WHERE key = :k"""), {"v": json.dumps(value), "u": auth.current_user().id, "k": key})
+    audit.record(conn, "settings.change", "app_setting", None, before={"key": key, "value": before},
+                 after={"key": key, "value": value})
+
+
+@bp.post("/integrations/community")
+@auth.permission_required("settings.manage")
+def community_link():
+    """The NBC community in GHL, linked from every student's page (blank hides the link)."""
+    url = request.form.get("community_url", "").strip()
+    if url and not re.fullmatch(r"https://[^\s<>\"']{4,500}", url):
+        flash("The community link must be a full web address starting with https://.", "error")
+        return redirect(url_for("admin.integrations") + "#portal")
+    with db.transaction() as conn:
+        before = conn.execute(text("SELECT value #>> '{}' FROM app_settings WHERE key = 'community_url'")).scalar()
+        _set(conn, "community_url", url, before)
+    flash("Saved: students see the community link on their page." if url else "The community link is hidden.", "ok")
+    return redirect(url_for("admin.integrations") + "#portal")
+
+
+@bp.post("/integrations/airtable-writeback")
+@auth.permission_required("settings.manage")
+def airtable_writeback():
+    """Turn on or off writing approved instructor availability changes to Airtable's Instructors table."""
+    on = request.form.get("on") == "yes"
+    if on and request.form.get("confirm") != "yes":
+        flash("Tick the box to confirm: this changes instructor records in the NBC Master Base.", "error")
+        return redirect(url_for("admin.integrations") + "#portal")
+    with db.transaction() as conn:
+        before = conn.execute(text("SELECT value FROM app_settings WHERE key = 'airtable_instructor_writeback'")).scalar()
+        _set(conn, "airtable_instructor_writeback", on, before)
+    flash("Approved instructor changes are now written to Airtable." if on else
+          "Approved instructor changes are no longer written to Airtable.", "ok")
+    return redirect(url_for("admin.integrations") + "#portal")
 
 
 @bp.post("/integrations/queue/run")

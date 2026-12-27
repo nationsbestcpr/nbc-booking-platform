@@ -61,6 +61,10 @@ AREAS: dict[str, tuple[str, str, list[tuple[str, list[Item]]]]] = {
             ("admin.roles", "Roles & permissions", ("user.manage", "role.manage")),
             ("admin.api_keys", "API keys", ("api_key.manage",)),
         ]),
+        ("Oversight", [
+            ("admin.alerts_page", "Team alerts", ("alerts.view",)),
+            ("admin.reports_page", "Reports", ("reports.view",)),
+        ]),
         _RECRUITING,
         ("Schedule and instructors", [                                 # read from Airtable
             ("admin.classes", "Classes", (SUPERADMIN,)),
@@ -72,6 +76,7 @@ AREAS: dict[str, tuple[str, str, list[tuple[str, list[Item]]]]] = {
             ("admin.settings", "Business settings", (SUPERADMIN,)),
             ("admin.log", "Action log", (SUPERADMIN,)),
             ("admin.cutover", "Cutover and import", ("system.cutover",)),
+            ("admin.history_page", "Enrollware history", ("system.cutover", "history.view")),
             ("admin.test_data", "Test data", (SUPERADMIN,)),
         ]),
         _MY_ACCOUNT,
@@ -79,6 +84,8 @@ AREAS: dict[str, tuple[str, str, list[tuple[str, list[Item]]]]] = {
     "console": ("Staff", "console.home", [
         ("Your work", [
             ("console.home", "Where your desk is", ()),
+            ("admin.alerts_page", "Team alerts", ("alerts.view",)),
+            ("admin.history_page", "Enrollware history", ("history.view",)),
         ]),
         _RECRUITING,
         _MY_ACCOUNT,
@@ -119,6 +126,9 @@ KEPT = {
     "admin.roles_detail", "admin.api_keys", "admin.api_keys_revoke", "console.home",
     "admin.instructor_accounts_page", "admin.instructor_accounts_grant",
     "admin.cutover", "admin.cutover_retire", "admin.cutover_import", "admin.cutover_import_detail",
+    # 0025: team alerts and the Enrollware history lookup are for customer service too; reports for Superadmins.
+    "admin.alerts_page", "admin.alerts_page_handled", "admin.reports_page", "admin.history_page", "admin.history_map",
+    "admin.history_import",
 }
 
 # The desk's fallback pages (until the Ops Hub's screens are live), as the Superadmin's overview lists them. The

@@ -23,6 +23,7 @@ DESK_PERMISSIONS = [
     "teaching.post_offer", "teaching.award", "teaching.helper_assign",       # the Bidding & Assignments desk
     "class.red_cross_number", "shipping.manage", "payment.charge_saved_card", "pay.adjust",   # replacing Enrollware
     "pay.view_all", "booking.credit", "certificate.record",          # credit codes, certificate links (0024)
+    "alerts.view", "history.view",                                    # team alerts, Enrollware history (0025)
 ]
 
 

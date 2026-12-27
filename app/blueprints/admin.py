@@ -745,8 +745,12 @@ def integrations():
     from .public import embed_sites
     from ..waitlist import base_url
     search = {"url": f"{base_url()}/classes/embed", "sites": embed_sites()}
+    from .. import instructor_writeback
+    portal = {"community_url": db.fetch_value("SELECT value #>> '{}' FROM app_settings WHERE key = 'community_url'") or "",
+              "writeback": instructor_writeback.enabled()}
     return render_template("admin/integrations.html", cards=cards, issues=issues, runs=runs, unsynced=unsynced,
-                           set_secrets=set_secrets, search=search, tabs=areas.tabs_for(auth.current_user()))
+                           set_secrets=set_secrets, search=search, portal=portal,
+                           tabs=areas.tabs_for(auth.current_user()))
 
 
 # --- Test data (test site only) -------------------------------------------------------------

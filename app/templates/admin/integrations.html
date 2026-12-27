@@ -49,6 +49,39 @@
 </div>
 <p class="muted small">Secrets are checked by name only; their values are never shown. Add them in Replit's Secrets (workspace) and the published app's secrets, then republish.</p>
 
+<section class="panel" id="portal" aria-labelledby="portal-title">
+  <h2 id="portal-title">Student portal and instructors</h2>
+  <div class="report-grid">
+    <div>
+      <h3>Community link</h3>
+      <p class="small muted">Every student's page links to the NBC community in GHL. Leave blank to hide the link.</p>
+      {% if 'settings.manage' in can %}
+      <form method="post" action="{{ url_for('admin.community_link') }}" class="inline-form">{{ csrf_input() }}
+        <label class="sr-only" for="community_url">Community address</label>
+        <input type="url" id="community_url" name="community_url" value="{{ portal.community_url }}" placeholder="https://…" style="min-width:18rem">
+        <button class="btn-small" type="submit">Save</button>
+      </form>
+      {% else %}<p class="small">{{ portal.community_url or 'Not set.' }}</p>{% endif %}
+    </div>
+    <div>
+      <h3>Write approved instructor changes to Airtable</h3>
+      <p class="small muted">When the team approves an instructor's availability change, write it to their record in Airtable's Instructors table (days, times, classes per month, notice, locations to avoid, dates away). Off: the team changes Airtable by hand. The Airtable token needs the data.records:write scope.</p>
+      <p><span class="status {{ 'ok' if portal.writeback else 'off' }}">{{ 'On' if portal.writeback else 'Off' }}</span></p>
+      {% if 'settings.manage' in can %}
+      <form method="post" action="{{ url_for('admin.airtable_writeback') }}">{{ csrf_input() }}
+        {% if portal.writeback %}
+        <input type="hidden" name="on" value="no"><button class="btn-small" type="submit">Turn off</button>
+        {% else %}
+        <input type="hidden" name="on" value="yes">
+        <label class="check small"><input type="checkbox" name="confirm" value="yes" required> I understand this changes instructor records in the NBC Master Base (the live and test sites share it)</label>
+        <button class="btn-small" type="submit">Turn on</button>
+        {% endif %}
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
 <section class="panel" id="class-search" aria-labelledby="search-title">
   <h2 id="search-title">Class search on the NBC website</h2>
   <p class="small muted">The same class search as the booking site's home page (city, course, dates, “Use my location”), to show on the NBC website. Paste this code into a Custom HTML or Code element on the page. Booking opens in a new tab.</p>

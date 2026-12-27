@@ -284,6 +284,10 @@ def run(rows: list[dict], *, file_name: str, user_id: int, commit: bool, add_sea
 def _import(conn: Connection, rows: list[dict], report: Report, *, user_id: int, add_seats: bool, send_to_ghl: bool,
             today: date, live: bool, commit: bool) -> None:
     places = _Places(conn)
+    # Bre's course and location mapping files (Enrollware history page), where Enrollware's names differ.
+    names = {"course": {}, "location": {}}
+    for m in conn.execute(text("SELECT kind, enrollware_name, maps_to FROM enrollware_name_maps")).mappings():
+        names[m["kind"]][_norm(m["enrollware_name"])] = m["maps_to"]
     # Seat and waiting-list limits are normally checked at commit; check each row at once, so a row the
     # database refuses is reported (and the check shows it) instead of undoing the whole import.
     conn.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
@@ -331,11 +335,15 @@ def _import(conn: Connection, rows: list[dict], report: Report, *, user_id: int,
         if when.date() < today:
             note(r, "skipped", "The class has already happened.")
             continue
-        family, delivery, hint = course_of(_text(r.get("Course")))
+        course = _text(r.get("Course"))
+        family, delivery, hint = course_of(names["course"].get(_norm(course), course))
+        if family is None and _norm(course) in names["course"]:
+            family, delivery, hint = course_of(course)
         if family is None:
             note(r, "skipped", "An online or virtual course: not sold in the booking app.")
             continue
-        site_id = places.site(_text(r.get("Course Location")))
+        location = _text(r.get("Course Location"))
+        site_id = places.site(names["location"].get(_norm(location), location)) or places.site(location)
         if site_id is None:
             note(r, "unmatched", "No location in the booking app has this name. Check the location's name in "
                                  "Airtable's Master Locations, and that its classes are on sale.")

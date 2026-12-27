@@ -31,8 +31,8 @@ from flask import Blueprint, Response, abort, g, jsonify, request
 from sqlalchemy import text
 from werkzeug.exceptions import HTTPException
 
-from .. import (apikeys, attendance, audit, auth, bidding, certified_helpers, db, desk, instructor_portal, refunds,
-               selfservice, waitlist)
+from .. import (alerts, apikeys, attendance, audit, auth, bidding, certified_helpers, db, desk, enrollware_history,
+               instructor_portal, instructor_writeback, refunds, selfservice, waitlist)
 from . import console
 
 bp = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -950,7 +950,7 @@ def instructor_requests():
         return refuse(400, "kind is availability or cant_teach.")
     rows = db.fetch_all("""
         SELECT r.id, r.kind, r.status, r.reason, r.details, r.created_at, r.handled_at, r.handled_note,
-               r.availability_request_id,
+               r.availability_request_id, r.airtable_written_at, r.airtable_problem,
                json_build_object('id', i.public_id, 'name', coalesce(i.full_name, i.first_name || ' ' || i.last_name),
                                  'email', i.email, 'phone', i.phone_e164) AS instructor,
                CASE WHEN s.id IS NOT NULL THEN json_build_object(
@@ -1006,6 +1006,60 @@ def instructor_request_close(request_id: int):
         """), {"o": outcome, "u": auth.current_user().id, "n": note, "r": request_id})
         audit.record(conn, f"instructor_request.{outcome}", "instructor_request", request_id, after={"note": note})
     return ok({"id": request_id, "status": outcome})
+
+
+@bp.post("/instructor-requests/<int:request_id>/approve")
+@needs("instructor.requests")
+def instructor_request_approve(request_id: int):
+    """Approve an availability change: it's written to the instructor's Airtable record, then closed as done
+    (the note goes to the instructor). Needs the Airtable write switch on (Integrations); otherwise change it in
+    Airtable by hand and close it."""
+    try:
+        return ok(instructor_writeback.approve(request_id, str(body().get("note") or "")), 202)
+    except instructor_writeback.WritebackError as exc:
+        return refuse(400, str(exc))
+
+
+# --- Team alerts (0025) -----------------------------------------------------------------------
+
+@bp.get("/alerts")
+@needs("alerts.view")
+def alerts_list():
+    """Team alerts in your cities: ?status=open (default) | handled | all, ?desk=vendor_relations |
+    customer_service | va_manager. Newest first; counts of open alerts per desk."""
+    a = request.args
+    status, desk = a.get("status", "open"), a.get("desk", "")
+    if status not in ("open", "handled", "all"):
+        return refuse(400, "status is open, handled or all.")
+    if desk and desk not in alerts.DESKS:
+        return refuse(400, "desk is " + ", ".join(alerts.DESKS) + ".")
+    user = auth.current_user()
+    rows = alerts.listing(user, status=status, desk=desk)
+    return ok(rows, count=len(rows), open=alerts.open_counts(user))
+
+
+@bp.post("/alerts/<int:alert_id>/handled")
+@needs("alerts.view")
+def alerts_handled(alert_id: int):
+    """Mark an alert handled: {"note": "…"} (optional). Who and when are recorded."""
+    try:
+        return ok(alerts.handle(alert_id, str(body().get("note") or "")))
+    except alerts.AlertError as exc:
+        return refuse(404 if "No such" in str(exc) else 400, str(exc))
+
+
+# --- Enrollware history (0025) ----------------------------------------------------------------
+
+@bp.get("/history")
+@needs("history.view")
+def history():
+    """A student's Enrollware history by ?email= : each class they were registered for in Enrollware, with its
+    Enrollware status, newest first."""
+    email = (request.args.get("email") or "").strip()
+    if "@" not in email:
+        return refuse(400, "Send ?email= (the student's email).")
+    rows = enrollware_history.for_email(email)
+    return ok(rows, count=len(rows))
 
 
 # --- Instructor bids (0013) -------------------------------------------------------------------
