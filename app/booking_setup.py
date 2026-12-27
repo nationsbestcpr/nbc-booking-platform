@@ -28,13 +28,20 @@ def setting(key: str, default=None):
 
 
 def bring_a_friend() -> dict:
+    """Bring a Friend: on or off, and the friend's price: a set price (bring_a_friend_price_cents, 0026: e.g. $75,
+    changed by staff in Business settings for a $65 month) or, when that's empty, the class price less a discount."""
     discount = setting("bring_a_friend_discount_cents")
+    price = setting("bring_a_friend_price_cents")
     return {"enabled": bool(setting("bring_a_friend_enabled", False)),
-            "discount_cents": int(discount) if isinstance(discount, (int, float)) and discount > 0 else 0}
+            "discount_cents": int(discount) if isinstance(discount, (int, float)) and discount > 0 else 0,
+            "price_cents": int(price) if isinstance(price, (int, float)) and price >= 0 else None}
 
 
 def friend_price(price_cents: int) -> int:
-    return max(price_cents - bring_a_friend()["discount_cents"], 0)
+    cfg = bring_a_friend()
+    if cfg["price_cents"] is not None:
+        return min(price_cents, cfg["price_cents"])
+    return max(price_cents - cfg["discount_cents"], 0)
 
 
 def questions_for(session: Mapping) -> dict[str, list[dict]]:

@@ -211,6 +211,13 @@ CONTACT_FIELD_KEYS = {
     # An assigned class the instructor hasn't confirmed yet, and the link straight to it (0025).
     "contact_confirm_class": "contact.nbc_confirm_class",
     "contact_confirm_link": "contact.nbc_confirm_link",
+    # The desk's messages (0026): a link to the order's receipt, and the Google review link.
+    "contact_receipt_link": "contact.nbc_receipt_link",
+    "contact_review_link": "contact.nbc_review_link",
+    # A class change (0026): the Accept link for the class that replaced theirs.
+    "contact_change_link": "contact.nbc_change_link",
+    # A team alert emailed to a staff member (0026): what happened, in a few lines.
+    "contact_alert_text": "contact.nbc_alert_text",
 }
 DEFAULT_TAGS = {"student": "nbc-student", "booked_self": "nbc-booked-self",
                 "booked_by_other": "nbc-booked-by-someone-else", "booker": "nbc-booker",
@@ -225,7 +232,12 @@ DEFAULT_TAGS = {"student": "nbc-student", "booked_self": "nbc-booked-self",
                 "instructor_set_password": "nbc-instructor-set-password",
                 "credit_issued": "nbc-credit-issued", "credit_gift": "nbc-credit-gift",
                 "credit_reminder": "nbc-credit-reminder",
-                "instructor_confirm_reminder": "nbc-instructor-confirm-reminder"}
+                "instructor_confirm_reminder": "nbc-instructor-confirm-reminder",
+                "resend_confirmation": "nbc-resend-confirmation", "send_receipt": "nbc-send-receipt",
+                "google_review": "nbc-google-review", "password_reset": "nbc-password-reset",
+                "class_cancelled": "nbc-class-cancelled", "instructor_class_cancelled": "nbc-instructor-class-cancelled",
+                "class_change": "nbc-class-change", "instructor_class_change": "nbc-instructor-class-change",
+                "co_instructor_released": "nbc-helper-released", "team_alert": "nbc-team-alert"}
 
 
 def load_custom_fields() -> dict:
@@ -277,6 +289,8 @@ FIELD_NAMES = {
     "contact_credit_code": "NBC Credit Code", "contact_credit_amount": "NBC Credit Amount",
     "contact_credit_expires": "NBC Credit Expires", "contact_credit_from": "NBC Credit From",
     "contact_confirm_class": "NBC Confirm Class", "contact_confirm_link": "NBC Confirm Link",
+    "contact_receipt_link": "NBC Receipt Link", "contact_review_link": "NBC Review Link",
+    "contact_change_link": "NBC Change Link", "contact_alert_text": "NBC Alert Text",
 }
 
 
@@ -1033,3 +1047,199 @@ def instructor_confirm_reminder(job: dict) -> None:
     t = tags()
     add_tags(contact_id, [t["instructor"]])
     _retag(contact_id, t["instructor_confirm_reminder"])
+
+
+# --- The desk's messages and password resets (0026) -------------------------------------------------------------
+
+def _need_field(name: str, label: str) -> None:
+    if not _field_ids().get(name):
+        raise IntegrationError(f"GHL: no contact field {label}. Press “Create missing fields in GHL” on the "
+                               "Integrations page, then Retry.", retry=False)
+
+
+@handler("ghl", "booking_message")
+def booking_message(job: dict) -> None:
+    """Customer service sends a student their confirmation again, a link to their receipt, or the Google review link:
+    the booking's details (and the link) on the attendee's contact, then the tag its GHL workflow starts on."""
+    from ..waitlist import base_url
+    p = job["payload"]
+    reg = _registration(p["registration_id"])
+    if reg is None:
+        return
+    email = reg["attendee_email"]
+    if is_practice_address(email):
+        raise NotSent(f"{email} is a made-up test address; GHL is never sent one.")
+    contact_id = upsert_contact(reg["attendee_first_name"], reg["attendee_last_name"], email,
+                                reg["attendee_phone_e164"])[0]
+    _booking_details(contact_id, [reg], paid_cents=reg["amount_paid_cents"] or None)
+    t = tags()
+    if p["kind"] == "receipt":
+        _need_field("contact_receipt_link", "NBC Receipt Link")
+        with db.engine().connect() as conn:
+            order = conn.execute(text("SELECT o.public_id FROM orders o JOIN registrations r ON r.order_id = o.id "
+                                      "WHERE r.id = :r"), {"r": reg["id"]}).scalar()
+        set_contact_fields(contact_id, {"contact_receipt_link": f"{base_url()}/my/orders/{order}/receipt"})
+        _retag(contact_id, t["send_receipt"])
+    elif p["kind"] == "review":
+        _need_field("contact_review_link", "NBC Review Link")
+        with db.engine().connect() as conn:
+            url = conn.execute(text("SELECT value FROM app_settings WHERE key = 'google_review_url'")).scalar()
+        if not (url or "").strip():
+            return
+        set_contact_fields(contact_id, {"contact_review_link": url.strip()})
+        _retag(contact_id, t["google_review"])
+    else:
+        _retag(contact_id, t["resend_confirmation"])
+
+
+@handler("ghl", "password_reset")
+def password_reset(job: dict) -> None:
+    """A "choose a new password" link (asked for on the sign-in page, or sent by customer service): the link on the
+    contact, then the tag. The link is made here, so a newer one ends the earlier ones."""
+    from .. import password_setup
+    with db.engine().connect() as conn:
+        acct = conn.execute(text("SELECT id, email, display_name, status FROM user_accounts WHERE id = :u"),
+                            {"u": job["payload"]["user_id"]}).mappings().first()
+    if acct is None or acct["status"] != "active":
+        return
+    if is_practice_address(acct["email"]):
+        raise NotSent(f"{acct['email']} is a made-up test address; GHL is never sent one.")
+    _need_field("contact_password_link", "NBC Password Link")
+    first, _, last = (acct["display_name"] or "").partition(" ")
+    contact_id, _ = upsert_contact(first or None, last or None, acct["email"], None)
+    with db.transaction() as conn:
+        link = password_setup.new_link(conn, acct["id"]).replace("/welcome/", "/reset/")
+        if job["payload"].get("notification_id"):
+            conn.execute(text("UPDATE notifications SET status = 'sent', sent_at = now() WHERE id = :n"),
+                         {"n": job["payload"]["notification_id"]})
+    set_contact_fields(contact_id, {"contact_password_link": link})
+    _retag(contact_id, tags()["password_reset"])
+
+
+@handler("ghl", "team_alert_email")
+def team_alert_email(job: dict) -> None:
+    """A team alert for one member of the group it went to: the alert's text on their GHL contact, then the tag (the
+    "NBC Team | Alert" workflow emails them). Nothing goes once the alert is handled."""
+    from ..waitlist import base_url
+    p = job["payload"]
+    with db.engine().connect() as conn:
+        a = conn.execute(text("""
+            SELECT t.id, t.desk, t.title, t.detail, t.handled_at, m.name AS city_name
+              FROM team_alerts t LEFT JOIN metros m ON m.id = t.metro_id WHERE t.id = :a"""),
+                         {"a": p["alert_id"]}).mappings().first()
+        u = conn.execute(text("SELECT id, email, display_name, status FROM user_accounts WHERE id = :u"),
+                         {"u": p["user_id"]}).mappings().first()
+    if a is None or a["handled_at"] is not None or u is None or u["status"] != "active":
+        return
+    if is_practice_address(u["email"]):
+        raise NotSent(f"{u['email']} is a made-up test address; GHL is never sent one.")
+    _need_field("contact_alert_text", "NBC Alert Text")
+    first, _, last = (u["display_name"] or "").partition(" ")
+    contact_id, _ = upsert_contact(first or None, last or None, u["email"], None)
+    body = "\n".join(x for x in (a["title"], a["detail"] or "", f"City: {a['city_name']}" if a["city_name"] else "",
+                                  f"{base_url()}/admin/alerts?desk={a['desk']}") if x)
+    set_contact_fields(contact_id, {"contact_alert_text": body[:2900]})
+    _retag(contact_id, tags()["team_alert"])
+    with db.transaction() as conn:
+        conn.execute(text("""
+            INSERT INTO notifications (kind, audience, channel, provider, recipient, subject_type, subject_id,
+                                       dedupe_key, status, sent_at)
+            VALUES ('team_alert', 'staff', 'email', 'ghl', :to, 'team_alert', :a, :k, 'sent', now())
+            ON CONFLICT (dedupe_key) DO NOTHING
+        """), {"to": u["email"], "a": a["id"], "k": f"alert-email:{a['id']}:{u['id']}"})
+
+
+# --- Cancelled and changed classes, helper instructors released (0026) -------------------------------------------
+
+def _student_contact(reg: dict) -> str:
+    email = reg["attendee_email"]
+    if is_practice_address(email):
+        raise NotSent(f"{email} is a made-up test address; GHL is never sent one.")
+    return upsert_contact(reg["attendee_first_name"], reg["attendee_last_name"], email, reg["attendee_phone_e164"])[0]
+
+
+@handler("ghl", "class_cancelled_notice")
+def class_cancelled_notice(job: dict) -> None:
+    """NBC cancelled the student's class: the booking and its page (where moving is free) on the contact, the GHL
+    stage moved to Displaced, then the tag (the "Class cancelled" email and text)."""
+    reg = _registration(job["payload"]["registration_id"])
+    if reg is None or reg["status"] != "displaced":
+        return
+    sync_registration({**job, "payload": {**job["payload"], "refresh": True}})
+    contact_id = _student_contact(reg)
+    _booking_details(contact_id, [reg])
+    _retag(contact_id, tags()["class_cancelled"])
+
+
+@handler("ghl", "class_change_notice")
+def class_change_notice(job: dict) -> None:
+    """The student's class was replaced by another (new date, time or place): the new class and the Accept link on the
+    contact, then the tag. The link is made here, so a resend ends the earlier one."""
+    from .. import class_changes
+    p = job["payload"]
+    with db.engine().connect() as conn:
+        waiting = conn.execute(text("""SELECT cs.status, cc.to_session_id FROM class_change_seats cs
+                                         JOIN class_changes cc ON cc.id = cs.class_change_id
+                                        WHERE cs.class_change_id = :c AND cs.registration_id = :r"""),
+                               {"c": p["change_id"], "r": p["registration_id"]}).mappings().first()
+    reg = _registration(p["registration_id"])
+    if reg is None or waiting is None or waiting["status"] != "waiting":
+        return
+    _need_field("contact_change_link", "NBC Change Link")
+    contact_id = _student_contact(reg)
+    new = _registration_in(reg, waiting["to_session_id"])
+    _booking_details(contact_id, [new])
+    with db.transaction() as conn:
+        link = class_changes.new_link(conn, p["change_id"], reg["id"])
+    set_contact_fields(contact_id, {"contact_change_link": link})
+    _retag(contact_id, tags()["class_change"])
+
+
+def _registration_in(reg: dict, session_id: int) -> dict:
+    """The seat as it would be in another class (that class's date, time and place), for the change email."""
+    with db.engine().connect() as conn:
+        s = conn.execute(text("""
+            SELECT s.starts_at, s.ends_at, s.time_zone, si.name AS site_name, si.address_line1, si.city AS site_city,
+                   si.state_code AS site_state, si.postal_code
+              FROM sessions s JOIN sites si ON si.id = s.site_id WHERE s.id = :s"""), {"s": session_id}).mappings().one()
+    return {**reg, **dict(s)}
+
+
+@handler("ghl", "instructor_class_notice")
+def instructor_class_notice(job: dict) -> None:
+    """An instructor's class was cancelled, changed, or lost its helper instructor at the cutoff: the class on their
+    contact (field NBC Awarded Class, reused for the class in question), then the tag."""
+    p = job["payload"]
+    with db.engine().connect() as conn:
+        a = conn.execute(text("""
+            SELECT a.id, a.instructor_id, a.role, s.public_id, s.starts_at, s.ends_at, s.time_zone,
+                   cf.name AS course_name, si.name AS site_name, m.name AS city_name
+              FROM assignments a JOIN sessions s ON s.id = a.session_id
+              JOIN course_families cf ON cf.id = s.course_family_id JOIN sites si ON si.id = s.site_id
+              JOIN metros m ON m.id = s.metro_id
+             WHERE a.id = :a"""), {"a": p["assignment_id"]}).mappings().first()
+        to = None
+        if p.get("change_id"):
+            to = conn.execute(text("""
+                SELECT s.public_id, s.starts_at, s.ends_at, s.time_zone, cf.name AS course_name, si.name AS site_name,
+                       m.name AS city_name
+                  FROM class_changes cc JOIN sessions s ON s.id = cc.to_session_id
+                  JOIN course_families cf ON cf.id = s.course_family_id JOIN sites si ON si.id = s.site_id
+                  JOIN metros m ON m.id = s.metro_id WHERE cc.id = :c"""), {"c": p["change_id"]}).mappings().first()
+    if a is None:
+        return
+    person = _instructor(a["instructor_id"])
+    if person is None or not person["email"]:
+        return
+    _need_field("contact_awarded_class", "NBC Awarded Class")
+    contact_id, _ = upsert_contact(person["first_name"], person["last_name"], person["email"], person["phone_e164"])
+    line = class_line(dict(a))
+    if to is not None:
+        line = f"{line}\nNow: {class_line({**dict(to), 'role': a['role']})}"
+    set_contact_fields(contact_id, {"contact_awarded_class": line,
+                                    "contact_portal_link": _portal_link().replace("/open-classes", "")})
+    t = tags()
+    tag = {"cancelled": "instructor_class_cancelled", "changed": "instructor_class_change",
+           "helper_released": "co_instructor_released"}[p["kind"]]
+    add_tags(contact_id, [t["instructor"]])
+    _retag(contact_id, t[tag])

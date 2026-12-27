@@ -30,6 +30,7 @@
       <div class="field">
         <label for="password">Password</label>
         <input type="password" id="password" name="password" autocomplete="current-password" required>
+        <a class="small" href="{{ url_for('account.forgot_password') }}">Forgot your password?</a>
       </div>
       <button class="pill red" type="submit" style="align-self:flex-start">Sign in <span class="arrow" aria-hidden="true">→</span></button>
       <p class="small">New here? <a href="{{ url_for('account.create_account', next=next or None) }}"><strong>Create an account</strong></a></p>

@@ -41,6 +41,18 @@
     {% else %}
     <p class="small">Your Red Cross digital certificate will show here and come by email from the American Red Cross, usually within 24 hours.</p>
     {% endif %}
+    {% if certificate == 'ready' and r.mine %}
+    <details class="small name-fix">
+      <summary>Name spelled wrong on the certificate?</summary>
+      <p>The American Red Cross corrects names on issued certificates. Email them from your own email with the details below, or call them.</p>
+      {% set rc_body = 'Hello, my name is misspelled on my Red Cross certificate.\n\nName on the certificate: ' ~ r.attendee_first_name ~ ' ' ~ r.attendee_last_name ~ '\nCorrect name: \nEmail: ' ~ r.attendee_email ~ '\nCourse: ' ~ r.product_name ~ '\nClass date: ' ~ class_date(r.starts_at, r.time_zone) ~ '\nTraining provider: Nation\'s Best CPR\n' %}
+      <p class="row-actions wrap">
+        <a class="btn-small primary" href="mailto:{{ red_cross.email }}?subject={{ 'Certificate name correction'|urlencode }}&body={{ rc_body|urlencode }}">Email Red Cross support</a>
+        {% if red_cross.phone %}<a class="btn-small" href="tel:{{ red_cross.phone|replace('-', '') }}">Call {{ red_cross.phone }}</a>{% endif %}
+      </p>
+      <p class="muted">Wrong course or wrong certificate? That's ours to fix: email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a>.</p>
+    </details>
+    {% endif %}
   {% elif r.status == 'no_show' %}
     <p><span class="status bad">No show</span></p>
     <p class="small">Missed it? Email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a> about booking another date.</p>
@@ -68,6 +80,11 @@
     <dt>Total</dt><dd class="num">{{ r.total_cents|money }}{% if r.order_refunded_cents %} · {{ r.order_refunded_cents|money }} refunded{% endif %}</dd>
     {% endif %}
   </dl>
-  {% if r.bought_here %}<p class="small"><a href="{{ url_for('me.receipt', public_id=r.order_public_id) }}">Receipt</a> (print or save as PDF)</p>{% endif %}
+  <div class="row-actions wrap">
+    {% if r.bought_here %}<a class="btn-small" href="{{ url_for('me.receipt', public_id=r.order_public_id) }}">Receipt (print or save as PDF)</a>{% endif %}
+    {% if r.status in ('confirmed', 'completed', 'displaced') %}
+    <form method="post" action="{{ url_for('me.resend_confirmation', public_id=r.public_id) }}">{{ csrf_input() }}<button class="btn-small" type="submit">Email me the confirmation again</button></form>
+    {% endif %}
+  </div>
 </section>
 {% endblock %}

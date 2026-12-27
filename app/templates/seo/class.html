@@ -15,7 +15,7 @@
   </aside>
   <div class="auth-form">
     {% if c.status == 'cancelled' %}
-      <p class="notice error" role="status"><strong>This class is cancelled.</strong> Pick another date below.</p>
+      <p class="notice error" role="status"><strong>This class is cancelled.</strong> It can't be booked. Pick a class nearby below. Already booked? Your booking page has a free date change, and we've emailed you.</p>
     {% elif c.previous_starts_at %}
       <p class="notice warn" role="status"><strong>This class moved.</strong> It was on {{ class_date(c.previous_starts_at, c.time_zone) }}.</p>
     {% endif %}
@@ -33,7 +33,7 @@
   </div>
 </div>
 <section class="panel" aria-labelledby="next-title">
-  <h2 id="next-title">{{ 'Other' if on_sale else 'Next' }} {{ c.course_name }} dates in {{ c.city_name }}</h2>
+  <h2 id="next-title">{% if c.status == 'cancelled' %}{{ c.course_name }} classes nearby{% else %}{{ 'Other' if on_sale else 'Next' }} {{ c.course_name }} dates in {{ c.city_name }}{% endif %}</h2>
   {{ sm.class_list(next_dates, show_course=false) }}
   <p class="small"><a href="/{{ c.metro_slug }}/{{ c.course_slug }}/">Every {{ c.course_name }} date in {{ c.city_name }}</a></p>
 </section>

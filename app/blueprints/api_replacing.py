@@ -1,6 +1,7 @@
 """/api/v1 for what the Ops Hub used to do in Enrollware (migration 0014; app/replacing.py).
 
-On the test site and local copies only for now: with the switch off (app/features.py) every route here answers 404.
+On the test site and local copies only for now: with the switch off (app/features.py) these answer 404, except the Red
+Cross class numbers (on everywhere since 0026, Build checklist e11) and a dispute's evidence.
 """
 
 from __future__ import annotations
@@ -47,7 +48,6 @@ def _session(public_id: str) -> dict | None:
 
 @bp.put("/classes/<public_id>/red-cross-numbers")
 @needs("class.red_cross_number")
-@switched_on
 def class_red_cross_numbers(public_id: str):
     """Set a class's Red Cross class number(s) (CLS): {"numbers": ["..."]} ([] clears them)."""
     s = _session(public_id)
@@ -65,7 +65,6 @@ def class_red_cross_numbers(public_id: str):
 
 @bp.post("/red-cross-numbers")
 @needs("class.red_cross_number")
-@switched_on
 def red_cross_numbers_bulk():
     """Many classes at once (the hub's nightly match against the Red Cross class list):
     {"classes": [{"class_id": "...", "numbers": ["..."]}, ...]} (up to 2000). Unknown classes are listed, not fatal."""
@@ -182,6 +181,17 @@ def disputes_list():
         return refuse(400, "status is open, closed or all.")
     lim, after = _page()
     return _paged(replacing.disputes(auth.current_user().id, status, lim, after), lim)
+
+
+@bp.get("/disputes/<int:dispute_id>/evidence")
+@needs("payment.view")
+def dispute_evidence(dispute_id: int):
+    """One dispute's evidence in one answer: the order, payments and refunds, the terms the buyer agreed to (when,
+    IP, browser), and each seat's class, attendance, certificate, roster signature and moves."""
+    found = replacing.dispute_evidence(auth.current_user().id, dispute_id)
+    if found is None:
+        return refuse(404, "No such dispute, or it's in a city you don't cover.")
+    return ok(found)
 
 
 # --- Extra pay for instructors -------------------------------------------------------------------------------

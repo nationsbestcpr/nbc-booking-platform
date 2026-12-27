@@ -31,8 +31,9 @@ from flask import Blueprint, Response, abort, g, jsonify, request
 from sqlalchemy import text
 from werkzeug.exceptions import HTTPException
 
-from .. import (alerts, apikeys, attendance, audit, auth, bidding, certified_helpers, db, desk, enrollware_history,
-               instructor_portal, instructor_writeback, refunds, selfservice, waitlist)
+from .. import (alerts, apikeys, attendance, audit, auth, bidding, certified_helpers, class_changes, db, desk,
+               desk_actions,
+               enrollware_history, instructor_portal, instructor_writeback, refunds, selfservice, waitlist)
 from . import console
 
 bp = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -253,10 +254,59 @@ def class_detail(public_id: str):
           FROM waitlist_queue q WHERE q.session_id = :s ORDER BY q.position
     """, s=s["id"]) if user.can("waitlist.view", s["metro_id"]) else None
     out = {k: v for k, v in s.items() if k not in ("id", "metro_id", "course_family_id")}
+    out["helper_instructor"] = class_changes.co_status(s["id"])
+    out["instructor_history"] = db.fetch_all("""
+        SELECT a.role, a.status, a.awarded_at, a.confirmed_at, a.released_at, a.released_by, a.release_reason,
+               a.unassign_reported_at, i.public_id AS instructor_id, i.first_name, i.last_name,
+               CASE WHEN a.released_at IS NOT NULL
+                    THEN round(CAST(extract(epoch FROM (se.starts_at - a.released_at)) / 3600 AS numeric), 1) END
+                 AS notice_hours
+          FROM assignments a JOIN instructors i ON i.id = a.instructor_id JOIN sessions se ON se.id = a.session_id
+         WHERE a.session_id = :s ORDER BY a.awarded_at""", s=s["id"])
     return ok({**out, "students": students, "waiting_list": waiting,
                "can": {"mark_attendance": can["can_mark"], "finish": can["can_finish"], "export": can["can_export"],
                        "move_everyone": s["status"] == "cancelled" and user.can("booking.transfer_bulk",
                                                                                  s["metro_id"])}})
+
+
+@bp.post("/classes/<public_id>/unassigned")
+@needs("teaching.award", "teaching.helper_assign")
+def class_unassigned(public_id: str):
+    """The Ops Hub unassigned an instructor: {"instructor_id" (or an Airtable record id), "at" (ISO 8601, the Ops
+    Hub's action time), "reason"}. Kept for the 24-hour pay rule; Airtable still decides who teaches."""
+    b = body()
+    try:
+        at = datetime.fromisoformat(str(b.get("at", "")).replace("Z", "+00:00"))
+    except ValueError:
+        at = None
+    if at is not None and at.tzinfo is None:
+        at = None
+    try:
+        return ok(class_changes.record_unassign(public_id, str(b.get("instructor_id", "")).strip(), at,
+                                                str(b.get("reason", ""))))
+    except class_changes.ChangeError as exc:
+        return refuse(400, str(exc))
+
+
+@bp.post("/classes/<public_id>/replace")
+@needs("class.change")
+def class_replace(public_id: str):
+    """Replace a class with another (new date, time or place): {"to_class", "what_changed" (date | time | location |
+    several), "note"}. Each student gets an Accept link (GHL); until they accept they stay in this class."""
+    b = body()
+    try:
+        return ok(class_changes.replace(public_id, str(b.get("to_class", "")), str(b.get("what_changed", "")),
+                                        str(b.get("note", ""))), 201)
+    except class_changes.ChangeError as exc:
+        return refuse(400, str(exc))
+
+
+@bp.get("/classes/<public_id>/changes")
+@needs("class.view")
+def class_change_list(public_id: str):
+    """The class's changes (as the old or the new class) with each student's answer: waiting, accepted, declined."""
+    class_or_404(public_id)
+    return ok(class_changes.changes_for(auth.current_user(), public_id))
 
 
 @bp.get("/classes/<public_id>/class-list.csv")
@@ -445,6 +495,59 @@ def booking_note(public_id: str):
         """), {"r": r["id"], "o": r["order_id"], "u": user.id, "b": note}).scalar_one()
         audit.record(conn, "booking.note_add", "registration", r["id"], after={"note_id": note_id})
     return ok({"note": note_id}, 201)
+
+
+def _desk_message(public_id: str, send: Callable[[int], None]) -> Response:
+    r = console._booking_or_404(public_id)
+    in_city("student.edit", r["metro_id"])
+    try:
+        send(r["id"])
+    except desk_actions.ActionError as exc:
+        return refuse(400, str(exc))
+    return ok({"queued": True}, 202)
+
+
+@bp.post("/bookings/<public_id>/resend-confirmation")
+@needs("student.edit")
+def booking_resend_confirmation(public_id: str):
+    """Send the student their booking confirmation again (GHL emails it)."""
+    return _desk_message(public_id, desk_actions.resend_confirmation)
+
+
+@bp.post("/bookings/<public_id>/send-receipt")
+@needs("student.edit")
+def booking_send_receipt(public_id: str):
+    """Send the student a link to their order's receipt (GHL emails it)."""
+    return _desk_message(public_id, desk_actions.send_receipt)
+
+
+@bp.post("/bookings/<public_id>/review-link")
+@needs("student.edit")
+def booking_review_link(public_id: str):
+    """Send a student who completed the class the Google review link (GHL emails it)."""
+    return _desk_message(public_id, desk_actions.send_review_link)
+
+
+@bp.get("/bookings/<public_id>/survey-link")
+@needs("student.view")
+def booking_survey_link(public_id: str):
+    """The class survey link with this student's details filled in, for the Ops Hub to open or send."""
+    r = console._booking_or_404(public_id)
+    in_city("student.view", r["metro_id"])
+    url = desk_actions.survey_link(r["id"])
+    if url is None:
+        return refuse(404, "No class survey link is set yet (Superadmin → Business settings).")
+    return ok({"url": url})
+
+
+@bp.post("/students/password-reset")
+@needs("student.edit")
+def student_password_reset():
+    """{"email"}: email the account a "choose a new password" link (GHL sends it)."""
+    email = str(body().get("email", "")).strip()
+    if not desk_actions.password_reset(email, by_staff=True):
+        return refuse(404, "No active account has that email.")
+    return ok({"queued": True}, 202)
 
 
 @bp.get("/bookings/<public_id>/move-options")
@@ -1026,7 +1129,7 @@ def instructor_request_approve(request_id: int):
 @needs("alerts.view")
 def alerts_list():
     """Team alerts in your cities: ?status=open (default) | handled | all, ?desk=vendor_relations |
-    customer_service | va_manager. Newest first; counts of open alerts per desk."""
+    customer_service | va_manager | class_processing. Newest first; counts of open alerts per desk."""
     a = request.args
     status, desk = a.get("status", "open"), a.get("desk", "")
     if status not in ("open", "handled", "all"):
@@ -1046,6 +1149,56 @@ def alerts_handled(alert_id: int):
         return ok(alerts.handle(alert_id, str(body().get("note") or "")))
     except alerts.AlertError as exc:
         return refuse(404 if "No such" in str(exc) else 400, str(exc))
+
+
+@bp.get("/alert-settings")
+@needs("alerts.settings")
+def alert_settings():
+    """Who gets each kind of team alert (group, urgent = also on Teams, email = each member emailed) and the staff
+    groups with their members, for the Ops Hub's notification settings page."""
+    return ok(alerts.settings())
+
+
+@bp.put("/alert-settings")
+@needs("alerts.settings")
+def alert_settings_save():
+    """{"routes": [{"kind", "group", "urgent", "email"}], "groups": {"class_processing": ["ella@…"], …}}. Either part
+    may be left out; a group named gets exactly the members listed (active Superadmin or Customer service accounts)."""
+    b = body()
+    routes, groups = b.get("routes"), b.get("groups")
+    if routes is not None and not isinstance(routes, list) or groups is not None and not isinstance(groups, dict):
+        return refuse(400, "routes is a list and groups an object of lists of emails.")
+    try:
+        return ok(alerts.save_settings(routes=routes, groups=groups))
+    except alerts.AlertError as exc:
+        return refuse(400, str(exc))
+
+
+@bp.get("/unconfirmed")
+@needs("teaching.coverage_view")
+def unconfirmed():
+    """Classes in the next `days` days (default: the unconfirmed_list_days setting, 3) whose assigned instructor hasn't
+    confirmed, with the instructor's phone: Kim's daily call list. `format=csv` gives a file DialMyCalls imports
+    (Phone, First Name, Last Name, Notes)."""
+    days = request.args.get("days", type=int)
+    if days is None:
+        days = db.fetch_value("SELECT value FROM app_settings WHERE key = 'unconfirmed_list_days'") or 3
+    days = min(max(int(days), 0), 30)
+    rows = alerts.unconfirmed(auth.current_user(), days)
+    if request.args.get("format") == "csv":
+        import csv
+        import io
+        from ..filters import class_date, class_time
+        out = io.StringIO()
+        w = csv.writer(out)
+        w.writerow(["Phone", "First Name", "Last Name", "Notes"])
+        for r in rows:
+            w.writerow([r["phone"] or "", r["first_name"], r["last_name"],
+                        f"{r['course']} · {class_date(r['starts_at'], r['time_zone'])} "
+                        f"{class_time(r['starts_at'], r['ends_at'], r['time_zone'])} · {r['location']}"])
+        return Response(out.getvalue(), mimetype="text/csv",
+                        headers={"Content-Disposition": f"attachment; filename=not-confirmed-{date.today()}.csv"})
+    return ok(rows, count=len(rows), days=days)
 
 
 # --- Enrollware history (0025) ----------------------------------------------------------------

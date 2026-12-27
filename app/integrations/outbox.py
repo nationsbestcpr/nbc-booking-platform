@@ -78,7 +78,7 @@ def deliver_now(key: str) -> str | None:
     of waiting up to 15 seconds for the worker. Best effort: if it fails it stays queued
     and the worker retries it as usual. Returns 'succeeded' / 'failed' / 'dead', or None
     when the job isn't waiting (already sent, or the worker has it)."""
-    from . import checkout, ghl, stripe_api  # noqa: F401  (handler registrations)
+    from . import checkout, ghl, stripe_api, teams  # noqa: F401  (handler registrations)
     from .. import instructor_writeback, vendor_checks  # noqa: F401
     with db.transaction() as conn:
         job = conn.execute(text("""
@@ -97,7 +97,7 @@ def run_due(limit: int = 25, targets: list[str] | None = None) -> dict[str, int]
     at locked_at"; one left running for 10 minutes belongs to a worker that
     died and is handed back."""
     # Imported here so their @handler registrations exist before dispatch.
-    from . import checkout, ghl, stripe_api  # noqa: F401
+    from . import checkout, ghl, stripe_api, teams  # noqa: F401
     from .. import instructor_writeback, vendor_checks  # noqa: F401
 
     with db.transaction() as conn:

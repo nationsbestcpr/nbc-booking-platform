@@ -3,6 +3,10 @@
     request(registration, amount, reason, note)   customer service or a manager
     approve(refund_id) / turn_down(refund_id)      a manager (refund.approve_large)
 
+Who approves (0026, Build checklist e15): while the "Refund approvers" staff group has members (Celine), every
+refund from anyone else waits for one of them, and only they can approve it (the database refuses anyone else).
+With nobody in the group, the rules below apply.
+
 Who needs a manager:
   * Business settings → "large refund threshold": refunds above it wait for a
     manager. While it isn't set, EVERY refund asked for by someone without the
@@ -76,11 +80,25 @@ def refundable(conn: Connection, registration_id: int, *, lock: bool = True) -> 
 def preview(registration_id: int) -> dict:
     """For the refund form: what's left to refund, and whether this person's refund needs a manager."""
     info = refundable(db.connection(), registration_id, lock=False)     # just reading: no lock
-    return {**info, "threshold": threshold_cents()}
+    return {**info, "threshold": threshold_cents(), "approver_group": bool(approvers())}
+
+
+def approvers() -> list[int]:
+    """The members of the Refund approvers staff group (empty: anyone with refund.approve_large approves)."""
+    return [r["user_account_id"] for r in db.fetch_all(
+        "SELECT user_account_id FROM staff_group_members WHERE group_code = 'refund_approvers'")]
+
+
+def can_approve(metro_id: int) -> bool:
+    user = auth.current_user()
+    group = approvers()
+    return user.can("refund.approve_large", metro_id) and (not group or user.id in group)
 
 
 def needs_manager(amount: int, metro_id: int) -> bool:
     user = auth.current_user()
+    if approvers():
+        return not can_approve(metro_id)
     if user.can("refund.approve_large", metro_id):
         return False
     limit = threshold_cents()
@@ -107,8 +125,9 @@ def request(registration_id: int, amount_cents: int, reason: str, note: str) -> 
             raise RefundError("There's no card payment on this order to refund (it may have been paid another "
                               "way). Refund it outside the app and add a note.")
         large = threshold_cents() is not None and amount_cents > threshold_cents()
-        approver = user.can("refund.approve_large", info["metro_id"])
+        approver = can_approve(info["metro_id"])
         wait = needs_manager(amount_cents, info["metro_id"])
+        large = large or bool(approvers())
         refund_id = conn.execute(text("""
             INSERT INTO refunds (order_id, payment_id, registration_id, amount_cents, reason, source, status,
                                  requires_manager_approval, requested_by_user_id, approved_by_user_id, approved_at,
@@ -181,8 +200,9 @@ def _waiting(conn: Connection, refund_id: int) -> dict:
         raise RefundError("That refund isn't there any more.")
     if row["status"] != "requested":
         raise RefundError("Someone has already dealt with this refund.")
-    if not auth.current_user().can("refund.approve_large", row["metro_id"]):
-        raise RefundError("Only a manager for this city can approve or turn down this refund.")
+    if not can_approve(row["metro_id"]):
+        raise RefundError("Only a refund approver can approve or turn down this refund."
+                          if approvers() else "Only a manager for this city can approve or turn down this refund.")
     return row
 
 

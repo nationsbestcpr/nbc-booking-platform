@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Your class has changed{% endblock %}
+{% block content %}
+<div class="wrap">
+  {% if not found %}
+  <section class="panel book-result">
+    <span class="eyebrow">Your class</span>
+    <h1 class="title">This Link Has <span class="accent">Expired</span></h1>
+    <p>Email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a> or call us and we'll sort out your class.</p>
+  </section>
+  {% else %}
+  <section class="panel book-result" aria-labelledby="cc-title">
+    <span class="eyebrow">{{ found.course_name }}</span>
+    <h1 class="title" id="cc-title">Your Class <span class="accent">Has Changed</span></h1>
+    <p>Hi {{ found.attendee_first_name }}, we've had to move your class to {{ what[found.what_changed] }}. Is the new one OK?</p>
+    {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+    <div class="change-card">
+      <p class="small muted">Was</p>
+      <p class="was"><strong>{{ class_date(found.from_starts, found.from_tz) }}</strong> · {{ class_time(found.from_starts, found.from_ends, found.from_tz) }}<br>{{ found.from_site }}, {{ found.from_address }}, {{ found.from_city }}</p>
+      <p class="small muted">Now</p>
+      <p><strong>{{ class_date(found.to_starts, found.to_tz) }}</strong> · {{ class_time(found.to_starts, found.to_ends, found.to_tz) }}<br>{{ found.to_site }}, {{ found.to_address }}, {{ found.to_city }}</p>
+    </div>
+    {% if done and done.accepted or found.answer == 'accepted' %}
+      <p class="notice ok" role="status"><strong>You're booked in the new class.</strong> Your booking page and calendar show the new date and place.</p>
+      <a class="pill red" href="{{ url_for('me.home') }}" style="align-self:flex-start">My bookings <span class="arrow" aria-hidden="true">→</span></a>
+    {% elif done or found.answer == 'declined' %}
+      <p class="notice" role="status"><strong>Thanks, we've noted that the new class doesn't work for you.</strong> You keep your seat for now; our team will be in touch with other dates, or sign in and use "Change date or get credit" on your booking.</p>
+    {% else %}
+      <form method="post" class="row-actions wrap">
+        {{ csrf_input() }}
+        <button class="pill red" type="submit" name="choice" value="accept">Yes, book me in the new class <span class="arrow" aria-hidden="true">→</span></button>
+        <button class="pill" type="submit" name="choice" value="decline">The new one doesn't work for me</button>
+      </form>
+      <p class="small muted">Until you answer, you keep your seat in the original class.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

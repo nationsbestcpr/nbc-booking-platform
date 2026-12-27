@@ -386,3 +386,51 @@ INSERT INTO permissions (code, area, description, own_records_only) VALUES
   ('history.view',   'Bookings',  'See a student''s Enrollware history', false);
 INSERT INTO role_permissions (role_code, permission_code)
 VALUES ('customer_service', 'alerts.view'), ('customer_service', 'history.view');
+
+-- 0026: desk links, alert routing, helper-instructor cutoff, Bring a Friend price, birth dates
+INSERT INTO app_settings (key, value, description) VALUES
+  ('google_review_url', '""',
+   'Desk: the Google review link customer service sends a student (blank: the action is off).'),
+  ('class_survey_url', '""',
+   'Desk: the class survey link, with {booking}, {class}, {first_name}, {last_name}, {email}, {course}, {date} filled in (blank: off).'),
+  ('red_cross_support', '{"email": "support@redcrosstraining.org", "phone": "1-800-733-2767"}',
+   'Student portal: Red Cross Training Support, for certificate name corrections.'),
+  ('unconfirmed_list_days', '3',
+   'Instructors: the daily not-confirmed list (DialMyCalls) covers classes this many days out.'),
+  ('roster_missing_hours', '24',
+   'Alerts: a class still not finished (roster open) this many hours after it ends goes to Class processing.'),
+  ('business_hours', '{"start": "08:00", "end": "17:00", "days": [1, 2, 3, 4, 5]}',
+   'Alerts: an instructor dropping a class outside these hours (class''s time zone; 1 = Monday) goes to Class processing.'),
+  ('co_instructor_cutoff_hours', '36',
+   'Helper instructors: hours before class when a helper slot is released if enrollment is below the course''s minimum.'),
+  ('co_instructor_min_enrollment', '{"BLS": 9, "FA_CPR_AED": 12}',
+   'Helper instructors: students needed (by course code) to keep a helper instructor at the cutoff.'),
+  ('co_instructor_no_add_hours', '24',
+   'Helper instructors: no helper instructor is added inside this many hours of class.'),
+  ('bring_a_friend_price_cents', 'null',
+   'Bring a Friend: the friend''s seat price in cents (blank: the discount below is used instead).'),
+  ('require_birth_date', 'false',
+   'Booking: ask each student''s birth date at registration (under-18 shows on the roster).')
+ON CONFLICT (key) DO NOTHING;
+
+INSERT INTO permissions (code, area, description, own_records_only) VALUES
+  ('alerts.settings', 'Oversight', 'Choose who gets each team alert, and who is in each staff group', false),
+  ('class.change',    'Classes',   'Replace a class with another (students accept the new one)', false);
+INSERT INTO role_permissions (role_code, permission_code) VALUES ('customer_service', 'class.change');
+
+INSERT INTO staff_groups (code, name, description, sort_order) VALUES
+  ('vendor_relations', 'Vendor relations', 'Instructor confirmations, drops and coverage (Kim).', 1),
+  ('customer_service', 'Customer service', 'Payments, waiting lists and student questions.', 2),
+  ('va_manager', 'VA manager', 'Oversight of the virtual assistants (Celine).', 3),
+  ('class_processing', 'Class processing', 'Rosters, certificates, IT prerequisites, after-hours drops (Ella).', 4),
+  ('refund_approvers', 'Refund approvers', 'While anyone is listed, only they approve refunds (Celine).', 5);
+INSERT INTO alert_routes (kind, group_code, urgent, email) VALUES
+  ('instructor_unconfirmed', 'vendor_relations', true, true),
+  ('instructor_cant_teach', 'vendor_relations', true, true),
+  ('paid_without_seat', 'customer_service', false, true),
+  ('certificate_late', 'class_processing', false, true),
+  ('waitlist_skipped', 'customer_service', false, true),
+  ('roster_missing', 'class_processing', false, true),
+  ('instructor_drop_after_hours', 'class_processing', true, true),
+  ('class_cancelled_location', 'customer_service', false, true),
+  ('co_instructor_released', 'vendor_relations', false, true);

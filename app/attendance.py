@@ -86,6 +86,10 @@ def roster(session_id: int) -> list[dict]:
         SELECT r.id, r.public_id, r.status, r.attendee_first_name, r.attendee_last_name, r.attendee_email,
                r.attendee_phone_e164, r.checked_in_at, r.completed_at, p.short_name AS product_name,
                o.channel, o.status AS order_status,
+               -- 0026: under 18 on the class date, when the birth date was asked at registration
+               (r.attendee_birth_date IS NOT NULL
+                AND r.attendee_birth_date > ((SELECT (s.starts_at AT TIME ZONE s.time_zone)::date FROM sessions s
+                                               WHERE s.id = r.session_id) - interval '18 years')) AS under_18,
                (SELECT json_build_object('mark', am.mark, 'at', am.marked_at,
                                          'by', COALESCE(ua.display_name, iu.display_name))
                   FROM attendance_marks am

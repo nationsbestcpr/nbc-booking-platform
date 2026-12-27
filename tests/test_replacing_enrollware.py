@@ -48,9 +48,11 @@ def test_on_the_live_site_none_of_it_is_on(app, client, sign_in, api, q):
     key = make_key(client, sign_in)
     app.config["REPLACING_ENROLLWARE"] = False
     for method, path in (("GET", "/shipments"), ("GET", "/disputes"), ("GET", "/feeds/pay"),
-                         ("POST", "/red-cross-numbers"), ("POST", "/pay-adjustments")):
+                         ("POST", "/pay-adjustments")):
         res = api(method, path, key, who="admin@example.test", json={})
         assert res.status_code == 404 and "test site only" in res.json["error"]["message"], (path, res.json)
+    # Red Cross class numbers are on everywhere since 0026 (Build checklist e11): a bad body is a 400, not a 404.
+    assert api("POST", "/red-cross-numbers", key, who="admin@example.test", json={}).status_code == 400
     app.config["REPLACING_ENROLLWARE"] = True
     assert api("GET", "/shipments", key, who="admin@example.test").status_code == 200
 

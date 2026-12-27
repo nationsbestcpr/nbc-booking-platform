@@ -78,10 +78,27 @@ def _buyer(user: auth.CurrentUser, f=None) -> dict:
             "email": user.email.lower(), "phone": (f.get("buyer_phone") or "").strip()}
 
 
+def _birth_date(f, key: str, who: str, extras: dict):
+    """(date or None, error): the seat's birth date when registration asks for it (require_birth_date, 0026)."""
+    if not extras["ask_birth_date"]:
+        return None, None
+    from datetime import date
+    raw = (f.get(key) or "").strip()
+    try:
+        d = date.fromisoformat(raw)
+    except ValueError:
+        return None, f"{who}: enter the date of birth."
+    today = date.today()
+    if d > today or d.year < today.year - 110:
+        return None, f"{who}: check the date of birth."
+    return d, None
+
+
 def _extras(s: dict) -> dict:
-    """What the form asks and offers for this class: questions, add-ons, bring a friend."""
+    """What the form asks and offers for this class: questions, add-ons, bring a friend, birth dates."""
     baf = booking_setup.bring_a_friend()
     return {"questions": booking_setup.questions_for(s), "addons": booking_setup.addons_for(s),
+            "ask_birth_date": bool(booking_setup.setting("require_birth_date", False)),
             "friend": baf, "friend_prices": {o["id"]: booking_setup.friend_price(o["price_cents"])
                                              for o in s["offers"]}}
 
@@ -123,6 +140,9 @@ def _attendee(f, i: int, who: str, extras: dict, *, friend: bool = False) -> tup
     if not (first and last and checkout.EMAIL.match(email)):
         return None, f"{who}: enter {'your friend' if friend else 'the attendee'}'s first name, last name and email."
     person = checkout.Person(first, last, email, is_friend=friend)
+    person.birth_date, error = _birth_date(f, f"a{i}_dob", who, extras)
+    if error:
+        return None, error
     person.answers, error = booking_setup.read_answers(f, extras["questions"]["attendee"], f"a{i}", who)
     person.addon_ids = booking_setup.read_addons(f, extras["addons"]["seat"], f"a{i}")
     return person, error
@@ -155,6 +175,9 @@ def submit(public_id: str):
         me = checkout.Person(buyer["first_name"], buyer["last_name"], buyer["email"], phone or None)
         for i in range(seats):
             if i == 0 and f.get("buyer_attends", "yes") == "yes":
+                me.birth_date, error = _birth_date(f, "a0_dob", "You", extras)
+                if error:
+                    break
                 me.answers, error = booking_setup.read_answers(f, extras["questions"]["attendee"], "a0", "You")
                 me.addon_ids = booking_setup.read_addons(f, extras["addons"]["seat"], "a0")
                 attendees.append(me)

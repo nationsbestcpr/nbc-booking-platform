@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Forgot your password{% endblock %}
+{% block content %}
+<div class="wrap">
+  <div class="auth">
+    <div class="auth-side">
+      <span class="eyebrow" style="color:#ffb3b8">Your account</span>
+      <h1>Choose a New Password</h1>
+      <ul>
+        <li>We email you a link that works once, for a week</li>
+        <li>Open it and pick a new password</li>
+        <li>You'll be signed in straight away</li>
+      </ul>
+    </div>
+    {% if sent %}
+    <div class="auth-form" role="status">
+      <h2>Check your email</h2>
+      <p>If <strong>{{ email }}</strong> has an account with us, a link to choose a new password is on its way. It can take a few minutes; check your spam folder too.</p>
+      <p class="muted small">Signed up with Google or Microsoft? Use that button on the sign-in page instead.</p>
+      <a class="pill" href="{{ url_for('account.sign_in') }}" style="align-self:flex-start">Back to sign in <span class="arrow" aria-hidden="true">→</span></a>
+    </div>
+    {% else %}
+    <form class="auth-form" method="post" novalidate>
+      {{ csrf_input() }}
+      <h2>Forgot your password?</h2>
+      <p class="muted">Enter the email you sign in with and we'll send you a link.</p>
+      <div class="field">
+        <label for="email">Email</label>
+        <input type="email" id="email" name="email" autocomplete="email" required autofocus>
+      </div>
+      <button class="pill red" type="submit" style="align-self:flex-start">Email me a link <span class="arrow" aria-hidden="true">→</span></button>
+      <p class="small"><a href="{{ url_for('account.sign_in') }}">Back to sign in</a></p>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -106,9 +106,19 @@ def class_day(public_id: str):
     signed = portal.signatures(s["id"])
     for r in students:
         r["signed"] = signed.get(r["id"])
+    # The other instructor on the class (lead or helper instructor), with their phone, and a helper released at the
+    # cutoff (0026, Build checklist e9).
+    team = db.fetch_all("""
+        SELECT a.role, a.status, a.release_reason, i.first_name, i.last_name, i.phone_e164
+          FROM assignments a JOIN instructors i ON i.id = a.instructor_id
+         WHERE a.session_id = :s AND a.role IN ('lead', 'co') AND a.id <> :me
+           AND (a.status = 'assigned' OR (a.role = 'co' AND a.release_reason = 'low_enrollment'))
+         ORDER BY a.role DESC, a.status""", s=s["id"], me=can["assignment"]["id"]) if can["teaches"] else []
+    from .. import class_changes
     return render_template("teach/class.html", s=s, can=can, students=students, marks=attendance.MARKS,
                            mine=portal.assignment_for(s), window=portal.confirm_days(),
-                           days_away=(s["local_date"] - portal.today_in(s["time_zone"])).days,
+                           days_away=(s["local_date"] - portal.today_in(s["time_zone"])).days, team=team,
+                           helper=class_changes.co_status(s["id"]),
                            tabs=areas.tabs_for(auth.current_user()))
 
 

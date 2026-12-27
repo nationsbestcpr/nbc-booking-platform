@@ -155,6 +155,9 @@
               </div>
               <p class="hint small invite-note">We'll email them an invite to make their own account, where they'll find the class, the online part and their certificate. You'll see everyone you booked on your dashboard.</p>
             </div>
+            {% if ask_birth_date %}
+            <div class="field dob-field"><label for="a{{ i }}d">Date of birth</label><input type="date" id="a{{ i }}d" name="a{{ i }}_dob" value="{{ form.get('a%d_dob' % i, '') }}" autocomplete="{{ 'bday' if i == 0 else 'off' }}" required><span class="hint">The attendee's. Instructors see if a student is under 18.</span></div>
+            {% endif %}
             {{ bf.person_extras(questions, addons, 'a%d' % i, form) }}
           </fieldset>
           {% endfor %}
@@ -164,7 +167,7 @@
             <legend class="sr-only">Bring a friend</legend>
             <label class="friend-toggle"><input type="checkbox" name="bring_friend" value="yes" {{ 'checked' if form.get('bring_friend') == 'yes' }}>
               <span><strong>Bring a friend</strong>
-                <span class="small">{% if friend.discount_cents %}Add a seat for a friend in this class. Their seat is <strong class="num">{{ friend.discount_cents|money }}</strong> off.{% else %}Add a seat for a friend in this class. It's quicker together, and they get their own certificate.{% endif %}</span></span>
+                <span class="small">{% if friend.price_cents is not none %}Add a seat for a friend in this class. Their seat is <strong class="num">{{ friend.price_cents|money }}</strong>.{% elif friend.discount_cents %}Add a seat for a friend in this class. Their seat is <strong class="num">{{ friend.discount_cents|money }}</strong> off.{% else %}Add a seat for a friend in this class. It's quicker together, and they get their own certificate.{% endif %}</span></span>
             </label>
             <div class="friend-fields">
               <div class="row-3">
@@ -172,6 +175,9 @@
                 <div class="field"><label for="a{{ seats }}l">Last name</label><input type="text" id="a{{ seats }}l" name="a{{ seats }}_last" value="{{ form.get('a%d_last' % seats, '') }}"></div>
                 <div class="field"><label for="a{{ seats }}e">Their own email</label><input type="email" id="a{{ seats }}e" name="a{{ seats }}_email" value="{{ form.get('a%d_email' % seats, '') }}"></div>
               </div>
+              {% if ask_birth_date %}
+              <div class="field dob-field"><label for="a{{ seats }}d">Friend's date of birth</label><input type="date" id="a{{ seats }}d" name="a{{ seats }}_dob" value="{{ form.get('a%d_dob' % seats, '') }}"></div>
+              {% endif %}
               <p class="hint small">We'll email your friend an invite to make their own account.</p>
               {{ bf.person_extras(questions, addons, 'a%d' % seats, form) }}
             </div>

@@ -24,7 +24,7 @@
         <input type="hidden" name="order" value="{{ parent.public_id }}">
         <div class="book-form">
           <h2>Add a seat for your friend</h2>
-          <p class="muted">Your friend joins you in this class. {% if friend.discount_cents %}Their seat is <strong class="num">{{ friend.discount_cents|money }}</strong> off. {% endif %}You pay for it now, as its own booking.</p>
+          <p class="muted">Your friend joins you in this class. {% if friend.price_cents is not none %}Their seat is <strong class="num">{{ friend.price_cents|money }}</strong>. {% elif friend.discount_cents %}Their seat is <strong class="num">{{ friend.discount_cents|money }}</strong> off. {% endif %}You pay for it now, as its own booking.</p>
           {% if testing %}<p class="notice warn" role="note"><strong>Test booking.</strong> No payment is taken on the test site.</p>{% endif %}
           {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
           {% if s.offers|length > 1 %}
@@ -47,6 +47,9 @@
             <div class="field"><label for="a0l">Last name</label><input type="text" id="a0l" name="a0_last" value="{{ form.get('a0_last', '') }}"></div>
             <div class="field"><label for="a0e">Their own email</label><input type="email" id="a0e" name="a0_email" value="{{ form.get('a0_email', '') }}"></div>
           </div>
+          {% if ask_birth_date %}
+          <div class="field dob-field"><label for="a0d">Friend's date of birth</label><input type="date" id="a0d" name="a0_dob" value="{{ form.get('a0_dob', '') }}" required></div>
+          {% endif %}
           {{ bf.person_extras(questions, addons, 'a0', form) }}
           <p class="small muted">We'll email your friend an invite to make their own account. Nothing is held yet: their seat is held for 15 minutes once you continue.</p>
           <button class="pill red" type="submit" style="align-self:flex-start">{{ 'Book (test, no payment)' if testing else 'Continue to payment' }} <span class="arrow" aria-hidden="true">→</span></button>

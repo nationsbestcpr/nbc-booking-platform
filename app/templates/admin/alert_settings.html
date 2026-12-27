@@ -1,0 +1,47 @@
+{% extends "dash/layout.html" %}
+{% block title %}Alert settings{% endblock %}
+{% block heading %}Alert <span class="accent">Settings</span>{% endblock %}
+{% block subhead %}<p>Who gets each team alert, and who is in each group. Urgent alerts also go to Microsoft Teams; emailed alerts go to every member of the group.</p>{% endblock %}
+{% block panel %}
+<form method="post" class="settings-form">
+  {{ csrf_input() }}
+  <section class="panel">
+    <h2>Alerts</h2>
+    {% if not cfg.teams_connected %}<p class="notice warn small">Teams isn't connected yet, so urgent alerts are on the desk and emailed only. Add <code>TEAMS_WEBHOOK_URL</code> to the site's Secrets to post them to a Teams channel.</p>{% endif %}
+    <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th scope="col">Alert</th><th scope="col">Goes to</th><th scope="col">Urgent (Teams)</th><th scope="col">Email the group</th></tr></thead>
+      <tbody>
+      {% for r in cfg.routes %}
+      <tr>
+        <th scope="row">{{ r.label }}</th>
+        <td><label class="sr-only" for="group_{{ r.kind }}">Group for {{ r.label }}</label>
+          <select id="group_{{ r.kind }}" name="group_{{ r.kind }}">
+            {% for g in cfg.groups if g.code != 'refund_approvers' %}<option value="{{ g.code }}" {{ 'selected' if g.code == r.group }}>{{ g.name }}</option>{% endfor %}
+          </select></td>
+        <td><input type="checkbox" name="urgent_{{ r.kind }}" aria-label="Urgent: {{ r.label }}" {{ 'checked' if r.urgent }}></td>
+        <td><input type="checkbox" name="email_{{ r.kind }}" aria-label="Email: {{ r.label }}" {{ 'checked' if r.email }}></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Groups</h2>
+    <p class="small muted">One email per line. Members must have a Superadmin or Customer service account here. Groups aren't roles: a person keeps their role.</p>
+    <div class="group-grid">
+    {% for g in cfg.groups %}
+      <div class="field">
+        <label for="members_{{ g.code }}"><strong>{{ g.name }}</strong></label>
+        <span class="hint">{{ g.description }}</span>
+        <textarea id="members_{{ g.code }}" name="members_{{ g.code }}" rows="3" placeholder="name@nationsbestcpr.com">{% for m in g.members %}{{ m.email }}
+{% endfor %}</textarea>
+      </div>
+    {% endfor %}
+    </div>
+  </section>
+  <button class="pill red" type="submit">Save settings <span class="arrow" aria-hidden="true">→</span></button>
+</form>
+{% endblock %}

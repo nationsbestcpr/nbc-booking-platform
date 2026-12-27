@@ -14,6 +14,21 @@
   <div class="stat"><strong class="num">{{ s.waitlist_count }}</strong><span>Waiting</span></div>
 </div>
 
+{% if team or helper %}
+<section class="panel" aria-labelledby="team-title">
+  <h2 id="team-title">Teaching team</h2>
+  <ul class="list small">
+    {% for t in team %}
+    <li><span><strong>{{ t.first_name }} {{ t.last_name }}</strong> · {{ t.role|teaching_role }}
+      {% if t.status == 'assigned' %}{% if t.phone_e164 %} · <a href="tel:{{ t.phone_e164 }}">{{ t.phone_e164 }}</a>{% endif %}
+      {% else %} · <span class="status bad">Released</span> not enough students at the cutoff{% endif %}</span></li>
+    {% endfor %}
+    {% if helper == 'asking' %}<li><span>NBC is looking for a helper instructor. Enrollment now: <strong class="num">{{ s.sold_seats }}</strong>.</span></li>
+    {% elif helper == 'cancelled' and not team|selectattr('status', 'ne', 'assigned')|list %}<li><span><span class="status bad">No helper instructor</span> not enough students at the cutoff; the class max is back to one instructor's.</span></li>{% endif %}
+  </ul>
+</section>
+{% endif %}
+
 {% if mine and mine.status == 'assigned' and s.status == 'scheduled' and days_away >= 0 %}
 <section class="panel" aria-labelledby="you-title">
   <h2 id="you-title">You and this class</h2>

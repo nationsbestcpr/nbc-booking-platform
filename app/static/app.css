@@ -549,3 +549,12 @@ body.class-embed main { padding: 16px 0 24px; }
 .meter > span { display: block; height: 100%; background: var(--navy); border-radius: 999px; }
 .community-card { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; background: var(--mist); border-radius: 16px; padding: 16px 20px; margin: 18px 0; }
 .community-card p { margin: 0; }
+
+/* 0026: alert settings, Red Cross name fix, class changes */
+.group-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.group-grid textarea { width: 100%; font: inherit; }
+.settings-form { display: flex; flex-direction: column; gap: 18px; }
+.name-fix { margin-top: 12px; }
+.name-fix summary { cursor: pointer; font-weight: 600; }
+.change-card { border: 1px solid var(--line, #e3e5ef); border-radius: 12px; padding: 16px; display: grid; gap: 8px; }
+.change-card .was { text-decoration: line-through; color: var(--muted, #6b6f82); }

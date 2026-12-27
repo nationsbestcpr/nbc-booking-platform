@@ -587,7 +587,10 @@ CREATE TABLE sessions (
   -- 0014: the Red Cross class number(s) (CLS), from the Red Cross class list or typed by staff
   red_cross_class_numbers   text[] NOT NULL DEFAULT '{}',
   red_cross_numbers_set_at  timestamptz,
-  red_cross_numbers_set_by_user_id bigint REFERENCES user_accounts (id)
+  red_cross_numbers_set_by_user_id bigint REFERENCES user_accounts (id),
+  -- 0026: students and instructors told the class was cancelled; a helper slot released at the cutoff
+  cancel_notified_at        timestamptz,
+  co_cancelled_at           timestamptz
 );
 CREATE INDEX sessions_search_idx ON sessions (metro_id, course_family_id, starts_at)
   WHERE status = 'scheduled' AND is_published;
@@ -1006,6 +1009,9 @@ CREATE TABLE registrations (
   -- The student's Red Cross certificate link, recorded by the Ops Hub (0024).
   certificate_url         text CHECK (certificate_url ~ '^https://'),
   certificate_recorded_at timestamptz,
+  -- The student's birth date, when asked at registration (0026; under-18 shows on the roster).
+  attendee_birth_date     date
+    CHECK (attendee_birth_date IS NULL OR attendee_birth_date BETWEEN DATE '1900-01-01' AND DATE '2100-01-01'),
   FOREIGN KEY (session_id, product_id) REFERENCES session_products (session_id, product_id),
   -- Each named attendee needs their own email, or GHL would merge them into one contact.
   UNIQUE (order_id, attendee_email),
@@ -1636,6 +1642,9 @@ CREATE TABLE assignments (
   -- 0025: reminders to confirm (from confirm_days_before out, every confirm_reminder_hours).
   confirm_reminders_sent   integer NOT NULL DEFAULT 0 CHECK (confirm_reminders_sent >= 0),
   last_confirm_reminder_at timestamptz,
+  -- 0026: when the Ops Hub unassigned the instructor (its action time), for the 24-hour pay rule.
+  unassign_reported_at          timestamptz,
+  unassign_reported_by_user_id  bigint REFERENCES user_accounts (id),
   CHECK (status NOT IN ('released', 'removed') OR released_at IS NOT NULL),
   -- An instructor cannot teach two overlapping classes.
   CONSTRAINT assignments_no_instructor_clash
@@ -2290,7 +2299,8 @@ CREATE TABLE action_tokens (
                        'waitlist_offer',      -- pay-for-your-offered-seat link
                        'rebook_choice',       -- pick-a-new-date link after a cancelled class
                        'phone_checkout',      -- CS payment link landing page
-                       'account_invite')),    -- someone booked you a seat: make your account
+                       'account_invite',      -- someone booked you a seat: make your account
+                       'class_change')),      -- 0026: accept the class that replaced yours
   token_hash         bytea NOT NULL UNIQUE,   -- only the hash is stored
   user_account_id    bigint REFERENCES user_accounts (id),
   registration_id    bigint REFERENCES registrations (id),
@@ -3325,9 +3335,12 @@ CREATE TRIGGER registration_transfers_rules BEFORE INSERT ON registration_transf
 CREATE TABLE team_alerts (
   id                  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   public_id           uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
-  kind                text NOT NULL CHECK (kind IN ('instructor_unconfirmed', 'instructor_cant_teach',
-                                                    'paid_without_seat', 'certificate_late', 'waitlist_skipped')),
-  desk                text NOT NULL CHECK (desk IN ('vendor_relations', 'customer_service', 'va_manager')),
+  kind                text NOT NULL CONSTRAINT team_alerts_kind_check CHECK (kind IN (
+                        'instructor_unconfirmed', 'instructor_cant_teach', 'paid_without_seat', 'certificate_late',
+                        'waitlist_skipped', 'roster_missing', 'instructor_drop_after_hours',
+                        'class_cancelled_location', 'co_instructor_released')),       -- 0026: the last four
+  desk                text NOT NULL CONSTRAINT team_alerts_desk_check CHECK (desk IN (
+                        'vendor_relations', 'customer_service', 'va_manager', 'class_processing')),
   title               text NOT NULL CHECK (length(trim(title)) > 0),
   detail              text,
   metro_id            bigint REFERENCES metros (id),
@@ -3408,6 +3421,141 @@ CREATE TABLE enrollware_history_seats (
 CREATE INDEX enrollware_history_seats_email_idx ON enrollware_history_seats (email);
 CREATE INDEX enrollware_history_seats_class_idx ON enrollware_history_seats (class_id);
 COMMENT ON TABLE enrollware_history_seats IS '[COPY] A student''s registration as Enrollware had it (0025), with its Enrollware status. The customer history the Ops Hub shows; never a seat here.';
+
+
+-- =============================================================================
+-- 0026. STAFF GROUPS, ALERT ROUTING, CLASS CHANGES, HELPER-INSTRUCTOR TIMING
+-- =============================================================================
+-- Staff groups.
+CREATE TABLE staff_groups (
+  code         text PRIMARY KEY CHECK (code ~ '^[a-z_]+$'),
+  name         text NOT NULL CHECK (length(trim(name)) > 0),
+  description  text,
+  sort_order   integer NOT NULL DEFAULT 0
+);
+COMMENT ON TABLE staff_groups IS '[REF] Groups of staff that alerts go to and refund approvers (0026). Not roles: a member keeps their one role.';
+
+CREATE TABLE staff_group_members (
+  group_code        text NOT NULL REFERENCES staff_groups (code),
+  user_account_id   bigint NOT NULL REFERENCES user_accounts (id),
+  added_by_user_id  bigint REFERENCES user_accounts (id),
+  added_at          timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (group_code, user_account_id)
+);
+COMMENT ON TABLE staff_group_members IS '[OWNED] Who is in each staff group (0026), set from the Ops Hub''s settings page.';
+
+-- Which group gets each kind of alert, and how.
+CREATE TABLE alert_routes (
+  kind                text PRIMARY KEY,
+  group_code          text NOT NULL REFERENCES staff_groups (code),
+  urgent              boolean NOT NULL DEFAULT false,     -- also posted to Microsoft Teams
+  email               boolean NOT NULL DEFAULT true,      -- each member emailed (through GHL)
+  updated_by_user_id  bigint REFERENCES user_accounts (id),
+  updated_at          timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE alert_routes IS '[OWNED] Who gets each kind of team alert, and whether it is urgent (Teams) or emailed (0026).';
+
+
+-- While Refund approvers has members, only they approve a refund that needs approval.
+CREATE FUNCTION trg_refund_approver_group() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.approved_by_user_id IS NOT NULL
+     AND EXISTS (SELECT 1 FROM staff_group_members WHERE group_code = 'refund_approvers')
+     AND NOT EXISTS (SELECT 1 FROM staff_group_members
+                      WHERE group_code = 'refund_approvers' AND user_account_id = NEW.approved_by_user_id) THEN
+    RAISE EXCEPTION 'user % is not a refund approver', NEW.approved_by_user_id
+      USING ERRCODE = 'insufficient_privilege', HINT = 'nbc_refund_approver';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER refunds_approver_group BEFORE INSERT OR UPDATE OF approved_by_user_id ON refunds
+  FOR EACH ROW WHEN (NEW.requires_manager_approval)
+  EXECUTE FUNCTION trg_refund_approver_group();
+
+-- A helper instructor is never added inside co_instructor_no_add_hours of class (an Airtable sync is left alone),
+-- and one secured opens the class up to the room's maximum.
+CREATE FUNCTION trg_co_instructor_timing() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  v_starts timestamptz;
+  v_hours  integer;
+BEGIN
+  IF NEW.source = 'airtable' THEN
+    RETURN NEW;
+  END IF;
+  SELECT starts_at INTO v_starts FROM sessions WHERE id = NEW.session_id;
+  SELECT coalesce((value #>> '{}')::integer, 24) INTO v_hours FROM app_settings WHERE key = 'co_instructor_no_add_hours';
+  IF v_starts < now() + make_interval(hours => coalesce(v_hours, 24)) THEN
+    RAISE EXCEPTION 'No helper instructor can be added within % hours of class.', coalesce(v_hours, 24)
+      USING ERRCODE = 'check_violation', HINT = 'nbc_co_too_late';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER assignments_co_timing BEFORE INSERT ON assignments
+  FOR EACH ROW WHEN (NEW.role = 'co' AND NEW.status = 'assigned')
+  EXECUTE FUNCTION trg_co_instructor_timing();
+
+CREATE FUNCTION trg_co_instructor_opens_room() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE sessions SET capacity = room_max_student_count, capacity_basis = 'co_instructor', co_cancelled_at = NULL
+   WHERE id = NEW.session_id AND location_type = 'co_instructor' AND status = 'scheduled'
+     AND (capacity_basis <> 'co_instructor' OR capacity < room_max_student_count);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER assignments_co_opens_room AFTER INSERT OR UPDATE OF status ON assignments
+  FOR EACH ROW WHEN (NEW.role = 'co' AND NEW.status = 'assigned')
+  EXECUTE FUNCTION trg_co_instructor_opens_room();
+
+-- A helper instructor leaving (released, removed) takes the extra seats away again, never below the seats taken.
+CREATE FUNCTION trg_co_instructor_leaves() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM assignments WHERE session_id = NEW.session_id AND role = 'co' AND status = 'assigned') THEN
+    RETURN NULL;
+  END IF;
+  UPDATE sessions s
+     SET capacity = LEAST(s.room_max_student_count,
+                          GREATEST(s.one_instructor_max, a.sold_seats + a.held_seats + a.external_seats)),
+         capacity_basis = CASE WHEN GREATEST(s.one_instructor_max, a.sold_seats + a.held_seats + a.external_seats)
+                                    <= s.one_instructor_max THEN 'one_instructor' ELSE s.capacity_basis END
+    FROM session_availability a
+   WHERE s.id = NEW.session_id AND a.session_id = s.id AND s.capacity_basis = 'co_instructor' AND s.status = 'scheduled';
+  RETURN NULL;
+END $$;
+CREATE TRIGGER assignments_co_leaves AFTER UPDATE OF status ON assignments
+  FOR EACH ROW WHEN (NEW.role = 'co' AND OLD.status = 'assigned' AND NEW.status <> 'assigned')
+  EXECUTE FUNCTION trg_co_instructor_leaves();
+
+-- Class changes: a class replaced by another (date, time or place), and each student's answer.
+CREATE TABLE class_changes (
+  id                  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  public_id           uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+  from_session_id     bigint NOT NULL REFERENCES sessions (id),
+  to_session_id       bigint NOT NULL REFERENCES sessions (id),
+  what_changed        text NOT NULL CHECK (what_changed IN ('date', 'time', 'location', 'several')),
+  note                text,
+  created_by_user_id  bigint REFERENCES user_accounts (id),
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  CHECK (from_session_id <> to_session_id),
+  UNIQUE (from_session_id, to_session_id)
+);
+COMMENT ON TABLE class_changes IS '[OWNED] A class replaced by another (new date, time or place), with the Airtable records of both through their sessions (0026).';
+
+CREATE TABLE class_change_seats (
+  id                bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  class_change_id   bigint NOT NULL REFERENCES class_changes (id),
+  registration_id   bigint NOT NULL REFERENCES registrations (id),
+  status            text NOT NULL DEFAULT 'waiting'
+                      CHECK (status IN ('waiting', 'accepted', 'declined', 'moved_by_staff', 'closed')),
+  responded_at      timestamptz,
+  transfer_id       bigint REFERENCES registration_transfers (id),
+  created_at        timestamptz NOT NULL DEFAULT now(),
+  updated_at        timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (class_change_id, registration_id),
+  CHECK (status <> 'accepted' OR transfer_id IS NOT NULL)
+);
+CREATE INDEX class_change_seats_registration_idx ON class_change_seats (registration_id);
+COMMENT ON TABLE class_change_seats IS '[OWNED] Each student''s answer to a class change: waiting, accepted (moved), declined, or moved by staff (0026).';
+
+
 
 
 -- =============================================================================

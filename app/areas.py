@@ -63,6 +63,7 @@ AREAS: dict[str, tuple[str, str, list[tuple[str, list[Item]]]]] = {
         ]),
         ("Oversight", [
             ("admin.alerts_page", "Team alerts", ("alerts.view",)),
+            ("admin.alert_settings_page", "Alert settings", ("alerts.settings",)),
             ("admin.reports_page", "Reports", ("reports.view",)),
         ]),
         _RECRUITING,

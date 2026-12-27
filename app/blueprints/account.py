@@ -149,6 +149,58 @@ def welcome(token: str):
     return render_template("account/welcome.html", found=found, errors=errors), (400 if errors else 200)
 
 
+@bp.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    """Ask for a "choose a new password" link. The same answer whether or not the email has an account, and at most
+    one link every 10 minutes; GHL emails it (app/desk_actions.py)."""
+    from .. import desk_actions
+    sent, email = False, ""
+    if request.method == "POST":
+        email = request.form.get("email", "").strip()[:254]
+        desk_actions.password_reset(email, by_staff=False)
+        sent = True
+    return render_template("account/forgot.html", sent=sent, email=email)
+
+
+@bp.route("/reset/<token>", methods=["GET", "POST"])
+def reset_password(token: str):
+    """Choose a new password from the emailed link (one use, for a week)."""
+    from .. import password_setup
+    found = password_setup.lookup(token)
+    if found is None:
+        return render_template("account/reset.html", found=None, errors={}), 404
+    errors: dict[str, str] = {}
+    if request.method == "POST":
+        try:
+            password_setup.set_password(found, request.form.get("password", ""),
+                                        request.form.get("confirm_password", ""))
+        except password_setup.SetupError as exc:
+            errors[exc.field] = exc.message
+        else:
+            auth._start_session(found["user_id"])
+            flash("Your new password is saved. You're signed in.", "ok")
+            return redirect(auth.landing())
+    return render_template("account/reset.html", found=found, errors=errors), (400 if errors else 200)
+
+
+@bp.route("/change/<token>", methods=["GET", "POST"])
+def class_change(token: str):
+    """A student's class was replaced by another: accept the new one, or keep the original (app/class_changes.py)."""
+    from .. import class_changes
+    found = class_changes.lookup(token)
+    if found is None:
+        return render_template("account/class_change.html", found=None, done=None, error=None), 404
+    done, error = None, None
+    if request.method == "POST":
+        try:
+            done = class_changes.answer(token, accept=request.form.get("choice") == "accept")
+        except class_changes.ChangeError as exc:
+            error = str(exc)
+        found = class_changes.lookup(token) or found
+    return render_template("account/class_change.html", found=found, done=done, error=error,
+                           what=class_changes.WHAT), (400 if error else 200)
+
+
 @bp.post("/sign-out")
 def sign_out():
     auth.sign_out()

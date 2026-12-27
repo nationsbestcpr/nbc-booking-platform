@@ -312,7 +312,9 @@ def log():
 # would point a test app at live behaviour (or the reverse).
 LOCKED_SETTINGS = {"environment", "airtable_writeback_enabled"}
 # Settings that may be left empty (a decision not made yet).
-NULLABLE_SETTINGS = {"large_refund_threshold_cents", "bring_a_friend_discount_cents"}
+NULLABLE_SETTINGS = {"large_refund_threshold_cents", "bring_a_friend_discount_cents", "bring_a_friend_price_cents"}
+# Web addresses edited here (https only; empty switches the feature off) (0026).
+URL_SETTINGS = {"google_review_url", "class_survey_url"}
 # Settings edited as a list of names -> ids (JSON object of text), with the names allowed: the
 # names the GHL code itself uses, so a new field or tag can't be missing here.
 from ..integrations.ghl import CONTACT_FIELD_KEYS, DEFAULT_TAGS, FIELD_KEYS  # noqa: E402
@@ -330,6 +332,8 @@ def _setting_kind(key: str, value) -> str:
     """'money' (whole cents, edited in dollars), 'number', 'yesno' or 'fixed' (read-only here)."""
     if key in LOCKED_SETTINGS:
         return "fixed"
+    if key in URL_SETTINGS:
+        return "url"
     if key in ID_MAP_SETTINGS:
         return "idmap"
     if isinstance(value, bool):
@@ -363,6 +367,11 @@ def settings():
             except ValueError:
                 flash("Use the form {\"name\": \"id\", ...} with these names: "
                       + ", ".join(sorted(ID_MAP_SETTINGS[key])) + ". Nothing was changed.", "error")
+                return redirect(url_for("admin.settings") + f"#s-{key}")
+        elif kind == "url":
+            new = request.form.get("value", "").strip()[:500]
+            if new and not re.fullmatch(r"https://[^\s]+", new):
+                flash("Use a full web address starting with https://, or leave it empty. Nothing was changed.", "error")
                 return redirect(url_for("admin.settings") + f"#s-{key}")
         elif kind == "yesno":
             new = raw == "yes"

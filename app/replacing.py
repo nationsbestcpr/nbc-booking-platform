@@ -336,6 +336,55 @@ def disputes(uid: int, status: str, lim: int, after: int) -> list[dict]:
     """, uid=uid, status=status, after=after, lim=lim)
 
 
+def dispute_evidence(uid: int, dispute_id: int) -> dict | None:
+    """Everything for one dispute's evidence in one answer (Build checklist e25): the dispute, the order and its
+    payments and refunds (the receipt), the terms the buyer agreed to (version, when, from which IP and browser),
+    and for each seat the class, attendance, completion, certificate and roster signature (when, the name signed,
+    the device's IP). Celine's extra items get added here as her list arrives. None when not found or not allowed."""
+    d = db.fetch_one("""
+        SELECT d.id, d.stripe_dispute_id, d.status, d.reason, d.amount_cents, d.evidence_due_by, d.opened_at,
+               d.closed_at, d.stripe_charge_id, d.livemode, d.order_id AS order_pk
+          FROM payment_disputes d WHERE d.id = :d""", d=dispute_id)
+    if d is None or d["order_pk"] is None:
+        return None
+    metro = db.fetch_value("""SELECT s.metro_id FROM registrations r JOIN sessions s ON s.id = r.session_id
+                               WHERE r.order_id = :o ORDER BY r.id LIMIT 1""", o=d["order_pk"])
+    if metro is not None and not db.fetch_value("SELECT user_has_permission(:u, 'payment.view', :m)", u=uid, m=metro):
+        return None
+    order = db.fetch_one("""
+        SELECT o.public_id, o.channel, o.status, o.buyer_first_name, o.buyer_last_name, o.buyer_email,
+               o.buyer_phone_e164, o.subtotal_cents, o.discount_cents, o.tax_cents, o.total_cents,
+               o.amount_paid_cents, o.amount_refunded_cents, o.created_at, o.paid_at, o.client_ip::text AS client_ip,
+               o.client_user_agent, o.promotion_code,
+               pv.kind AS terms_kind, pv.version AS terms_version, pv.title AS terms_title
+          FROM orders o LEFT JOIN policy_versions pv ON pv.id = o.terms_version_id
+         WHERE o.id = :o""", o=d["order_pk"])
+    payments = db.fetch_all("""SELECT method, status, amount_cents, received_at, stripe_payment_intent_id,
+                                      stripe_charge_id FROM payments WHERE order_id = :o ORDER BY id""", o=d["order_pk"])
+    refunds = db.fetch_all("""SELECT amount_cents, reason, status, created_at, processed_at FROM refunds
+                               WHERE order_id = :o ORDER BY id""", o=d["order_pk"])
+    seats = db.fetch_all("""
+        SELECT r.public_id AS booking_id, r.attendee_first_name AS first_name, r.attendee_last_name AS last_name,
+               r.attendee_email AS email, r.status, r.unit_price_cents, r.amount_paid_cents, r.checked_in_at,
+               r.completed_at, r.certificate_url, r.certificate_recorded_at,
+               s.public_id AS class_id, s.starts_at, s.ends_at, s.time_zone, s.status AS class_status,
+               cf.name AS course, si.name AS location, si.address_line1, si.city, si.state_code, si.postal_code,
+               (SELECT concat_ws(' ', i.first_name, i.last_name) FROM assignments a JOIN instructors i
+                  ON i.id = a.instructor_id WHERE a.session_id = s.id AND a.role = 'lead'
+                 ORDER BY (a.status = 'assigned') DESC, a.id DESC LIMIT 1) AS instructor,
+               rs.signed_at, rs.signed_name, rs.ip::text AS signed_from_ip,
+               (SELECT json_agg(json_build_object('from_class', fs.public_id, 'to_class', ts.public_id,
+                                                  'when', t.created_at, 'reason', t.reason) ORDER BY t.id)
+                  FROM registration_transfers t JOIN sessions fs ON fs.id = t.from_session_id
+                  JOIN sessions ts ON ts.id = t.to_session_id WHERE t.registration_id = r.id) AS moves
+          FROM registrations r JOIN sessions s ON s.id = r.session_id
+          JOIN course_families cf ON cf.id = s.course_family_id JOIN sites si ON si.id = s.site_id
+          LEFT JOIN roster_signatures rs ON rs.registration_id = r.id
+         WHERE r.order_id = :o ORDER BY r.id""", o=d["order_pk"])
+    d.pop("order_pk")
+    return {"dispute": d, "order": order, "payments": payments, "refunds": refunds, "seats": seats}
+
+
 # --- Extra pay for instructors -------------------------------------------------------------------------------
 
 PAY_KINDS = ("extra_pay", "travel", "helper", "correction", "other")

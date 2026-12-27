@@ -96,8 +96,27 @@ def booking(public_id: str):
         abort(404)
     seat["mine"] = (seat["attendee_email"] or "").lower() == user.email.lower()
     can_change = seat["status"] in ("confirmed", "displaced") and seat["class_status"] in ("scheduled", "cancelled")
+    support = db.fetch_value("SELECT value FROM app_settings WHERE key = 'red_cross_support'") or {}
     return render_template("me/booking.html", r=seat, tabs=areas.tabs_for(user), can_change=can_change,
-                           certificate=selfservice.certificate_state(seat))
+                           certificate=selfservice.certificate_state(seat), red_cross=support)
+
+
+@bp.post("/my/bookings/<public_id>/resend")
+@auth.login_required
+def resend_confirmation(public_id: str):
+    """Email me this booking's confirmation again (GHL sends it)."""
+    from .. import desk_actions
+    user = auth.current_user()
+    seat = classes.seat(user.id, user.email, user.email_verified, public_id)
+    if seat is None:
+        abort(404)
+    try:
+        desk_actions.resend_confirmation(seat["id"])
+    except desk_actions.ActionError as exc:
+        flash(str(exc), "error")
+    else:
+        flash(f"We're sending the confirmation again to {seat['attendee_email']}. It can take a few minutes.", "ok")
+    return redirect(url_for("me.booking", public_id=public_id))
 
 
 def _paid_by(seat: dict, user) -> bool:

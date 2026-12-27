@@ -165,6 +165,11 @@ def _metro(slug: str) -> dict | None:
                              WHERE m.slug = :s AND {_CITY_OPEN}""", s=slug)
 
 
+def _setting_int(key: str, default: int) -> int:
+    v = db.fetch_value("SELECT value FROM app_settings WHERE key = :k", k=key)
+    return int(v) if isinstance(v, (int, float)) else default
+
+
 def _redirect_or_404():
     """Old addresses kept working (url_redirects), else not found."""
     path = request.path if request.path.endswith("/") else request.path + "/"
@@ -294,7 +299,7 @@ def class_page(metro: str, course: str, slug: str):
                s.ends_at < now() AS finished,
                m.id AS metro_id, m.slug AS metro_slug, m.name AS city_name, m.state_code,
                cf.id AS course_family_id, cf.slug AS course_slug, cf.name AS course_name, cf.image_url AS course_image,
-               si.slug AS site_slug, si.name AS site_name, si.address_line1, si.address_line2, si.city,
+               si.id AS site_id, si.slug AS site_slug, si.name AS site_name, si.address_line1, si.address_line2, si.city,
                si.state_code AS site_state, si.postal_code, si.parking_notes_public, si.directions_public,
                si.image_url AS site_image, a.seats_left, a.seat_limit
           FROM sessions s
@@ -317,6 +322,19 @@ def class_page(metro: str, course: str, slug: str):
                and (c["sales_close_at"] is None or c["sales_close_at"] > datetime.now(timezone.utc)))
     next_dates = _classes("m.id = :m AND cf.id = :c AND s.id <> :s", limit=4, m=c["metro_id"],
                           c=c["course_family_id"], s=c["id"])
+    if c["status"] == "cancelled":
+        # Visitors still arriving from a Red Cross listing: classes of this course near this one first (the same
+        # picker students get: within self_transfer_miles over the next self_transfer_days), then the city's.
+        near = _classes("""cf.id = :c AND s.id <> :s AND s.starts_at < now() + make_interval(days => :days)
+                           AND si.latitude IS NOT NULL AND EXISTS (
+                               SELECT 1 FROM sites o WHERE o.id = :site AND o.latitude IS NOT NULL
+                                  AND 3958.8 * 2 * asin(sqrt(power(sin(radians((si.latitude - o.latitude) / 2)), 2)
+                                      + cos(radians(o.latitude)) * cos(radians(si.latitude))
+                                      * power(sin(radians((si.longitude - o.longitude) / 2)), 2))) <= :miles)""",
+                        limit=6, c=c["course_family_id"], s=c["id"], site=c["site_id"],
+                        days=_setting_int("self_transfer_days", 14), miles=_setting_int("self_transfer_miles", 15))
+        seen = {n["id"] for n in near}
+        next_dates = near + [n for n in next_dates if n["id"] not in seen][:max(0, 6 - len(near))]
     page = class_path(c)
     status = ("https://schema.org/EventCancelled" if c["status"] == "cancelled"
               else "https://schema.org/EventRescheduled" if c["previous_starts_at"]

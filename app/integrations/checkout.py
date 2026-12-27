@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Any
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -57,6 +58,7 @@ class Person:
     is_friend: bool = False                                  # a "Bring a friend" seat
     answers: dict[int, str] = field(default_factory=dict)   # booking question id -> answer
     addon_ids: list[int] = field(default_factory=list)      # per-seat add-ons for this person
+    birth_date: Any = None                                   # a date, when asked at registration (0026)
 
 
 def _setting(conn: Connection, key: str, default: int) -> int:
@@ -241,12 +243,13 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
                 reg_id = conn.execute(text("""
                     INSERT INTO registrations (order_id, seat_hold_id, session_id, product_id, attendee_first_name,
                                                attendee_last_name, attendee_email, attendee_phone_e164, unit_price_cents,
-                                               discount_cents, amount_paid_cents, is_bring_a_friend)
-                    VALUES (:o, :h, :s, :p, :fn, :ln, :em, :ph, :price, :disc, 0, :friend)
+                                               discount_cents, amount_paid_cents, is_bring_a_friend, attendee_birth_date)
+                    VALUES (:o, :h, :s, :p, :fn, :ln, :em, :ph, :price, :disc, 0, :friend, :dob)
                     RETURNING id
                 """), {"o": order["id"], "h": hold["id"], "s": s["id"], "p": product_id, "fn": a.first_name,
                        "ln": a.last_name, "em": a.email, "ph": a.phone_e164, "price": price,
-                       "disc": price - friend_price if a.is_friend else 0, "friend": a.is_friend}).scalar_one()
+                       "disc": price - friend_price if a.is_friend else 0, "friend": a.is_friend,
+                       "dob": a.birth_date}).scalar_one()
                 for aid in a.addon_ids:
                     _add_addon(conn, order["id"], seat_addons[aid], reg_id)
                 for qid, answer in a.answers.items():

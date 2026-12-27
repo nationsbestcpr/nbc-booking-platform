@@ -127,6 +127,13 @@ def _cant_teach_alert(conn, request_id: int) -> None:
                        detail=f"{class_date(r['starts_at'], r['time_zone'])} · {r['site_name']}. Reason: "
                               f"{(r['reason'] or '')[:500]}",
                        metro_id=r["metro_id"], session_id=r["session_id"])
+    from datetime import datetime, timezone
+    if alerts.after_hours(datetime.now(timezone.utc), r["time_zone"]):
+        alerts.raise_alert(conn, "instructor_drop_after_hours", f"instructor_drop_after_hours:{request_id}",
+                           f"After hours: {r['who']} dropped {r['course_name']}",
+                           detail=f"{class_date(r['starts_at'], r['time_zone'])} · {r['site_name']}. Sent outside "
+                                  f"business hours. Reason: {(r['reason'] or '')[:500]}",
+                           metro_id=r["metro_id"], session_id=r["session_id"])
 
 
 def withdraw(request_id: int) -> None:

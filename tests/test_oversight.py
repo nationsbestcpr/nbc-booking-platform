@@ -74,7 +74,7 @@ def test_customer_service_sees_alerts_and_marks_them_handled(app, client, sign_i
         assert alerts.raise_alert(conn, "certificate_late", key, "Again") is None          # raised once
     sign_in("manager@example.test")                                                    # customer service
     assert "Team alerts" in text_of(client.get("/console"))                              # in their sidebar
-    page = text_of(client.get("/admin/alerts?desk=customer_service"))
+    page = text_of(client.get("/admin/alerts?desk=class_processing"))            # 0026: Class processing gets it
     assert "No certificate link for Test Person" in page and "Handled" in page
     aid = alert(q, key)["id"]
     res = post(client, "/admin/alerts", f"/admin/alerts/{aid}/handled", {"note": "Emailed Red Cross"})

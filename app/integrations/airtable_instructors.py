@@ -503,7 +503,10 @@ def _sync_assignments(rows: dict[int, dict], run_id: int, stats: dict) -> None:
                                    {"s": sid}).mappings().all()
             for a in current:
                 if a["instructor_id"] != row["lead"]:
-                    conn.execute(text("""UPDATE assignments SET status = 'removed', released_at = now(), released_by = 'ops',
+                    # When the Ops Hub reported the unassign first, its action time counts (0026: 24-hour pay rule).
+                    conn.execute(text("""UPDATE assignments SET status = 'removed',
+                                                released_at = LEAST(coalesce(unassign_reported_at, now()), now()),
+                                                released_by = 'ops',
                                                 release_reason = 'The lead instructor changed in Airtable.'
                                           WHERE id = :id"""), {"id": a["id"]})
                     removed += 1

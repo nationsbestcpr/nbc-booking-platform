@@ -51,6 +51,7 @@
       <dt>Seat limit</dt><dd class="num">{{ c.capacity }}{% if c.override_seats %} + {{ c.override_seats }} added by a manager{% endif %} · room holds {{ c.room_max_student_count }}</dd>
       <dt>Address</dt><dd>{{ c.address_line1 }}{% if c.address_line2 %}, {{ c.address_line2 }}{% endif %}, {{ c.site_city }}, {{ c.state_code }} {{ c.postal_code }}</dd>
       <dt>Parking</dt><dd>{{ c.parking_notes_public or '—' }}</dd>
+      <dt>Red Cross class number</dt><dd class="num">{{ c.red_cross_class_numbers|join(', ') if c.red_cross_class_numbers else 'Not recorded yet' }} <span class="small muted">(staff only)</span></dd>
       <dt>From the schedule</dt><dd class="num">{{ c.source_synced_at|office_time }}</dd>
     </dl>
     {% if private %}

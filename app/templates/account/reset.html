@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Choose a new password' if found else 'Link expired' }}{% endblock %}
+{% macro field_error(name) %}{% if errors[name] %}<span class="error" id="{{ name }}-error">{{ errors[name] }}</span>{% endif %}{% endmacro %}
+{% macro invalid(name) %}{% if errors[name] %}aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}{% endmacro %}
+{% block content %}
+<div class="wrap">
+  {% if not found %}
+  <section class="panel book-result">
+    <span class="eyebrow">Your account</span>
+    <h1 class="title">This Link Has <span class="accent">Expired</span></h1>
+    <p>Password links work once, for a week, and a newer link replaces an older one.</p>
+    <a class="pill" href="{{ url_for('account.forgot_password') }}" style="align-self:flex-start">Send me a new link <span class="arrow" aria-hidden="true">→</span></a>
+  </section>
+  {% else %}
+  <div class="auth">
+    <div class="auth-side">
+      <span class="eyebrow" style="color:#ffb3b8">Your account</span>
+      <h1>Choose a New Password</h1>
+      <p style="color:#d9d9ee">For {{ found.email }}.</p>
+    </div>
+    <div class="auth-form">
+      <h2>New password</h2>
+      {% if errors %}<p class="alert" role="alert">Check the highlighted fields.</p>{% endif %}
+      <form method="post" novalidate class="book-form">
+        {{ csrf_input() }}
+        <div class="field"><label for="password">New password</label>
+          <input type="password" id="password" name="password" autocomplete="new-password" required {{ invalid('password') }}>{{ field_error('password') }}</div>
+        <div class="field"><label for="confirm_password">Type it again</label>
+          <input type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" required {{ invalid('confirm_password') }}>{{ field_error('confirm_password') }}</div>
+        <button class="pill red" type="submit">Save and sign in <span class="arrow" aria-hidden="true">→</span></button>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

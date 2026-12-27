@@ -2,6 +2,7 @@
 
     GET  /admin/alerts                         Team alerts, by desk           alerts.view
     POST /admin/alerts/<id>/handled            Mark one handled               alerts.view
+    GET/POST /admin/alert-settings             Who gets each alert; groups    alerts.settings (0026)
     GET  /admin/reports                        Manager reports (?export=…)    reports.view
     GET  /admin/enrollware-history             History: totals, loads, lookup system.cutover or history.view
     POST /admin/enrollware-history/map         Load a course or location map  system.cutover
@@ -53,6 +54,31 @@ def alerts_page_handled(alert_id: int):
         flash(str(exc), "error")
     return redirect(url_for("admin.alerts_page", status=request.form.get("status", "open"),
                             desk=request.form.get("desk", "")))
+
+
+@bp.route("/alert-settings", methods=["GET", "POST"])
+@auth.permission_required("alerts.settings")
+def alert_settings_page():
+    """Who gets each kind of alert and who is in each staff group (the Ops Hub's settings page does the same through
+    the API)."""
+    user = auth.current_user()
+    if request.method == "POST":
+        f = request.form
+        routes = [{"kind": k, "group": f.get(f"group_{k}", ""), "urgent": f.get(f"urgent_{k}") == "on",
+                   "email": f.get(f"email_{k}") == "on"} for k in alerts.KINDS if f.get(f"group_{k}")]
+        groups = {}
+        for g in db.fetch_all("SELECT code FROM staff_groups"):
+            raw = f.get(f"members_{g['code']}")
+            if raw is not None:
+                groups[g["code"]] = [e.strip() for e in raw.replace(",", "\n").splitlines() if e.strip()]
+        try:
+            alerts.save_settings(routes=routes, groups=groups)
+            flash("Saved. New alerts follow these settings.", "ok")
+        except alerts.AlertError as exc:
+            flash(str(exc), "error")
+        return redirect(url_for("admin.alert_settings_page"))
+    return render_template("admin/alert_settings.html", cfg=alerts.settings(), kinds=alerts.KINDS,
+                           tabs=areas.tabs_for(user))
 
 
 # --- Reports ----------------------------------------------------------------------------------------------------
