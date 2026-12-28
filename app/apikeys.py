@@ -69,6 +69,25 @@ def create(name: str, permissions: list[str], expires_at: datetime | None = None
     return key_id, f"nbc_{prefix}_{secret}"
 
 
+def add_permissions(key_id: int, permissions: list[str]) -> tuple[str, list[str]]:
+    """Let a working key do more: adds the permissions it doesn't have yet (never takes any away). Returns
+    (its name, what was added). The secret is unchanged, so the tool using it keeps working."""
+    valid = {p["code"] for p in db.fetch_all("SELECT code FROM permissions")}
+    wanted = sorted(set(permissions) & valid)
+    with db.transaction() as conn:
+        row = conn.execute(text("SELECT name FROM api_keys WHERE id = :k AND revoked_at IS NULL FOR NO KEY UPDATE"),
+                           {"k": key_id}).mappings().first()
+        if row is None:
+            raise ApiKeyError("That key is switched off.")
+        added = list(conn.execute(text("""
+            INSERT INTO api_key_permissions (api_key_id, permission_code) SELECT :k, unnest(CAST(:perms AS text[]))
+            ON CONFLICT DO NOTHING RETURNING permission_code
+        """), {"k": key_id, "perms": wanted}).scalars())
+        if added:
+            audit.record(conn, "api_key.permissions_added", "api_key", key_id, after={"added": sorted(added)})
+    return row["name"], sorted(added)
+
+
 def revoke(key_id: int) -> str:
     """Switch a key off at once. Returns its name."""
     with db.transaction() as conn:

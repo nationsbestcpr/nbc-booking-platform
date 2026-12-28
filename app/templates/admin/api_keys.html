@@ -23,6 +23,9 @@
         <td class="small"><span class="num">{{ k.created_at|office_time }}</span><br><span class="muted">{{ k.created_by }}</span></td>
         <td class="small num">{{ k.last_used_at|office_time if k.last_used_at else 'Never' }}</td>
         <td>{% if k.revoked_at %}<span class="status off">Switched off</span><br><span class="muted small">{{ k.revoked_by }}</span>{% else %}
+          {% set missing = desk_permissions|reject('in', k.permissions)|list %}
+          {% if missing %}<form class="inline" method="post" action="{{ url_for('admin.api_keys_update', key_id=k.id) }}">{{ csrf_input() }}
+            <button class="btn-small" type="submit" title="Adds: {{ missing|join(', ') }}">Bring up to date ({{ missing|length }})</button></form>{% endif %}
           <form class="inline" method="post" action="{{ url_for('admin.api_keys_revoke', key_id=k.id) }}"
                 onsubmit="return confirm('Switch off {{ k.name }}? Calls with this key are refused at once.');">{{ csrf_input() }}
             <button class="btn-small danger" type="submit">Switch off</button></form>{% endif %}</td></tr>

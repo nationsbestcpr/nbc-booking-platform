@@ -37,7 +37,7 @@ def _page(new_key: str | None = None, error: str | None = None, form: dict | Non
     used = {p for e in api.access_list() for p in e["permissions"]}
     ticked = set(form.getlist("permissions")) if form else set(DESK_PERMISSIONS)
     return render_template("admin/api_keys.html", keys=apikeys.listing(), by_area=by_area, ticked=ticked, used=used,
-                           access=api.access_list(), new_key=new_key, error=error,
+                           access=api.access_list(), new_key=new_key, desk_permissions=DESK_PERMISSIONS, error=error,
                            name=(form.get("name", "") if form else "NBC Ops Hub"),
                            tabs=areas.tabs_for(auth.current_user())), code
 
@@ -52,6 +52,20 @@ def api_keys():
     except apikeys.ApiKeyError as exc:
         return _page(error=str(exc), form=request.form, code=400)
     return _page(new_key=raw)          # shown once, on this page only (never in a flash message or cookie)
+
+
+@bp.post("/api-keys/<int:key_id>/update")
+@auth.permission_required("api_key.manage")
+def api_keys_update(key_id: int):
+    """Give a working key what the Ops Hub's desks need now (new desks bring new permissions); the key itself
+    stays the same, so nothing changes in the Hub's Secrets."""
+    try:
+        name, added = apikeys.add_permissions(key_id, DESK_PERMISSIONS)
+        flash(f"“{name}” may now also: {', '.join(added)}." if added else f"“{name}” already has everything the "
+              "desks need.", "ok")
+    except apikeys.ApiKeyError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("admin.api_keys"))
 
 
 @bp.post("/api-keys/<int:key_id>/revoke")

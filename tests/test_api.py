@@ -97,6 +97,22 @@ def test_a_key_never_does_more_than_it_was_given(client, sign_in, api, run, q):
     assert res.status_code == 403 and "refund.issue" in res.json["error"]["message"]
 
 
+def test_a_working_key_is_brought_up_to_date_without_changing_it(client, sign_in, api, q):
+    key = make_key(client, sign_in, "Older hub", ["student.view", "class.view"])
+    kid = q("SELECT id FROM api_keys WHERE prefix = :p", p=key.split("_")[1])[0]["id"]
+    sign_in("admin@example.test")
+    assert "Bring up to date" in text_of(client.get("/admin/api-keys"))
+    res = client.post(f"/admin/api-keys/{kid}/update", data={"csrf_token": csrf_from(client, "/admin/api-keys")},
+                      follow_redirects=True)
+    assert "corporate.manage" in text_of(res)
+    with client.session_transaction() as sess:
+        sess.clear()
+    me = api("GET", "/me", key, who="admin@example.test").json["data"]          # the same key keeps working
+    assert {"corporate.manage", "student.view", "refund.issue"} <= set(me["key"]["permissions"])
+    log = q("SELECT action FROM audit_log WHERE entity_type = 'api_key' AND entity_id = :k", k=kid)
+    assert "api_key.permissions_added" in {r["action"] for r in log}
+
+
 # --- The desk through the API --------------------------------------------------------------
 
 def test_refund_asked_by_customer_service_waits_for_a_manager(client, sign_in, api, run, q):
