@@ -390,10 +390,11 @@ def test_the_team_gets_testing_accounts_holding_one_of_everything(client, sign_i
     import random
     now = datetime.now(timezone.utc) + timedelta(minutes=random.randint(0, 5000))        # times no other class uses
     new_class(run, seats=6, starts_at=now - timedelta(days=10), like=5)                               # finished BLS
+    new_class(run, seats=6, starts_at=now - timedelta(days=12, hours=3), like=1)                      # finished FA
     gone = new_class(run, seats=6, starts_at=now + timedelta(days=20, hours=5))
-    run("UPDATE sessions SET status = 'cancelled', cancelled_at = now() WHERE id = :s", s=gone["id"])  # cancelled
-    new_class(run, seats=8, starts_at=now + timedelta(days=15, hours=10))                             # changed ...
-    new_class(run, seats=8, starts_at=now + timedelta(days=22, hours=15))                             # ... to this
+    run("UPDATE sessions SET status = 'cancelled', cancelled_at = now() WHERE id = :s", s=gone["id"])  # cancelled FA
+    new_class(run, seats=8, starts_at=now + timedelta(days=15, hours=10), like=5)                     # BLS changed ...
+    new_class(run, seats=8, starts_at=now + timedelta(days=22, hours=15), like=5)                     # ... to this
     monkeypatch.setenv("SUPERADMIN_PASSWORD", "team-test-password-1")
     sign_in("admin@example.test")
     form = lambda do, **kw: {"csrf_token": csrf_from(client, "/admin/test-data"), "do": do, **kw}   # noqa: E731
@@ -419,7 +420,7 @@ def test_the_team_gets_testing_accounts_holding_one_of_everything(client, sign_i
     before = q("SELECT count(*) AS n FROM registrations WHERE attendee_email LIKE '%.student@students.example.test'")[0]["n"]
     page = html.unescape(client.post("/admin/test-data", data=form("team_testing"), follow_redirects=True)
                          .get_data(as_text=True))
-    assert "nothing was missing" in page
+    assert "nothing was missing" in page, re.findall(r"Testing accounts ready[^<]*", page)
     assert q("SELECT count(*) AS n FROM registrations WHERE attendee_email LIKE '%.student@students.example.test'"
              )[0]["n"] == before
     # The Accept link opens the class-change page for Bre's changed class

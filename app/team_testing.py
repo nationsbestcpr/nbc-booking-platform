@@ -103,17 +103,41 @@ def _past(salt: str, avoid: list[int]) -> dict | None:
 
 
 def _cancelled() -> dict | None:
-    return db.fetch_one(_BASE + _STUDENT_COURSES + """
+    """An upcoming cancelled class (its products may no longer be on offer once it's cancelled)."""
+    return db.fetch_one(_BASE.replace("AND sp.is_offered", "") + _STUDENT_COURSES + """
        AND s.status = 'cancelled' AND s.starts_at > now() + interval '2 days'
      ORDER BY s.starts_at LIMIT 1""")
 
 
-def _full() -> dict | None:
-    return db.fetch_one(_BASE + _STUDENT_COURSES + """
+def _full(user_id: int) -> dict | None:
+    """A full class with room on its waiting list; failing that, a class nearly full is filled up with practice
+    students (seats it actually has free, sold the way the practice bookings are) so it has a waiting list."""
+    full = db.fetch_one(_BASE + _STUDENT_COURSES + """
        AND s.status = 'scheduled' AND s.is_published AND av.seats_left = 0 AND s.starts_at > now() + interval '3 days'
-       AND s.waitlist_limit > (SELECT coalesce(sum(party_size), 0) FROM waitlist_entries w
-                                WHERE w.session_id = s.id AND w.status IN ('waiting', 'offered'))
+       AND s.waitlist_limit >= (SELECT coalesce(sum(party_size), 0) FROM waitlist_entries w
+                                 WHERE w.session_id = s.id AND w.status IN ('waiting', 'offered')) + 4
      ORDER BY s.starts_at LIMIT 1""")
+    if full:
+        return full
+    almost = db.fetch_one(_BASE + _STUDENT_COURSES + """
+       AND s.status = 'scheduled' AND s.is_published AND m.booking_system = 'engine'
+       AND av.seats_left BETWEEN 1 AND 20 AND s.waitlist_limit >= 4
+       AND s.starts_at BETWEEN now() + interval '7 days' AND now() + interval '45 days'
+       AND NOT EXISTS (SELECT 1 FROM waitlist_entries w WHERE w.session_id = s.id AND w.status IN ('waiting', 'offered'))
+     ORDER BY av.seats_left, s.starts_at LIMIT 1""")
+    if not almost:
+        return None
+    from .practice import _Filler
+    try:
+        with db.transaction() as conn:
+            kit, lam = _addon(conn, KIT, user_id), _addon(conn, LAMCARD, user_id)
+        with db.transaction() as conn:
+            f = _Filler(conn, almost, user_id, kit, lam, disputes_left=0)
+            for _ in range(int(almost["seats_left"])):
+                f._single("web")
+    except DBAPIError:
+        return None
+    return db.fetch_one(_BASE + " AND s.id = :i", i=almost["id"])
 
 
 def _change_pair(avoid: list[int]) -> tuple[dict, dict] | None:
@@ -179,6 +203,10 @@ def _book(Tester, c: dict, user_id: int, kind: str, *, products: set[int] | None
     try:
         with db.transaction() as conn:
             f = Tester(conn, c, user_id, kit, lam, disputes_left=0)
+            if not f.products:                   # a cancelled class's products are no longer on offer
+                f.products = [dict(p) for p in conn.execute(text(
+                    "SELECT product_id, price_cents FROM session_products WHERE session_id = :s ORDER BY price_cents"),
+                    {"s": c["id"]}).mappings()]
             if products is not None:
                 f.products = [p for p in f.products if p["product_id"] in products] or f.products
             if kind == "wait":
@@ -402,7 +430,10 @@ def load(user_id: int) -> dict:
 
     from . import class_changes
     hashed = generate_password_hash(_password())
-    full, cancelled = _full(), _cancelled()
+    need_wait = any(not _has(email_for(k, "waitlist"), """SELECT 1 FROM waitlist_entries WHERE email = :e
+                                                            AND status IN ('waiting', 'offered')""") for k, _ in TEAM)
+    full = _full(user_id) if need_wait else None             # only fill a class up when someone needs a place
+    cancelled = _cancelled()
     old = _existing_change()
     if old:
         one = lambda pid: db.fetch_one(_BASE + " AND s.public_id = CAST(:p AS uuid)", p=str(pid))   # noqa: E731
