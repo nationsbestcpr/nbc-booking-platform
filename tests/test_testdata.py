@@ -348,3 +348,29 @@ def test_the_clean_up_removes_every_test_data_set(app, client, q, monkeypatch):
         _restore(client, before)
     assert "testdata practice" not in open("scripts/replit-start.sh").read()
     assert "testdata clear --once" in open("scripts/replit-start.sh").read()
+
+
+def test_the_team_gets_the_superadmin_password_once(client, sign_in, q, monkeypatch):
+    import uuid
+    from werkzeug.security import check_password_hash
+    monkeypatch.setenv("SUPERADMIN_PASSWORD", "team-test-password-1")
+    email = f"new.staff.{uuid.uuid4().hex[:6]}@example.test"
+    sign_in("admin@example.test")
+    client.post("/admin/users/new", data={"csrf_token": csrf_from(client, "/admin/users/new"), "first_name": "New",
+                                          "last_name": "Staff", "email": email, "role_code": "customer_service", "city_id": ""})
+    page = html.unescape(client.get("/admin/test-data").get_data(as_text=True))
+    assert "The team's sign-in" in page and email in page
+    before = {r["subject"]: r["password_hash"] for r in q("SELECT subject, password_hash FROM user_identities "
+                                                         "WHERE provider = 'password'")}
+    res = client.post("/admin/test-data", data={"csrf_token": csrf_from(client, "/admin/test-data"),
+                                                "do": "team_passwords"}, follow_redirects=True)
+    assert email in res.get_data(as_text=True)
+    h = q("SELECT password_hash FROM user_identities WHERE subject = :e AND provider = 'password'", e=email)[0]
+    assert check_password_hash(h["password_hash"], "team-test-password-1")
+    after = {r["subject"]: r["password_hash"] for r in q("SELECT subject, password_hash FROM user_identities "
+                                                        "WHERE provider = 'password'")}
+    assert all(after[k] == v for k, v in before.items())          # nobody's existing password was changed
+    client.post("/admin/test-data", data={"csrf_token": csrf_from(client, "/admin/test-data"), "do": "team_passwords"})
+    assert q("SELECT count(*) AS n FROM user_identities WHERE subject = :e", e=email)[0]["n"] == 1   # once only
+    res = sign_in(email, "team-test-password-1")                    # and the person signs in with it
+    assert res.status_code == 302 and "/sign-in" not in res.headers["Location"]

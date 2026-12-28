@@ -769,7 +769,9 @@ def test_data():
                            domain=testdata.INSTRUCTOR_DOMAIN, password_set=bool(testdata.instructor_password()),
                            password_secret=testdata.PASSWORD_SECRET, logins_on=testdata.instructor_logins_on(),
                            logins_switch=testdata.LOGINS_SWITCH,
-                           can_manage_users=auth.current_user().has_permission("user.manage"))
+                           can_manage_users=auth.current_user().has_permission("user.manage"),
+                           team_missing=testdata.team_without_password() if not testdata.refused() else [],
+                           team_secret=testdata.TEAM_PASSWORD_SECRET)
 
 
 @bp.post("/test-data")
@@ -846,6 +848,13 @@ def test_data_post():
             else:
                 blocked, said = wlp.try_it(request.form.get("what", ""))
                 flash(("Refused (nothing was kept): " if blocked else "") + said, "ok" if blocked else "error")
+        elif do == "team_passwords":
+            if not user.has_permission("user.manage"):
+                abort(403)
+            r = testdata.team_passwords(user.id)
+            flash(f"Sign-in password ({testdata.TEAM_PASSWORD_SECRET}) given to: {', '.join(r['given'])}. They sign in "
+                  "with their email and that password, and can change it under My account › Password."
+                  if r["given"] else "Every team account already has a password: nothing changed.", "ok")
         elif do == "remove":
             r = testdata.remove(user.id)
             flash(f"Removed {r['classes']} test classes and everything booked in them." if r["classes"]

@@ -519,6 +519,57 @@ def _remove(conn: Connection) -> dict:
     return {"classes": count, "how": "taken_off_sale"}
 
 
+# --- The team's sign-in on the test site ---------------------------------------------------------
+#
+# Staff accounts are added on Users with no password (the live site will use Microsoft sign-in, which the test site
+# doesn't have). Here every active Superadmin or Customer service account WITHOUT a password gets the one in the
+# SUPERADMIN_PASSWORD secret, the same as the Ops Hub sandbox's test logins. A password someone already has is never
+# changed, so each person can change theirs afterwards (My account > Password). Test site only.
+
+TEAM_PASSWORD_SECRET = "SUPERADMIN_PASSWORD"
+
+
+def team_without_password() -> list[dict]:
+    return db.fetch_all("""
+        SELECT a.id, a.email, a.display_name, string_agg(DISTINCT r.name, ', ') AS roles
+          FROM user_accounts a
+          JOIN user_roles ur ON ur.user_account_id = a.id AND ur.revoked_at IS NULL
+                            AND ur.role_code IN ('admin', 'customer_service')
+          JOIN roles r ON r.code = ur.role_code
+         WHERE a.status = 'active' AND a.email NOT LIKE :demo        -- demo sign-ins have their own
+           AND NOT EXISTS (SELECT 1 FROM user_identities i WHERE i.user_account_id = a.id AND i.provider = 'password')
+         GROUP BY a.id ORDER BY a.display_name
+    """, demo="%.example.test")
+
+
+def team_passwords(user_id: int) -> dict:
+    """Give the team's accounts without a password the one in SUPERADMIN_PASSWORD. Returns {'given': [emails]}."""
+    import os
+
+    from werkzeug.security import generate_password_hash
+    if refused():
+        raise TestDataError(refused())
+    password = os.environ.get(TEAM_PASSWORD_SECRET, "").strip().strip("'\"")
+    if len(password) < 12:
+        raise TestDataError(f"{TEAM_PASSWORD_SECRET} isn't set (or is shorter than 12 characters) in this site's Secrets.")
+    hashed = generate_password_hash(password)
+    with db.transaction() as conn:
+        given = list(conn.execute(text("""
+            INSERT INTO user_identities (user_account_id, provider, subject, password_hash, password_changed_at)
+            SELECT a.id, 'password', lower(a.email), :h, now()
+              FROM user_accounts a
+             WHERE a.status = 'active' AND a.email NOT LIKE :demo
+               AND EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_account_id = a.id AND ur.revoked_at IS NULL
+                              AND ur.role_code IN ('admin', 'customer_service'))
+               AND NOT EXISTS (SELECT 1 FROM user_identities i WHERE i.user_account_id = a.id
+                                  AND i.provider = 'password')
+            ON CONFLICT DO NOTHING
+            RETURNING subject
+        """), {"h": hashed, "demo": "%.example.test"}).scalars())
+        _audit(conn, "test_data.team_passwords", {"given": sorted(given)})
+    return {"given": sorted(given)}
+
+
 # --- Test instructor accounts (test site only) ------------------------------------------------------
 #
 # Every instructor the test site has from Airtable (real names, certifications, cities and HUBs, so bids and the
