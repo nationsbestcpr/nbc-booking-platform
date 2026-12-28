@@ -174,7 +174,22 @@ def addons():
           FROM addons a
          ORDER BY a.show_on_booking_page DESC, a.sort_order, a.name
     """)
-    return render_template("admin/addons.html", rows=rows, **_ctx())
+    from .. import enrollware_addons
+    return render_template("admin/addons.html", rows=rows, enrollware_missing=enrollware_addons.missing(),
+                           enrollware_total=len(enrollware_addons.ADDONS), **_ctx())
+
+
+@bp.post("/addons/enrollware")
+@auth.permission_required(PERMISSION)
+def addons_from_enrollware():
+    from .. import enrollware_addons
+    done = enrollware_addons.import_all(auth.current_user().id)
+    if done["added"]:
+        flash(f"Added {len(done['added'])} add-on{'s' if len(done['added']) != 1 else ''} from Enrollware. "
+              "The ones Enrollware offers on today's courses are shown; the rest are hidden until you show them.", "ok")
+    else:
+        flash("All of Enrollware's add-ons are already here.", "ok")
+    return redirect(url_for("admin.addons"))
 
 
 def _addon_form(form) -> tuple[dict, dict]:

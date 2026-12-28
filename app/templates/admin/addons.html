@@ -25,6 +25,17 @@
   {% else %}
   <div class="empty">No add-ons yet. Create one (a wallet card, a training kit, …), set its price, then show it on booking pages.</div>
   {% endif %}
+  {% if enrollware_missing %}
+  <div class="notice">
+    <p><strong>Enrollware's add-ons:</strong> {{ enrollware_missing|length }} of {{ enrollware_total }} aren't here yet
+      ({% for a in enrollware_missing[:4] %}{{ a[1]|truncate(40) }}{{ ', ' if not loop.last }}{% endfor %}{% if enrollware_missing|length > 4 %}, …{% endif %}).
+      Adding them copies the name, price, description, courses and whether it's mailed. The five Enrollware offers on today's
+      courses (laminated card, Bloodborne Pathogens online, $55 renewal, healthcare CEUs, virtual First Aid with BLS) are shown;
+      the rest come in hidden. Bring a Friend isn't copied: it's in Business settings.</p>
+    <form method="post" action="{{ url_for('admin.addons_from_enrollware') }}">{{ csrf_input() }}
+      <button class="pill small-pill" type="submit">Add Enrollware's add-ons <span class="arrow" aria-hidden="true">+</span></button></form>
+  </div>
+  {% endif %}
   <p class="muted small">Add-ons aren't deleted, so past orders keep what was sold. Hide one to stop offering it. Customers who buy one get the GHL tag nbc-addon-&lt;code&gt;.</p>
 </section>
 {% endblock %}

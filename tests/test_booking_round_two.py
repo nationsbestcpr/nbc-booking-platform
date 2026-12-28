@@ -467,3 +467,39 @@ def test_only_student_accounts_book(fake, on_sale, client, sign_in):
         assert client.post(path, data={"csrf_token": token, "seats": "1"}).status_code == 403, email
     sign_in("riley.brooks@example.test")
     assert client.get(path).status_code == 200
+
+
+def test_enrollwares_add_ons_come_over_once_with_their_prices_courses_and_shipping(client, sign_in, q, app):
+    from app import enrollware_addons
+    codes = [a[0] for a in enrollware_addons.ADDONS]
+    assert len(codes) == len(set(codes)) == 29
+    sign_in("admin@example.test")
+    try:
+        page = text_of(client.get("/admin/addons"))
+        assert "Add Enrollware's add-ons" in page
+        res = client.post("/admin/addons/enrollware", data={"csrf_token": csrf_from(client, "/admin/addons")})
+        assert res.status_code == 302
+        rows = {r["code"]: r for r in q("SELECT * FROM addons WHERE code = ANY(:c)", c=codes)}
+        assert set(rows) == set(codes)
+        assert rows["lamcard"]["price_cents"] == 725 and rows["lamcard"]["ships"] and rows["lamcard"]["show_on_booking_page"]
+        assert rows["bbponline-lamcards"]["price_cents"] == 5875
+        assert not rows["gift-card"]["show_on_booking_page"] and rows["gift-card"]["per"] == "booking"
+        assert sorted(r["code"] for r in rows.values() if r["show_on_booking_page"]) == \
+            ["bbponline", "hcpm", "lamcard", "renew2028", "vfa"]
+        vfa = q("SELECT f.code FROM addon_courses c JOIN course_families f ON f.id = c.course_family_id "
+                "WHERE c.addon_id = :a", a=rows["vfa"]["id"])
+        assert [r["code"] for r in vfa] == ["BLS"]
+        assert not q("SELECT 1 FROM addon_courses WHERE addon_id = :a", a=rows["lamcard"]["id"])   # every course
+        assert len(q("SELECT 1 FROM audit_log WHERE action = 'addon.add' AND entity_id = ANY(:i)",
+                     i=[r["id"] for r in rows.values()])) == 29
+        # Pressing it again changes nothing, and a price the team changed stays.
+        with app.app_context(), db.transaction() as conn:
+            conn.execute(text("UPDATE addons SET price_cents = 800 WHERE code = 'lamcard'"))
+        client.post("/admin/addons/enrollware", data={"csrf_token": csrf_from(client, "/admin/addons")})
+        assert q("SELECT price_cents FROM addons WHERE code = 'lamcard'")[0]["price_cents"] == 800
+        assert "Add Enrollware's add-ons" not in text_of(client.get("/admin/addons"))
+    finally:
+        with app.app_context(), db.transaction() as conn:
+            conn.execute(text("DELETE FROM addons WHERE code = ANY(:c) "
+                              "AND NOT EXISTS (SELECT 1 FROM order_addons o WHERE o.addon_id = addons.id)"),
+                         {"c": codes})
