@@ -102,11 +102,14 @@ def _past(salt: str, avoid: list[int]) -> dict | None:
      ORDER BY md5(CAST(s.id AS text) || :salt) LIMIT 1""", salt=salt, avoid=avoid or [0])
 
 
-def _cancelled() -> dict | None:
-    """An upcoming cancelled class (its products may no longer be on offer once it's cancelled)."""
-    return db.fetch_one(_BASE.replace("AND sp.is_offered", "") + _STUDENT_COURSES + """
-       AND s.status = 'cancelled' AND s.starts_at > now() + interval '2 days'
-     ORDER BY s.starts_at LIMIT 1""")
+def _cancelled(avoid: list[int] | None = None) -> dict | None:
+    """An upcoming cancelled class (its products may no longer be on offer once it's cancelled), of a course the
+    account doesn't hold a seat in."""
+    q = _BASE.replace("AND sp.is_offered", "") + _STUDENT_COURSES + """
+       AND s.status = 'cancelled' AND s.starts_at > now() + interval '1 day' AND NOT (s.course_family_id = ANY(:avoid))
+     ORDER BY s.starts_at LIMIT 1"""
+    return (db.fetch_one(q, avoid=avoid or [0])                  # a real one from the schedule, else the test set's
+            or db.fetch_one(q.replace("s.slug NOT LIKE 'nbc-test-%' AND", ""), avoid=avoid or [0]))
 
 
 def _full(user_id: int) -> dict | None:
@@ -335,9 +338,10 @@ def _changes(user_id: int, key: str, first: str, hashed: str, cancelled: dict | 
             "SELECT product_id FROM session_products WHERE session_id = :s AND is_offered", s=b["id"])}
         if _book(Tester, a, user_id, "seat", products=offered_b):
             made.append("changed class to accept")
-    if cancelled and not _has(email, "SELECT 1 FROM registrations WHERE attendee_email = :e AND status = 'displaced'") \
-            and cancelled["course_family_id"] not in _held(email):
-        if _book(Tester, cancelled, user_id, "displaced"):
+    if not _has(email, "SELECT 1 FROM registrations WHERE attendee_email = :e AND status = 'displaced'"):
+        held = _held(email)
+        c = cancelled if cancelled and cancelled["course_family_id"] not in held else _cancelled(held)
+        if c and _book(Tester, c, user_id, "displaced"):
             made.append("seat in a cancelled class")
     with db.transaction() as conn:
         conn.execute(text("SELECT grant_student_role_if_booked(:u)"), {"u": uid})
