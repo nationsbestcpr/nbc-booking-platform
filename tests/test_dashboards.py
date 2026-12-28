@@ -419,7 +419,7 @@ def test_bookings_waitlists_locations_instructors(client, sign_in):
     page = text_of(client.get("/admin/bookings?q=alder1"))
     assert "Student Alder 1" in page and "Booked" in page and "$108" in page and "Student Birch 1" not in page
     page = text_of(client.get("/admin/waitlists"))
-    assert "Jordan Waiter" in page and "party of 2" in page
+    assert "Jordan Waiter" in page and "group of 2" in page
     page = text_of(client.get("/admin/locations"))
     assert "Henrico (Three Chopt)" in page and "Still on Enrollware" in page and "Books here since" in page
     page = text_of(client.get("/admin/instructors"))

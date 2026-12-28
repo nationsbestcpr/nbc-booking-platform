@@ -20,7 +20,7 @@
     <tbody>
     {% for u in rows %}
       <tr><td><a href="{{ url_for('admin.users_detail', uid=u.id) }}">{{ u.display_name }}</a></td><td>{{ u.email }}</td><td>{{ u.roles or '—' }}</td>
-        <td><span class="status {{ {'active': 'ok', 'suspended': 'bad', 'invited': 'wait'}.get(u.status, 'off') }}">{{ u.status|capitalize }}</span></td>
+        <td><span class="status {{ {'active': 'ok', 'suspended': 'bad', 'invited': 'wait'}.get(u.status, 'off') }}">{{ u.status|capitalize }}</span>{% if u.deactivated_reason == 'not_active_1099' %}<br><span class="muted small">Not an active 1099 instructor in Airtable</span>{% endif %}</td>
         <td class="num">{{ u.last_sign_in_at|office_time }}</td>
         <td><div class="row-actions">
           {% if u.can_view_as %}<form method="post" action="{{ url_for('admin.view_as', uid=u.id) }}">{{ csrf_input() }}

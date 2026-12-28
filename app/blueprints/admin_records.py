@@ -39,7 +39,7 @@ REG_STATUS = {
     "forfeited": ("off", "Fee forfeited"), "expired": ("off", "Hold expired"),
 }
 WAIT_STATUS = {
-    "waiting": ("wait", "Waiting"), "offered": ("ok", "Seat offered"), "offer_expired": ("bad", "Offer expired"),
+    "waiting": ("wait", "Waiting"), "offered": ("ok", "Being booked"), "offer_expired": ("bad", "Offer expired (old rule)"),
     "converted": ("ok", "Booked"), "removed": ("off", "Removed"), "closed_no_seat": ("off", "No seat opened"),
     "card_pending": ("off", "Saving a card"), "card_declined": ("bad", "Card refused"), "left": ("off", "Left the list"),
     "skipped": ("bad", "Skipped: already has the course"), "card_abandoned": ("off", "Card never saved"),
@@ -201,7 +201,21 @@ def waitlists():
          LIMIT 300
     """, uid=user.id, **f)
     show_contact = user.has_permission("student.view")
-    return render_template("admin/waitlists.html", rows=rows, f=f, wait_status=WAIT_STATUS,
+    from .. import waitlist as _wl
+    classes = {}
+    for r in rows:
+        c = classes.setdefault(r["session_id"], {"session_id": r["session_id"], "public_id": r["session_public_id"],
+                                                 "course_name": r["course_name"], "starts_at": r["starts_at"],
+                                                 "time_zone": r["time_zone"], "site_name": r["site_name"],
+                                                 "city_name": r["city_name"], "seats_left": max(r["seats_left"] or 0, 0),
+                                                 "rows": [], "waiting": 0})
+        c["rows"].append(r)
+        if r["status"] in ("waiting", "offered", "card_declined", "card_pending"):
+            c["waiting"] += r["party_size"] or 1
+    with db.engine().connect() as conn:
+        cfg = _wl._settings(conn)
+    return render_template("admin/waitlists.html", rows=rows, classes=list(classes.values()), f=f,
+                           wait_status=WAIT_STATUS, enroll_hours=f"{cfg['enroll_hours']:g}",
                            show_contact=show_contact, can_manage=user.has_permission("waitlist.manage"),
                            **_filters(), **_ctx())
 

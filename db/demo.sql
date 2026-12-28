@@ -129,8 +129,8 @@ INSERT INTO user_accounts (email, display_name, status) VALUES
 INSERT INTO user_roles (user_account_id, role_code)
 SELECT id, 'instructor' FROM user_accounts WHERE email LIKE '%.%@example.test';
 
-INSERT INTO instructors (user_account_id, first_name, last_name, email, home_metro_id, hub_metro_id, hub_priority, performance_tier, travel_radius_miles)
-SELECT a.id, split_part(a.display_name, ' ', 1), split_part(a.display_name, ' ', 2), a.email, m.id, m.id, v.prio, v.tier, 40
+INSERT INTO instructors (user_account_id, first_name, last_name, email, home_metro_id, hub_metro_id, hub_priority, performance_tier, travel_radius_miles, employment_types)
+SELECT a.id, split_part(a.display_name, ' ', 1), split_part(a.display_name, ' ', 2), a.email, m.id, m.id, v.prio, v.tier, 40, ARRAY['1099']
 FROM user_accounts a, metros m, (VALUES
   ('dana.whitfield@example.test', 'primary', 1),
   ('marcus.hale@example.test',    'secondary', 2),

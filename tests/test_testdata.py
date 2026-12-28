@@ -140,7 +140,7 @@ def test_an_admin_can_do_every_desk_action(client, loaded, q, app):
     assert q("SELECT status FROM waitlist_offers WHERE waitlist_entry_id = :e", e=first["id"])[0]["status"] == "queued"
     assert not q("SELECT 1 FROM waitlist_offers WHERE waitlist_entry_id = :e", e=group["id"])     # 2 don't fit in 1
     lists = text_of(client.get("/admin/waitlists"))
-    assert "Class list and waiting list" in lists
+    assert "Class list" in lists and "How the waiting list works" in lists
     cls = f"/console/classes/{full['public_id']}"
     post(client, cls, f"/console/waitlist/{group['id']}/remove", {"why": "Test"})
     assert q("SELECT status FROM waitlist_entries WHERE id = :e", e=group["id"])[0]["status"] == "removed"
@@ -176,7 +176,7 @@ def test_never_on_the_live_site(client, sign_in, app, q):
 
 
 def test_test_instructor_accounts_reach_nobody_and_open_with_view_as(client, sign_in, q, monkeypatch):
-    """Every active instructor gets a portal account with a made-up .test address; real emails and phones go. They
+    """Every active 1099 instructor gets a portal account with a made-up .test address; real emails and phones go. They
     sign in with the test password from the secret, or open with View as."""
     from app.testdata import INSTRUCTOR_DOMAIN
     monkeypatch.delenv("TEST_INSTRUCTOR_PASSWORD", raising=False)
@@ -199,10 +199,9 @@ def test_test_instructor_accounts_reach_nobody_and_open_with_view_as(client, sig
                            EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_account_id = a.id AND ur.role_code = 'instructor'
                                      AND ur.revoked_at IS NULL AND ur.granted_by_user_id IS NOT NULL) AS instructor
                       FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
-                     WHERE i.source_deleted_at IS NULL AND i.status = 'active' AND a.email LIKE :d""",
+                     WHERE i.portal_eligible AND a.email LIKE :d""",
                  d="%@" + INSTRUCTOR_DOMAIN)
-        unlinked = q("""SELECT count(*) AS n FROM instructors WHERE source_deleted_at IS NULL AND status = 'active'
-                          AND user_account_id IS NULL""")[0]["n"]
+        unlinked = q("""SELECT count(*) AS n FROM instructors WHERE portal_eligible AND user_account_id IS NULL""")[0]["n"]
         assert rows and unlinked == 0 and all(r["instructor"] and r["status"] == "active" for r in rows)
         assert extra in {r["id"] for r in rows}
         # A Superadmin opens one with View as and sees the instructor portal.
@@ -244,8 +243,8 @@ def _extra_instructor(app) -> int:
     with app.app_context(), db.transaction() as conn:
         iid = conn.execute(text("""
             INSERT INTO instructors (first_name, last_name, full_name, home_metro_id, hub_metro_id, hub_priority,
-                                     email, phone_e164)
-            SELECT 'Olive', 'Real', 'Olive Real', id, id, 'primary', :e, '+18045550199' FROM metros
+                                     email, phone_e164, employment_types)
+            SELECT 'Olive', 'Real', 'Olive Real', id, id, 'primary', :e, '+18045550199', ARRAY['1099'] FROM metros
              WHERE slug = 'richmond-va' RETURNING id
         """), {"e": f"olive.{_uuid.uuid4().hex[:6]}@gmail.example"}).scalar_one()
         conn.execute(text("""INSERT INTO instructor_certs (instructor_id, cert_type, expires_on)

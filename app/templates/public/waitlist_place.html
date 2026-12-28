@@ -2,8 +2,10 @@
 {% block title %}Your place on the waiting list{% endblock %}
 {% block content %}
 {% set live = e.status in ('card_pending', 'waiting', 'offered', 'offer_expired', 'card_declined') %}
+{% set needs_card = e.status in ('card_pending', 'card_declined') %}
+{% set other_dates = url_for('public.home') ~ '#classes' %}
 <div class="wrap">
-  <section class="panel book-result" aria-labelledby="w-title">
+  <section class="panel book-result wl-place" aria-labelledby="w-title">
     <span class="eyebrow">Waiting list</span>
     {% if e.status == 'converted' %}
     <h1 id="w-title" class="title">You're <span class="accent">Booked</span></h1>
@@ -30,35 +32,54 @@
     {% if s %}
     <p><strong>{{ s.course_name }}</strong> · <span class="num">{{ class_date(s.starts_at, s.time_zone) }} · {{ class_time(s.starts_at, s.ends_at, s.time_zone) }}</span> · {{ s.site_name }}, {{ s.site_city }}</p>
     {% endif %}
+
+    {% if live and e.position %}
+    <div class="wl-spot">
+      <div class="wl-spot-num num" aria-hidden="true">#{{ e.position }}</div>
+      <div><strong>You're number {{ e.position }} in line</strong><br>
+        <span class="muted small">{% if e.party_size > 1 %}A group of {{ e.party_size }}: you're booked once {{ e.party_size }} seats are free together.{% else %}One seat.{% endif %}</span></div>
+    </div>
+    {% endif %}
+
     <dl class="kv">
-      {% if live and e.position %}<dt>Your place</dt><dd class="num">{{ e.position }}</dd>{% endif %}
       <dt>{{ 'Person' if e.people|length == 1 else 'People' }}</dt>
       <dd>{% for p in e.people %}{{ p.first_name }} {{ p.last_name }}{{ ', ' if not loop.last }}{% else %}{{ e.first_name }} {{ e.last_name }}{% endfor %}</dd>
-      {% if e.card_saved_at and e.status != 'card_declined' %}<dt>Card</dt><dd>{{ (e.saved_card_brand or 'card')|capitalize }} ending {{ e.saved_card_last4 }}</dd>{% endif %}
+      {% if e.card_saved_at and e.status != 'card_declined' %}<dt>Card</dt><dd>{{ (e.saved_card_brand or 'card')|capitalize }} ending {{ e.saved_card_last4 }} · nothing charged yet</dd>{% endif %}
       <dt>We'll contact</dt><dd>{{ e.email }}, by email and text</dd>
     </dl>
 
-    {% if live %}
-    {% if e.status in ('waiting', 'offered') and t %}
-    <h2>What happens next</h2>
+    {% if live and e.status in ('waiting', 'offered') and t %}
+    <h2>How it works</h2>
     <ol class="steps">
-      <li>If a seat opens for you at least {{ t.enroll_hours }} hours before class, we charge your card and book {{ 'your seat' if e.party_size == 1 else 'every seat in your group' }}, then text and email you.</li>
+      <li>If a seat opens for you at least {{ t.enroll_hours }} hours before class, we charge your saved card and book {{ 'your seat' if e.party_size == 1 else 'every seat in your group' }} automatically. You get a text and an email.</li>
       <li>Nothing is ever charged inside {{ t.enroll_hours }} hours of class.</li>
       {% if s %}<li>The list closes <span class="num">{{ local_dt(t.closes, s.time_zone).strftime('%-I:%M %p on %a %b %-d') }}</span>. If no seat opens by then, nothing is charged.</li>{% endif %}
     </ol>
     {% endif %}
-    <div class="actions" style="display:flex;gap:12px;flex-wrap:wrap">
-      {% if e.status in ('card_pending', 'card_declined', 'waiting') %}
+
+    <div class="wl-actions">
+      {% if live and needs_card %}
       <form method="post" action="{{ url_for('waiting.place_card', public_id=e.public_id) }}">{{ csrf_input() }}
-        <button class="pill red" type="submit">{{ 'Save a card' if e.status == 'card_pending' else ('Save another card' if e.status == 'card_declined' else 'Change card') }} <span class="arrow" aria-hidden="true">→</span></button>
+        <button class="pill red" type="submit">{{ 'Save a card' if e.status == 'card_pending' else 'Save another card' }} <span class="arrow" aria-hidden="true">→</span></button>
+      </form>
+      <a class="pill" href="{{ other_dates }}">See other dates <span class="arrow" aria-hidden="true">→</span></a>
+      {% else %}
+      <a class="pill red" href="{{ other_dates }}">See other dates <span class="arrow" aria-hidden="true">→</span></a>
+      {% endif %}
+    </div>
+    {% if live %}
+    <p class="small muted">Prefer a date that's open now? Book it, then leave this list.</p>
+    <div class="wl-small-actions">
+      {% if e.status == 'waiting' %}
+      <form method="post" action="{{ url_for('waiting.place_card', public_id=e.public_id) }}">{{ csrf_input() }}
+        <button class="btn-small plain" type="submit">Change card</button>
       </form>
       {% endif %}
       <form method="post" action="{{ url_for('waiting.place_leave', public_id=e.public_id) }}">{{ csrf_input() }}
-        <button class="pill" type="submit">Leave the waiting list</button>
+        <button class="btn-small plain wl-leave" type="submit">Leave the waiting list</button>
       </form>
     </div>
     {% endif %}
-    <a class="small" href="{{ url_for('public.home') }}#classes">See other dates</a>
   </section>
 </div>
 {% endblock %}

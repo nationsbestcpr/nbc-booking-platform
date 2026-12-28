@@ -174,7 +174,7 @@ def users():
     role = request.args.get("role", "")
     status = request.args.get("status", "")
     rows = db.fetch_all("""
-        SELECT a.id, a.email, a.display_name, a.status, a.last_sign_in_at, a.created_at,
+        SELECT a.id, a.email, a.display_name, a.status, a.deactivated_reason, a.last_sign_in_at, a.created_at,
                coalesce(string_agg(r.name, ', ' ORDER BY r.sort_order) FILTER (WHERE r.code IS NOT NULL), '') AS roles,
                coalesce(bool_or(r.grants_all), false) AS is_admin
           FROM user_accounts a
@@ -810,8 +810,8 @@ def test_data_post():
                 abort(403)
             if do == "instructors":
                 r = testdata.load_instructors(user.id)
-                flash(f"{r['linked']} instructors have a test account ({r['made']} made, {r['reopened']} switched back "
-                      f"on); contact details replaced for {r['masked']}. "
+                flash(f"{r['linked']} active 1099 instructors can sign in ({r['made']} made, {r['reopened']} switched back "
+                      f"on); {r['deactivated']} others are deactivated; contact details replaced for {r['masked']}. "
                       + ("They sign in with the test password, or open one with View as on Users." if r["password"]
                          else f"No password yet: add {testdata.PASSWORD_SECRET} to the Secrets, publish, and press "
                               "this again. Meanwhile open one with View as on Users."), "ok")

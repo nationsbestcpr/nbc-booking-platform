@@ -570,9 +570,9 @@ def _mask_instructors(conn: Connection) -> int:
 def instructor_accounts() -> dict:
     """What the Test data page shows: instructors, and how many have a test account."""
     return db.fetch_one("""
-        SELECT count(*) FILTER (WHERE i.source_deleted_at IS NULL AND i.status IN ('active', 'onboarding'))
-                 AS instructors,
+        SELECT count(*) FILTER (WHERE i.portal_eligible) AS instructors,
                count(*) FILTER (WHERE a.email LIKE :d AND a.status = 'active') AS accounts,
+               count(*) FILTER (WHERE a.deactivated_reason = 'not_active_1099') AS deactivated,
                count(*) FILTER (WHERE i.email IS NOT NULL AND i.email NOT LIKE :d) AS real_emails,
                count(*) FILTER (WHERE i.phone_e164 IS NOT NULL) AS phones
           FROM instructors i LEFT JOIN user_accounts a ON a.id = i.user_account_id
@@ -590,8 +590,9 @@ def instructor_logins_on() -> bool:
 
 
 def load_instructors(user_id: int) -> dict:
-    """Mask every instructor's contact details, then give each active instructor a portal account (made, or
-    switched back on) with the instructor role, linked to their record. Returns counts. Off unless
+    """Mask every instructor's contact details, then give each active 1099 instructor (Airtable STATUS Active,
+    Employment Type 1099; 0028) a portal account (made, or switched back on) with the instructor role, linked to
+    their record. Everyone else's account stays deactivated by the database. Returns counts. Off unless
     TEST_INSTRUCTOR_LOGINS is on."""
     why = refused()
     if why:
@@ -613,7 +614,7 @@ def load_instructors(user_id: int) -> dict:
         people = conn.execute(text("""
             SELECT i.id, i.email, coalesce(nullif(trim(i.full_name), ''), i.first_name || ' ' || i.last_name) AS name
               FROM instructors i
-             WHERE i.source_deleted_at IS NULL AND i.status IN ('active', 'onboarding') AND i.user_account_id IS NULL
+             WHERE i.portal_eligible AND i.user_account_id IS NULL
              ORDER BY i.id
         """)).mappings().all()
         for p in people:
@@ -657,7 +658,10 @@ def load_instructors(user_id: int) -> dict:
         linked = conn.execute(text("""SELECT count(*) FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
                                        WHERE a.email LIKE :d AND a.status = 'active'"""),
                               {"d": "%@" + INSTRUCTOR_DOMAIN}).scalar_one()
-        result = {"masked": masked, "made": made, "reopened": reopened, "linked": linked, "password": bool(hashed)}
+        off = conn.execute(text("""SELECT count(*) FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
+                                    WHERE a.deactivated_reason = 'not_active_1099'""")).scalar_one()
+        result = {"masked": masked, "made": made, "reopened": reopened, "linked": linked, "password": bool(hashed),
+                  "deactivated": off}
         _audit(conn, "test_data.instructors_load", result)
     return result
 

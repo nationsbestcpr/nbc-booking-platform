@@ -313,7 +313,7 @@ def dispute_event(kind: str, obj: dict, livemode: bool) -> str:
 
 def disputes(uid: int, status: str, lim: int, after: int) -> list[dict]:
     return db.fetch_all("""
-        SELECT d.id AS seq, d.stripe_dispute_id, d.status, d.reason, d.amount_cents, d.evidence_due_by, d.opened_at,
+        SELECT d.id AS seq, d.id, d.stripe_dispute_id, d.status, d.reason, d.amount_cents, d.evidence_due_by, d.opened_at,
                d.closed_at, d.stripe_charge_id, pm.stripe_payment_intent_id, pm.amount_cents AS payment_cents,
                pm.received_at AS paid_at, o.public_id AS order_id, o.buyer_first_name, o.buyer_last_name,
                o.buyer_email, o.buyer_phone_e164 AS buyer_phone,

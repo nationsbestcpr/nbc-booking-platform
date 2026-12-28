@@ -87,7 +87,7 @@
   {% if not password_set %}<p class="notice warn small" role="status">The test password isn't set: add the secret
     <code>{{ password_secret }}</code> (12 characters or more), publish, then press the button again. Until then the
     accounts open only with View as.</p>{% endif %}
-  <p class="small num">{{ instructors.instructors or 0 }} instructors · {{ instructors.accounts or 0 }} with a test account
+  <p class="small num">{{ instructors.instructors or 0 }} active 1099 instructors in Airtable · {{ instructors.accounts or 0 }} can sign in · {{ instructors.deactivated or 0 }} deactivated (not active 1099)
     {% if instructors.real_emails or instructors.phones %} · <span class="status wait">{{ instructors.real_emails or 0 }} real emails and {{ instructors.phones or 0 }} phones still to replace</span>{% endif %}</p>
   {% if not logins_on %}<p class="notice small" role="status">Instructor sign-ins are off for now: the booking engine only
     reads the instructors from Airtable, and no instructor accounts are made (not here, and not when the test site starts).

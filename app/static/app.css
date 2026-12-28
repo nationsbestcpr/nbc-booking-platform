@@ -563,3 +563,17 @@ body.class-embed main { padding: 16px 0 24px; }
 .choice-list .choice { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 12px; cursor: pointer; }
 .choice-list .choice:has(input:checked) { border-color: var(--navy); background: var(--mist); }
 .choice-list .choice input { margin-top: 4px; }
+
+/* Waiting list (12/29): the student's place page and the staff page */
+.wl-spot { display: flex; align-items: center; gap: 16px; background: var(--mist); border-radius: 14px; padding: 14px 18px; }
+.wl-spot-num { font: 800 2.25rem/1 var(--font); color: var(--red); min-width: 3.5rem; text-align: center; }
+.wl-actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+.wl-actions .pill { font-size: 1.0625rem; }
+.wl-small-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.wl-rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.wl-rules li { background: var(--mist); border-radius: 12px; padding: 12px 14px; font-size: 0.9rem; }
+.wl-rules strong { display: block; color: var(--navy); margin-bottom: 2px; }
+.wl-class { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.wl-class-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; align-items: baseline; }
+.wl-class-head h3 { margin: 0; font-size: 1.05rem; }
+.wl-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.8125rem; color: var(--muted); }

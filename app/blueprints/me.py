@@ -32,8 +32,9 @@ def home():
     mine = classes.booked(user.id, user.email, user.email_verified)
     waiting = db.fetch_all("""
         SELECT w.public_id, w.status, w.party_size, w.saved_card_last4, s.starts_at, s.time_zone,
-               cf.name AS course_name, si.name AS site_name
+               cf.name AS course_name, si.name AS site_name, q.position
           FROM waitlist_entries w
+          LEFT JOIN waitlist_queue q ON q.id = w.id
           JOIN sessions s ON s.id = w.session_id
           JOIN sites si ON si.id = s.site_id
           JOIN course_families cf ON cf.id = s.course_family_id

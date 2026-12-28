@@ -1327,5 +1327,14 @@ SELECT pg_temp.check(EXISTS (SELECT 1 FROM role_permissions WHERE role_code = 'c
                               AND permission_code = 'corporate.manage'),
   'customer service makes corporate codes');
 
+-- 0028: only active 1099 instructors can sign in
+-- ---------------------------------------------------------------------------
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_instructor_portal_rule')
+                     AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_refuse_ineligible_instructor_account'),
+  'the instructor portal rule (active 1099 in Airtable) is enforced by the database');
+SELECT pg_temp.check(NOT EXISTS (SELECT 1 FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
+                                  WHERE NOT i.portal_eligible AND a.status = 'active' AND is_instructor_only_account(a.id)),
+  'no instructor who is not active 1099 can sign in');
+
 \echo 'All schema checks passed.'
 ROLLBACK;
