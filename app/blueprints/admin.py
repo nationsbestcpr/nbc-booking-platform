@@ -771,7 +771,19 @@ def test_data():
                            logins_switch=testdata.LOGINS_SWITCH,
                            can_manage_users=auth.current_user().has_permission("user.manage"),
                            team_missing=testdata.team_without_password() if not testdata.refused() else [],
-                           team_secret=testdata.TEAM_PASSWORD_SECRET)
+                           team_secret=testdata.TEAM_PASSWORD_SECRET,
+                           testers=_testers() if not testdata.refused() else [],
+                           tester_instructors=_tester_instructors() if not testdata.refused() else [])
+
+
+def _testers() -> list[dict]:
+    from .. import team_testing
+    return team_testing.summary()
+
+
+def _tester_instructors() -> list[tuple[str, str]]:
+    from .. import team_testing
+    return team_testing.instructor_picks()
 
 
 @bp.post("/test-data")
@@ -855,6 +867,21 @@ def test_data_post():
             flash(f"Sign-in password ({testdata.TEAM_PASSWORD_SECRET}) given to: {', '.join(r['given'])}. They sign in "
                   "with their email and that password, and can change it under My account › Password."
                   if r["given"] else "Every team account already has a password: nothing changed.", "ok")
+        elif do == "team_testing":
+            if not user.has_permission("user.manage"):
+                abort(403)
+            from .. import team_testing
+            r = team_testing.load(user.id)
+            added = "; ".join(f"{t['key'].title()}: {', '.join(t['made'])}" for t in r["testers"] if t["made"])
+            flash(("Testing accounts ready. Added " + added + "." if added else "Testing accounts ready: nothing was "
+                   "missing.") + f" {len(r['instructors'])} instructor and {r['demo_sign_ins']} demo sign-ins use the "
+                  f"same password; {r['refunds_added']} more refunds are waiting for approval.", "ok")
+        elif do == "accept_link":
+            from .. import team_testing
+            raw = team_testing.accept_link(request.form.get("who", ""))
+            if raw:
+                return redirect(url_for("account.class_change", token=raw))
+            flash("That account has no changed class waiting for an answer. Press “Make or top up” to add one.", "error")
         elif do == "remove":
             r = testdata.remove(user.id)
             flash(f"Removed {r['classes']} test classes and everything booked in them." if r["classes"]

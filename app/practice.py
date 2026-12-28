@@ -548,6 +548,11 @@ UPDATE outbox_jobs SET status = 'cancelled', last_error = 'Practice booking remo
      OR (entity_type = 'refund' AND entity_id IN (SELECT id FROM pr_rf)));
 DELETE FROM action_tokens WHERE registration_id IN (SELECT id FROM pr_r) OR order_id IN (SELECT id FROM pr_o)
                              OR waitlist_offer_id IN (SELECT id FROM pr_wo);
+DELETE FROM class_change_seats WHERE registration_id IN (SELECT id FROM pr_r);
+DELETE FROM credit_redemptions WHERE order_id IN (SELECT id FROM pr_o) OR credit_code_id IN
+  (SELECT id FROM credit_codes WHERE issued_to_email LIKE '%@{d}' OR source_registration_id IN (SELECT id FROM pr_r));
+DELETE FROM credit_codes WHERE issued_to_email LIKE '%@{d}' OR source_registration_id IN (SELECT id FROM pr_r);
+DELETE FROM corporate_code_uses WHERE registration_id IN (SELECT id FROM pr_r) OR order_id IN (SELECT id FROM pr_o);
 DELETE FROM roster_signatures WHERE registration_id IN (SELECT id FROM pr_r);
 DELETE FROM attendance_marks WHERE registration_id IN (SELECT id FROM pr_r);
 DELETE FROM booking_answers WHERE registration_id IN (SELECT id FROM pr_r) OR order_id IN (SELECT id FROM pr_o);

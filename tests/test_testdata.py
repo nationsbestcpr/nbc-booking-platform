@@ -374,3 +374,59 @@ def test_the_team_gets_the_superadmin_password_once(client, sign_in, q, monkeypa
     assert q("SELECT count(*) AS n FROM user_identities WHERE subject = :e", e=email)[0]["n"] == 1   # once only
     res = sign_in(email, "team-test-password-1")                    # and the person signs in with it
     assert res.status_code == 302 and "/sign-in" not in res.headers["Location"]
+
+
+def test_the_team_gets_testing_accounts_holding_one_of_everything(client, sign_in, q, app, monkeypatch):
+    import re
+    from datetime import datetime, timedelta, timezone
+    from tests.test_desk import new_class
+    from werkzeug.security import check_password_hash
+
+    def run(sql, **kw):
+        with app.app_context(), db.transaction() as conn:
+            res = conn.execute(text(sql), kw)
+            return [dict(r) for r in res.mappings()] if res.returns_rows else []
+
+    import random
+    now = datetime.now(timezone.utc) + timedelta(minutes=random.randint(0, 5000))        # times no other class uses
+    new_class(run, seats=6, starts_at=now - timedelta(days=10), like=5)                               # finished BLS
+    gone = new_class(run, seats=6, starts_at=now + timedelta(days=20, hours=5))
+    run("UPDATE sessions SET status = 'cancelled', cancelled_at = now() WHERE id = :s", s=gone["id"])  # cancelled
+    new_class(run, seats=8, starts_at=now + timedelta(days=15, hours=10))                             # changed ...
+    new_class(run, seats=8, starts_at=now + timedelta(days=22, hours=15))                             # ... to this
+    monkeypatch.setenv("SUPERADMIN_PASSWORD", "team-test-password-1")
+    sign_in("admin@example.test")
+    form = lambda do, **kw: {"csrf_token": csrf_from(client, "/admin/test-data"), "do": do, **kw}   # noqa: E731
+    page = html.unescape(client.post("/admin/test-data", data=form("team_testing"), follow_redirects=True)
+                         .get_data(as_text=True))
+    assert "Testing accounts ready" in page and "Testing accounts for the team" in page
+    bre, bre_w, bre_c = (f"bre.{x}@students.example.test" for x in ("student", "waitlist", "changes"))
+    assert q("SELECT count(*) AS n FROM registrations WHERE attendee_email = :e AND status = 'confirmed'",
+             e=bre)[0]["n"] >= 1
+    assert q("SELECT certificate_url FROM registrations WHERE attendee_email = :e AND status = 'completed'",
+             e=bre_w)[0]["certificate_url"].startswith("https://")
+    assert q("SELECT count(*) AS n FROM registrations WHERE attendee_email = :e AND status = 'displaced'", e=bre_c)[0]["n"] == 1
+    assert q("SELECT count(*) AS n FROM credit_codes WHERE issued_to_email = :e AND status = 'active'", e=bre)[0]["n"] == 1
+    assert q("""SELECT count(*) AS n FROM corporate_codes c JOIN user_accounts a ON a.id = c.poc_user_id
+                 WHERE a.email = :e""", e=bre)[0]["n"] == 1
+    assert q("""SELECT count(*) AS n FROM class_change_seats cs JOIN registrations r ON r.id = cs.registration_id
+                 WHERE r.attendee_email = :e AND cs.status = 'waiting'""", e=bre_c)[0]["n"] == 1
+    for e in (bre, bre_w, bre_c):
+        h = q("""SELECT i.password_hash FROM user_identities i JOIN user_accounts a ON a.id = i.user_account_id
+                  WHERE a.email = :e""", e=e)[0]["password_hash"]
+        assert check_password_hash(h, "team-test-password-1")
+    # Running it again adds nothing that's already there
+    before = q("SELECT count(*) AS n FROM registrations WHERE attendee_email LIKE '%.student@students.example.test'")[0]["n"]
+    page = html.unescape(client.post("/admin/test-data", data=form("team_testing"), follow_redirects=True)
+                         .get_data(as_text=True))
+    assert "nothing was missing" in page
+    assert q("SELECT count(*) AS n FROM registrations WHERE attendee_email LIKE '%.student@students.example.test'"
+             )[0]["n"] == before
+    # The Accept link opens the class-change page for Bre's changed class
+    res = client.post("/admin/test-data", data=form("accept_link", who="bre"))
+    assert res.status_code == 302 and "/change/" in res.headers["Location"]
+    # Bre signs in as her test students and sees what to try
+    sign_in(bre, "team-test-password-1")
+    assert "Change date or get credit" in html.unescape(client.get("/my").get_data(as_text=True))
+    sign_in(bre_c, "team-test-password-1")
+    assert "Pick a new class" in html.unescape(client.get("/my").get_data(as_text=True))
