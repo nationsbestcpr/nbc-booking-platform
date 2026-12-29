@@ -151,7 +151,7 @@ def test_checkout_saves_the_card_and_staff_charge_a_price_difference(fake, on_sa
     from app.integrations import stripe_api
     from tests.test_integrations import book, completed_event, order_of
     signed_in_as(client, unique_email("card"))
-    assert "Stripe keeps your card" in text_of(client.get(f"/book/{on_sale['public_id']}"))
+    assert "Promo code" in text_of(client.get(f"/book/{on_sale['public_id']}"))      # 0039: no card note any more
     res = book(client, on_sale, seats=1)
     assert res.status_code in (302, 303)
     cs_id, sent = list(fake.stripe_sessions.items())[-1]

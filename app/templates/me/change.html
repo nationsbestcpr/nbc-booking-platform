@@ -10,8 +10,27 @@
   <h2 id="move-title">{% if moves.displaced %}Pick a new class{% else %}Move to another date{% endif %}</h2>
   {% if moves.allowed %}
     <p class="small muted">{% if moves.displaced %}We cancelled your class, so moving is free.{% else %}Free, once per seat, up to {{ moves.cfg.cutoff_hours }} hours before class.{% endif %}
-      These are {{ r.course_name }} classes within {{ moves.cfg.miles }} miles, from now until {{ moves.cfg.days }} days after your class, at the same price.</p>
-    {% if moves.classes %}
+      These are {{ r.course_name }} classes within {{ moves.cfg.miles }} miles of {{ 'you' if moves.from_you else 'your class' }}, from now until {{ moves.cfg.days }} days after your class, at the same price.</p>
+    <form method="get" class="row-actions" id="where-from">
+      <input type="hidden" name="lat" value="{{ request.args.get('lat', '') }}"><input type="hidden" name="lng" value="{{ request.args.get('lng', '') }}">
+      <label class="small" for="wider">Also show classes up to</label>
+      <select id="wider" name="wider" onchange="this.form.submit()">{% for m in moves.wider_choices %}<option value="{{ m }}"{{ ' selected' if m == moves.wider }}>{{ m }} miles</option>{% endfor %}</select>
+      <button class="btn-small" type="button" id="use-location">Use my location</button>
+      {% if moves.from_you %}<a class="small" href="{{ url_for('me.change', public_id=r.public_id, wider=moves.wider) }}">Measure from the class instead</a>{% endif %}
+    </form>
+    <script>
+      (function () {
+        var b = document.getElementById('use-location'), f = document.getElementById('where-from');
+        if (!b || !navigator.geolocation) { if (b) b.hidden = true; return; }
+        b.addEventListener('click', function () {
+          b.disabled = true; b.textContent = 'Finding you…';
+          navigator.geolocation.getCurrentPosition(function (p) {
+            f.lat.value = p.coords.latitude.toFixed(4); f.lng.value = p.coords.longitude.toFixed(4); f.submit();
+          }, function () { b.disabled = false; b.textContent = 'Use my location'; });
+        });
+      })();
+    </script>
+    {% if moves.classes or moves.further %}
     <form method="post" action="{{ url_for('me.move', public_id=r.public_id) }}">
       {{ csrf_input() }}
       <fieldset class="field">
@@ -22,13 +41,24 @@
             <strong class="num">{{ class_date(c.starts_at, c.time_zone) }} · {{ class_time(c.starts_at, c.ends_at, c.time_zone) }}</strong>
             <span>{{ c.site_name }} · {{ c.address_line1 }}, {{ c.site_city }}, {{ c.site_state }}{% if c.miles is not none %} · <span class="num">{{ c.miles|round(1) }} mi</span>{% endif %}</span></label>
           {% endfor %}
+          {% if not moves.classes %}<p class="small muted">None within {{ moves.cfg.miles }} miles.</p>{% endif %}
         </div>
+        {% if moves.further %}
+        <p class="small"><strong>Further away</strong> (up to {{ moves.wider }} miles)</p>
+        <div class="choice-list">
+          {% for c in moves.further %}
+          <label class="tile wide"><input type="radio" name="to" value="{{ c.public_id }}" required {{ 'checked' if loop.first and not moves.classes }}>
+            <strong class="num">{{ class_date(c.starts_at, c.time_zone) }} · {{ class_time(c.starts_at, c.ends_at, c.time_zone) }}</strong>
+            <span>{{ c.site_name }} · {{ c.address_line1 }}, {{ c.site_city }}, {{ c.site_state }}{% if c.miles is not none %} · <span class="num">{{ c.miles|round(1) }} mi</span>{% endif %}</span></label>
+          {% endfor %}
+        </div>
+        {% endif %}
       </fieldset>
       <p class="small muted">Your seat moves straight away and we email you the new date and place.</p>
       <button class="pill red" type="submit">Move my seat <span class="arrow" aria-hidden="true">→</span></button>
     </form>
     {% else %}
-    <div class="empty">No other {{ r.course_name }} class nearby has a seat in the next {{ moves.cfg.days }} days. You can turn the seat into credit below, or email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a> and we'll find you a date.</div>
+    <div class="empty">No other {{ r.course_name }} class within {{ moves.wider }} miles has a seat in the next {{ moves.cfg.days }} days. Try a wider distance above, or email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a> and we'll find you a date.</div>
     {% endif %}
   {% else %}
     <p class="notice warn">{{ moves.why }}</p>
@@ -51,5 +81,5 @@
     <p class="notice warn">{{ credit.why }}</p>
   {% endif %}
 </section>
-<p class="small muted">Transfers and credits more than 24 hours before class have no fee. Within 24 hours of class, or for instructor training, email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a>. Refunds follow our terms and are handled by our team.</p>
+<p class="small muted">Changes no less than 24 hours before class have no fee. Within 24 hours of class, or for instructor training, email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a>. Refunds follow our terms and are handled by our team.</p>
 {% endblock %}

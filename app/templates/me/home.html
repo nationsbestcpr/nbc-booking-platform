@@ -21,7 +21,7 @@
         <span><strong><a href="{{ url_for('me.booking', public_id=r.public_id) }}">{{ r.course_name }}</a></strong>{% if r.product_name %} <span class="muted small">· {{ r.product_name }}</span>{% endif %}</span>
         <span class="meta num">{{ class_date(r.starts_at, r.time_zone) }} · {{ class_time(r.starts_at, r.ends_at, r.time_zone) }}</span>
         <span class="meta">{{ r.site_name }} · {{ r.address_line1 }}, {{ r.site_city }}, {{ r.site_state }} {{ r.postal_code }}</span>
-        <span class="meta">{% if r.mine %}You're attending{% if r.is_bring_a_friend %} as a friend{% endif %}{% else %}For {{ r.attendee_first_name }} {{ r.attendee_last_name }}{% if r.is_bring_a_friend %} (your friend){% endif %}{% endif %}{% if r.delivery_mode == 'blended' %} · Online part to finish before class day{% endif %}</span>
+        <span class="meta">{% if r.mine %}You're attending{% if r.is_bring_a_friend %} as a friend{% endif %}{% else %}For {{ r.attendee_first_name }} {{ r.attendee_last_name }}{% if r.is_bring_a_friend %} (your friend){% endif %}{% endif %}{% if r.delivery_mode == 'blended' %} · Online learning to finish before class day{% endif %}</span>
         {% if r.booked_by_other %}<span class="booked-by">Booked for you by {{ r.buyer_first_name }} {{ r.buyer_last_name }}</span>{% endif %}
         {% if not r.mine %}{% set st = invite_status.get(r.id) %}<span class="meta small">{% if st and st.joined %}✓ Has their own account{% elif st and st.sent_at %}Invite sent {{ st.sent_at|office_time }}{% else %}Invite on its way{% endif %}</span>{% endif %}
       </div>
@@ -32,7 +32,7 @@
         {% else %}<span class="status ok">Booked</span>{% endif %}
         {% if r.change_waiting and r.status != 'displaced' %}<a class="small" href="{{ url_for('me.class_change_answer', public_id=r.public_id) }}">See the new date</a>{% endif %}
         <a class="small" href="{{ url_for('me.booking', public_id=r.public_id) }}">Details</a>
-        {% if r.status in ('confirmed', 'displaced') %}<a class="small" href="{{ url_for('me.change', public_id=r.public_id) }}">{{ 'Pick a new class' if r.status == 'displaced' else 'Change date or get credit' }}</a>{% endif %}
+        {% if r.status in ('confirmed', 'displaced') %}<a class="small" href="{{ url_for('me.change', public_id=r.public_id) }}">{{ 'Pick a new class' if r.status == 'displaced' else 'Change date' }}</a>{% endif %}
         <a class="small" href="{{ url_for('me.booking_ics', public_id=r.public_id) }}">Add to calendar</a>
         <a class="small" href="https://www.google.com/maps/search/?api=1&query={{ (r.address_line1 ~ ', ' ~ r.site_city ~ ', ' ~ r.site_state ~ ' ' ~ r.postal_code)|urlencode }}" target="_blank" rel="noopener">Directions</a>
         {% if r.mine and r.bought_here and friend.enabled and r.can_add_seat and (friend.family_ids is none or r.course_family_id in friend.family_ids) %}<a class="small" href="{{ url_for('book.friend', public_id=r.session_public_id, order=r.order_public_id, product=r.product_id) }}">Bring a friend</a>{% endif %}
@@ -40,7 +40,7 @@
     </li>
     {% endfor %}
   </ul>
-  <p class="muted small">Need another date? Use “Change date or get credit” on a booking (up to 24 hours before class). For anything else, email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a>.</p>
+  <p class="muted small">Need another date? Use “Change date” on a booking, no less than 24 hours before class. For anything else, email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a>.</p>
   {% else %}
   <div class="empty">
     {% if current_user.signup_intent == 'instructor' and not current_user.has_role('instructor') %}
@@ -61,7 +61,7 @@
     <h2 id="people-title">People you've booked</h2>
     <span class="muted small">{{ others|length }} upcoming seat{{ 's' if others|length != 1 }}</span>
   </div>
-  <p class="muted small">Each person gets an email invite to make their own account, where they see their class, the online part and their certificate.</p>
+  <p class="muted small">Each person gets an email invite to make their own account, where they see their class details.</p>
   <div class="scroll-x"><table class="table">
     <thead><tr><th>Person</th><th>Class</th><th>Invite</th><th></th></tr></thead>
     <tbody>{% for r in others %}{% set st = invite_status.get(r.id) %}

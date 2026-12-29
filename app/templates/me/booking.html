@@ -18,7 +18,7 @@
     <dt>Date</dt><dd class="num">{{ class_date(r.starts_at, r.time_zone) }}</dd>
     <dt>Time</dt><dd class="num">{{ class_time(r.starts_at, r.ends_at, r.time_zone) }}</dd>
     {% if online %}
-    <dt>Place</dt><dd>Online, on Zoom</dd>
+    <dt>Place</dt><dd>Virtual, on Zoom</dd>
     {% if join %}<dt>How to join</dt><dd>{% if join.url %}<a class="btn-small primary" href="{{ join.url }}" target="_blank" rel="noopener">Join on Zoom</a>{% endif %}{% if join.notes %}<p class="small">{{ join.notes }}</p>{% endif %}</dd>{% endif %}
     <dt>Kit</dt><dd>{% if r.virtual_kit == 'own' %}You said you already have a kit.{% elif kits %}{% for k in kits %}{{ k.item }}: {% if k.status == 'to_ship' %}being packed{% elif k.status == 'shipped' %}shipped{% if k.shipped_on %} {{ k.shipped_on.strftime('%b %-d') }}{% endif %}{% if k.tracking_number %} · {% if k.tracking_url %}<a href="{{ k.tracking_url }}" target="_blank" rel="noopener">track it ({{ k.tracking_number }})</a>{% else %}tracking {{ k.tracking_number }}{% endif %}{% endif %}{% elif k.status == 'delivered' %}delivered{% endif %}{{ '; ' if not loop.last }}{% endfor %}{% else %}Bought with this booking.{% endif %}</dd>
     {% else %}
@@ -65,10 +65,10 @@
   {% elif upcoming %}
     <ul class="list small">
       {% if r.status == 'awaiting_payment' %}<li><span><strong>Payment due.</strong> {{ (r.total_cents - r.order_paid_cents)|money }} is still owed{% if r.invoice_due_on %}, due {{ r.invoice_due_on.strftime('%b %-d, %Y') }}{% endif %}. We'll send a payment link, or call us to pay.</span></li>{% endif %}
-      {% if r.delivery_mode == 'blended' %}<li><span><strong>Finish the online part first.</strong> The link is in your confirmation email; bring proof you finished it.</span></li>{% endif %}
+      {% if r.delivery_mode == 'blended' %}<li><span><strong>Finish the online learning first.</strong> The link is in your confirmation email; bring proof you finished it.</span></li>{% endif %}
       {% if r.requires_prerequisites %}<li><span><strong>Prerequisites:</strong> {% if r.prerequisites_done_at %}received, thank you.{% else %}send your current certificate to info@nationsbestcpr.com before class.{% endif %}</span></li>{% endif %}
-      <li><span>Bring a photo ID and arrive 10 minutes early. On the day, you'll sign the class roster on your instructor's tablet.</span></li>
-      <li><span>Need another date? {% if can_change %}<a href="{{ url_for('me.change', public_id=r.public_id) }}">Change date or get credit</a> (up to 24 hours before class), or email{% else %}Email{% endif %} <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a>.</span></li>
+      <li><span>Arrive 10 minutes early. On the day, you'll sign the class roster on the instructor's tablet.</span></li>
+      <li><span>Need another date? {% if can_change %}<a href="{{ url_for('me.change', public_id=r.public_id) }}">Change date</a> (no less than 24 hours before class), or email{% else %}Email{% endif %} <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a>.</span></li>
     </ul>
     {% if r.signed_at %}<p class="small"><span class="status ok">Signed in</span> {{ r.signed_at|office_time }}</p>{% endif %}
   {% else %}

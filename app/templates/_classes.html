@@ -11,7 +11,10 @@
     <label for="{{ anchor }}-city">City</label>
     <select id="{{ anchor }}-city" name="city">
       <option value="">{{ 'Near me' if f.here else 'All cities' }}</option>
-      {% for c in found.cities %}<option value="{{ c.slug }}"{{ ' selected' if f.city == c.slug }}>{{ c.name }}{% if c.slug != 'online' %}, {{ c.state_code }}{% endif %}</option>{% endfor %}
+      {#- 0039: Virtual (live classes on Zoom) first, then Online (non-certification) courses, then the cities. -#}
+      {% for c in found.cities if c.slug == 'online' %}<option value="{{ c.slug }}"{{ ' selected' if f.city == c.slug }}>Virtual (live class on Zoom)</option>{% endfor %}
+      <option value="online-courses"{{ ' selected' if found.online_chosen }}>Online (non-certification)</option>
+      {% for c in found.cities if c.slug != 'online' %}<option value="{{ c.slug }}"{{ ' selected' if f.city == c.slug }}>{{ c.name }}, {{ c.state_code }}</option>{% endfor %}
     </select>
   </div>
   <div class="field">
@@ -47,7 +50,24 @@
 
 {% macro class_rows(found, empty='No classes match. Try another course or a wider date range.', book_endpoint='book.form', book_label='Book', link_target=none) %}
 {% set tgt = (' target="' ~ link_target ~ '" rel="noopener"')|safe if link_target else '' %}
-{% if found.classes %}
+{% if found.online_chosen %}
+<div class="online-courses">
+  <h3>Online courses <span class="muted small">(non-certification)</span></h3>
+  <p class="muted small">Self-paced courses you take online. These don't include a hands-on skills session, so most aren't a
+    certification; each course says what you get.</p>
+  {% if found.online_courses %}
+  <ul class="class-rows">
+    {% for o in found.online_courses %}
+    <li class="class-row"><span class="cr-what"><strong>{{ o.name }}</strong>{% if o.note %}<span class="muted small">{{ o.note }}</span>{% endif %}</span>
+      {% if o.price_cents is defined and o.price_cents %}<span class="cr-price"><strong class="num">{{ o.price_cents|money }}</strong></span>{% endif %}
+      {% if o.url %}<a class="pill small-pill" href="{{ o.url }}" target="_blank" rel="noopener">Start <span class="arrow" aria-hidden="true">→</span></a>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="empty">Our online courses will be listed here soon. Meanwhile, email <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a>.</div>
+  {% endif %}
+</div>
+{% elif found.classes %}
 <p class="muted small num results-line">
   {{ (found.page - 1) * found.f.per + 1 }}–{{ (found.page - 1) * found.f.per + found.classes|length }} of {{ found.total }} upcoming class{{ 'es' if found.total != 1 }}{% if found.chosen %} in {{ found.chosen.name }}{% if found.chosen.slug != 'online' %}, {{ found.chosen.state_code }}{% endif %}{% endif %}
 </p>
@@ -60,7 +80,7 @@
       <li class="class-row">
         <span class="cr-time num">{{ class_time(c.starts_at, c.ends_at, c.time_zone) }}</span>
         <span class="cr-what"><a href="/{{ c.city_slug }}/{{ c.course_slug }}/{{ c.slug }}/"{{ tgt }}><strong>{{ c.course_name }}</strong></a><span class="muted small">{{ c.delivery_mode|capitalize }}</span></span>
-        <span class="cr-where">{{ c.site_name }}<span class="muted small">{% if c.site_city == 'Online' %}Join from home{% else %}{{ c.site_city }}, {{ c.state_code }}{% endif %}{% if c.miles is not none %} · <span class="num">{{ c.miles|round|int }} mi</span>{% endif %}</span></span>
+        <span class="cr-where">{{ c.site_name }}<span class="muted small">{% if c.site_city == 'Online' %}Virtual: join from home{% else %}{{ c.site_city }}, {{ c.state_code }}{% endif %}{% if c.miles is not none %} · <span class="num">{{ c.miles|round|int }} mi</span>{% endif %}</span></span>
         <span class="cr-price">{% for o in c.offers or [] %}<span>{{ o.name }} <strong class="num">{{ o.price|money }}</strong></span>{% endfor %}</span>
         {#- No seats-left count (12/7 decision): a low number puts students off and shows competitors our numbers. -#}
         {% if c.seats_left <= 0 %}

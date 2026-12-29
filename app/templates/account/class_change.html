@@ -24,14 +24,15 @@
       <p class="notice ok" role="status"><strong>You're booked in the new class.</strong> Your booking page and calendar show the new date and place.</p>
       <a class="pill red" href="{{ url_for('me.home') }}" style="align-self:flex-start">My bookings <span class="arrow" aria-hidden="true">→</span></a>
     {% elif done or found.answer == 'declined' %}
-      <p class="notice" role="status"><strong>Thanks, we've noted that the new class doesn't work for you.</strong> You keep your seat for now; our team will be in touch with other dates, or sign in and use "Change date or get credit" on your booking.</p>
+      <p class="notice" role="status"><strong>Thanks, we've noted that the new class doesn't work for you.</strong> Sign in and use "Change date" on your booking to pick another date, or our team will be in touch.</p>
     {% else %}
       <form method="post" class="row-actions wrap">
         {{ csrf_input() }}
         <button class="pill red" type="submit" name="choice" value="accept">Yes, book me in the new class <span class="arrow" aria-hidden="true">→</span></button>
-        <button class="pill" type="submit" name="choice" value="decline">The new one doesn't work for me</button>
+        <button class="pill" type="submit" name="choice" value="decline">The new one doesn't work for me, pick another date</button>
       </form>
-      <p class="small muted">Until you answer, you keep your seat in the original class.</p>
+      {% if blended %}<p class="small">Your online learning counts for the new date and time: there's nothing to redo.</p>{% endif %}
+      <p class="small muted">Please let us know as soon as you can, so we can plan the class.</p>
     {% endif %}
   </section>
   {% endif %}

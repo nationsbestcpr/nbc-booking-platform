@@ -37,6 +37,19 @@ def out_of_the_way(app):
                               WHERE created_at >= :t AND starts_at < now() + interval '60 days'"""), {"t": started})
 
 
+@pytest.fixture(autouse=True)
+def student_credits_on(app):
+    """0039 pauses students' credits (Phase 2); these tests cover the feature itself, so it's on for them."""
+    from sqlalchemy import text as _t
+    from app import db as _db
+    with app.app_context(), _db.transaction() as conn:
+        conn.execute(_t("UPDATE app_settings SET value = 'true' WHERE key = 'self_service_credit_enabled'"))
+    yield
+    with app.app_context(), _db.transaction() as conn:
+        conn.execute(_t("UPDATE app_settings SET value = 'false' WHERE key = 'self_service_credit_enabled'"))
+
+
+
 def soon(days: float) -> datetime:
     return datetime.now(timezone.utc) + timedelta(days=days)
 
@@ -77,7 +90,7 @@ def test_a_student_moves_their_seat_to_a_class_nearby_once(client, run, q):
 
 
 def test_no_move_within_24_hours_and_instructor_training_goes_to_the_team(client, run, q):
-    run("UPDATE app_settings SET value = '0' WHERE key = 'checkout_online_close_days'")   # 0037: booked earlier
+    run("UPDATE app_settings SET value = '0' WHERE key = 'checkout_online_close_hours'")   # 0037: booked earlier
     a, b = new_class(run, seats=3, starts_at=soon(0.5)), new_class(run, seats=3, starts_at=soon(5))
     seat = my_seat(client, run, q, a["id"])
     assert "within 24 hours" in text_of(client.get(f"/my/bookings/{seat['public_id']}/change"))
@@ -85,7 +98,7 @@ def test_no_move_within_24_hours_and_instructor_training_goes_to_the_team(client
                {"to": b["public_id"]})
     assert res.status_code == 400
     assert q("SELECT session_id FROM registrations WHERE id = :r", r=seat["id"])[0]["session_id"] == a["id"]
-    run("UPDATE app_settings SET value = '1' WHERE key = 'checkout_online_close_days'")
+    run("UPDATE app_settings SET value = '5' WHERE key = 'checkout_online_close_hours'")
 
 
 def test_a_class_nbc_cancelled_can_always_be_moved_and_doesnt_count(client, run, q):
@@ -146,7 +159,8 @@ def test_a_seat_becomes_a_credit_code_that_pays_for_another_booking(app, client,
     form = f"/book/{b['public_id']}"
     res = client.post(form, data={"csrf_token": csrf_from(client, form), "product_id": str(pid), "seats": "1",
                                   "buyer_first_name": "Wren", "buyer_last_name": "Waiting", "buyer_attends": "yes",
-                                  "credit_code": c["code"].lower().replace("-", " ")})
+                                  "buyer_phone": "(804) 555-0100", "agree_terms": "yes", "agree_online": "yes",
+                                  "a0_dob": "1990-04-02", "credit_code": c["code"].lower().replace("-", " ")})
     assert res.status_code == 303, text_of(res)
     order = q("""SELECT o.status, o.discount_cents, o.total_cents FROM orders o
                   JOIN credit_redemptions d ON d.order_id = o.id WHERE d.credit_code_id = :c""", c=c["id"])[0]

@@ -154,4 +154,37 @@ def init_app(app: Flask) -> None:
 
     @app.context_processor
     def _window():
-        return {"must_choose_password": bool(g.get("must_choose_password"))}
+        out = {"must_choose_password": bool(g.get("must_choose_password"))}
+        if out["must_choose_password"]:
+            from . import auth
+            user = auth.current_user()
+            out["window_needs_birth_date"] = bool(user and needs_birth_date(user.email))
+        return out
+
+
+def needs_birth_date(email: str) -> bool:
+    """0039: a friend (or anyone booked by someone else) gives their own date of birth when they set up the account:
+    asked while birth dates are required and one of their upcoming seats has none."""
+    from . import booking_setup
+    if not booking_setup.setting("require_birth_date", False):
+        return False
+    return bool(db.fetch_value("""SELECT 1 FROM registrations r JOIN sessions s ON s.id = r.session_id
+                                   WHERE lower(r.attendee_email) = lower(:e) AND r.attendee_birth_date IS NULL
+                                     AND r.status IN ('confirmed', 'awaiting_payment') AND s.starts_at > now()
+                                   LIMIT 1""", e=email))
+
+
+def save_birth_date(email: str, raw: str) -> None:
+    """Their date of birth onto their upcoming seats that have none (0039)."""
+    from datetime import date
+    try:
+        d = date.fromisoformat((raw or "").strip())
+    except ValueError:
+        raise PasswordError("birth_date", "Enter your date of birth.") from None
+    if d > date.today() or d.year < date.today().year - 110:
+        raise PasswordError("birth_date", "Check your date of birth.")
+    with db.transaction() as conn:
+        conn.execute(text("""UPDATE registrations r SET attendee_birth_date = :d
+                              FROM sessions s WHERE s.id = r.session_id AND lower(r.attendee_email) = lower(:e)
+                               AND r.attendee_birth_date IS NULL AND r.status IN ('confirmed', 'awaiting_payment')
+                               AND s.starts_at > now()"""), {"d": d, "e": email})

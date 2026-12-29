@@ -55,13 +55,17 @@ def order_from(q, location: str) -> dict:
 
 
 def booking_form(client, s, *, seats=1, attends="yes", others=(), extra=None, product=None):
-    path = f"/book/{s['public_id']}?seats={seats}"
+    path = f"/book/{s['public_id']}?seats={seats}" + ("&as=business" if seats > 1 else "")
     data = {"csrf_token": csrf_from(client, path), "seats": seats,
             "product_id": product or on_sale_product(client, s), "buyer_first_name": "Dana",
-            "buyer_last_name": "Buyer", "buyer_attends": attends}
+            "buyer_last_name": "Buyer", "buyer_attends": attends, "buyer_phone": "(757) 555-0100",
+            "agree_terms": "yes", "agree_online": "yes", "a0_dob": "1990-04-02",
+            "booking_type": "business" if seats > 1 else "individual", "business_name": "Dana's Daycare",
+            "business_employees": "1-10"}
     start = 1 if attends == "yes" else 0
     for i, (first, email) in enumerate(others, start=start):
-        data.update({f"a{i}_first": first, f"a{i}_last": "Person", f"a{i}_email": email})
+        data.update({f"a{i}_first": first, f"a{i}_last": "Person", f"a{i}_email": email, f"a{i}_dob": "1991-05-03",
+                     f"a{i}_phone": "(757) 555-0111"})
     data.update(extra or {})
     return client.post(f"/book/{s['public_id']}", data=data)
 
@@ -72,14 +76,14 @@ def test_booking_for_others_links_everyone_in_ghl_and_invites_them(fake, on_sale
     buyer = unique_email("employer")
     staff1, staff2 = unique_email("staff"), unique_email("staff")
     signed_in_as(client, buyer)
-    page = text_of(client.get(f"/book/{on_sale['public_id']}?seats=2"))
-    assert "Each person needs their own email." in page
-    assert "We'll email them an invite to make their own account" in page
+    page = text_of(client.get(f"/book/{on_sale['public_id']}?seats=2&as=business"))
+    assert "Each person needs their own email." in page and "Your business" in page
+    assert "they'll receive their own confirmation email with the class details" in page
     res = booking_form(client, on_sale, seats=2, attends="no", others=[("Sam", staff1), ("Lee", staff2)])
     assert res.status_code == 303
     order = order_from(q, res.headers["Location"])
     done = text_of(client.get(res.headers["Location"]))
-    assert "We're emailing Sam, Lee an invite" in done
+    assert "Sam, Lee will receive their own confirmation email" in done
     fake.ghl_contact_fields += ["nbc_message_subject", "nbc_message_eyebrow", "nbc_message_heading",
                                 "nbc_message_body", "nbc_message_button", "nbc_message_link"]
     with app.app_context():
@@ -323,12 +327,13 @@ def test_admin_form_explains_mistakes(client, sign_in):
 
 def test_bring_a_friend_before_and_after_paying(fake, on_sale, client, q, app, setting):
     setting("bring_a_friend_discount_cents", 1000)
+    setting("bring_a_friend_price_cents", None)               # 0039 sets $75; this test prices by the discount
     me, pal = unique_email("me"), unique_email("pal")
     signed_in_as(client, me)
     page = re.sub(r"<[^>]+>", "", text_of(client.get(f"/book/{on_sale['public_id']}")))
-    assert "Bring a friend" in page and "Their seat is $10 off" in page
-    res = booking_form(client, on_sale, extra={"bring_friend": "yes", "a1_first": "Pal", "a1_last": "Friend",
-                                               "a1_email": pal})
+    assert "Bring a friend" in page and "$10 off each" in page and "up to 2 friends" in page
+    res = booking_form(client, on_sale, extra={"friends": "1", "a1_first": "Pal", "a1_last": "Friend",
+                                               "a1_email": pal, "a1_phone": "(757) 555-0133"})
     assert res.status_code == 303
     cs_id = res.headers["Location"].rsplit("/", 1)[1]
     sent = fake.stripe_sessions[cs_id]
@@ -350,7 +355,8 @@ def test_bring_a_friend_before_and_after_paying(fake, on_sale, client, q, app, s
     pal2 = unique_email("pal2")
     res = client.post(f"/book/{on_sale['public_id']}/friend", data={
         "csrf_token": csrf_from(client, path), "order": str(order["public_id"]),
-        "product_id": on_sale_product(client, on_sale), "a0_first": "Second", "a0_last": "Pal", "a0_email": pal2})
+        "product_id": on_sale_product(client, on_sale), "a0_first": "Second", "a0_last": "Pal", "a0_email": pal2,
+        "a0_phone": "(757) 555-0122"})
     assert res.status_code == 303
     cs2 = res.headers["Location"].rsplit("/", 1)[1]
     second = q("SELECT o.* FROM orders o JOIN checkout_sessions c ON c.order_id = o.id "

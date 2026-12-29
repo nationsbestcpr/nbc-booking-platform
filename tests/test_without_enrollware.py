@@ -184,7 +184,7 @@ def test_a_student_sees_their_booking_calendar_file_and_receipt(client, sign_in,
     sign_in("riley.brooks@example.test")
     assert f"/my/bookings/{seat['public_id']}" in text_of(client.get("/my"))
     page = text_of(client.get(f"/my/bookings/{seat['public_id']}"))
-    assert "When and where" in page and "Add to my calendar" in page and "Bring a photo ID" in page
+    assert "When and where" in page and "Add to my calendar" in page and "photo ID" not in page
     ics = client.get(f"/my/bookings/{seat['public_id']}/class.ics")
     body = ics.get_data(as_text=True)
     assert ics.mimetype == "text/calendar" and "BEGIN:VEVENT" in body and "DTSTART:" in body

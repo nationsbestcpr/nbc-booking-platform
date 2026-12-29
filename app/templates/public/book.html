@@ -24,11 +24,11 @@
       <ul>
         <li><span><strong class="num">{{ class_date(s.starts_at, s.time_zone) }}</strong><br><span class="num">{{ class_time(s.starts_at, s.ends_at, s.time_zone) }}</span></span></li>
         {% if virtual %}
-        <li><span><strong>Online, on Zoom</strong><br>You join from home. How to join is in your confirmation.</span></li>
+        <li><span><strong>Virtual, on Zoom</strong><br>You join from home. How to join is in your confirmation.</span></li>
         <li><span>Virtual class: online coursework first, then the skills session live with an instructor, using your kit.</span></li>
         {% else %}
         <li><span><strong>{{ s.site_name }}</strong><br>{{ s.address_line1 }}{% if s.address_line2 %}, {{ s.address_line2 }}{% endif %}<br>{{ s.site_city }}, {{ s.site_state }} {{ s.postal_code }}</span></li>
-        <li><span>{{ s.delivery_mode|capitalize }} class{% if s.delivery_mode == 'blended' %}: an online part before class day, then the skills session here{% endif %}</span></li>
+        <li><span>{{ s.delivery_mode|capitalize }} class{% if s.delivery_mode == 'blended' %}: online learning before class day, then the skills session here{% endif %}</span></li>
         {% endif %}
         {% if s.parking_notes_public %}<li><span>Parking: {{ s.parking_notes_public }}</span></li>{% endif %}
       </ul>
@@ -109,23 +109,35 @@
     </div>
     {% else %}
     <div class="auth-form">
+      <nav class="choice-tiles booking-type" aria-label="Who is this booking for?">
+        <a class="tile{{ ' is-picked' if btype == 'individual' }}" href="{{ url_for('book.form', public_id=s.public_id, product=product_id) }}" {{ 'aria-current=true' if btype == 'individual' }}>
+          <strong>Individual</strong><span>One seat, for you or someone you're booking for.</span></a>
+        {% if s.seats_left >= biz_min %}
+        <a class="tile{{ ' is-picked' if btype == 'business' }}" href="{{ url_for('book.form', public_id=s.public_id, product=product_id, **{'as': 'business', 'seats': [seats, biz_min]|max}) }}" {{ 'aria-current=true' if btype == 'business' }}>
+          <strong>Business</strong><span>{{ biz_min }} seats or more, for your team.</span></a>
+        {% endif %}
+      </nav>
+      {% if btype == 'business' %}
       <form method="get" action="{{ url_for('book.form', public_id=s.public_id) }}" class="seat-picker">
+        <input type="hidden" name="as" value="business">
         <div class="field">
           <label for="seats">How many seats?</label>
           <div class="seat-row">
             <select id="seats" name="seats">
-              {% for n in range(1, [s.seats_left, 10]|min + 1) %}<option value="{{ n }}" {{ 'selected' if n == seats }}>{{ n }} seat{{ 's' if n > 1 }}</option>{% endfor %}
+              {% for n in range(biz_min, [s.seats_left, 10]|min + 1) %}<option value="{{ n }}" {{ 'selected' if n == seats }}>{{ n }} seats</option>{% endfor %}
             </select>
             {% if product_id %}<input type="hidden" name="product" value="{{ product_id }}">{% endif %}
             <button class="pill plain light-border" type="submit">Update</button>
           </div>
-          <span class="hint">Booking for a group or your staff? Pick the number of people; each gets their own seat and certificate.</span>
+          <span class="hint">A business booking is for a business organizing a class for its team and buying more than one seat. Each person gets their own seat and certificate.</span>
         </div>
       </form>
+      {% endif %}
 
       <form method="post" action="{{ url_for('book.submit', public_id=s.public_id) }}" novalidate id="book-form">
         {{ csrf_input() }}
         <input type="hidden" name="seats" value="{{ seats }}">
+        <input type="hidden" name="booking_type" value="{{ btype }}">
         <div class="book-form">
           {% if testing %}<p class="notice warn" role="note"><strong>Test booking.</strong> No payment is taken: the seat is confirmed at once and recorded like a paid booking. This only happens on the test site, before card payments are switched on.</p>{% endif %}
           {% if error or wl_error %}<p class="alert" role="alert">{{ error or wl_error }}</p>{% endif %}
@@ -147,8 +159,19 @@
           </div>
           <div class="row-2">
             <div class="field"><span class="label" id="be-label">Email</span><p class="readonly" aria-labelledby="be-label">{{ buyer.email }}</p><span class="hint">Your account's email: your receipt goes here.</span></div>
-            <div class="field"><label for="bp">Mobile phone <span class="muted">(optional)</span></label><input type="text" inputmode="tel" id="bp" name="buyer_phone" value="{{ form.buyer_phone or buyer.phone }}" autocomplete="tel"><span class="hint">For class-day texts.</span></div>
+            <div class="field"><label for="bp">Mobile phone</label><input type="text" inputmode="tel" id="bp" name="buyer_phone" value="{{ form.buyer_phone or buyer.phone }}" autocomplete="tel" required><span class="hint">For class-day texts.</span></div>
           </div>
+          {% if btype == 'business' %}
+          <h2>Your business</h2>
+          <div class="row-2">
+            <div class="field"><label for="biz_name">Business name</label><input type="text" id="biz_name" name="business_name" value="{{ form.business_name or '' }}" autocomplete="organization" maxlength="200" required></div>
+            <div class="field"><label for="biz_web">Website <span class="muted">(optional)</span></label><input type="url" id="biz_web" name="business_website" value="{{ form.business_website or '' }}" placeholder="https://" maxlength="300"></div>
+          </div>
+          <div class="field"><label for="biz_size">Number of employees</label>
+            <select id="biz_size" name="business_employees" required style="max-width:16rem"><option value="">Pick one</option>
+              {% for v in ['1-10', '11-50', '51-200', '201-500', '500+'] %}<option value="{{ v }}"{{ ' selected' if form.business_employees == v }}>{{ v }}</option>{% endfor %}
+            </select></div>
+          {% endif %}
 
           <h2>Who's attending</h2>
           <div class="notice email-rule" role="note" id="email-rule">
@@ -171,36 +194,43 @@
                 <div class="field"><label for="a{{ i }}l">Last name</label><input type="text" id="a{{ i }}l" name="a{{ i }}_last" value="{{ form.get('a%d_last' % i, '') }}"></div>
                 <div class="field"><label for="a{{ i }}e">Their own email</label><input type="email" id="a{{ i }}e" name="a{{ i }}_email" value="{{ form.get('a%d_email' % i, '') }}"></div>
               </div>
-              <p class="hint small invite-note">We'll email them an invite to make their own account, where they'll find the class, the online part and their certificate. You'll see everyone you booked on your dashboard.</p>
+              <p class="hint small invite-note">Upon registration, they'll receive their own confirmation email with the class details.</p>
             </div>
             {% if ask_birth_date %}
-            <div class="field dob-field"><label for="a{{ i }}d">Date of birth</label><input type="date" id="a{{ i }}d" name="a{{ i }}_dob" value="{{ form.get('a%d_dob' % i, '') }}" autocomplete="{{ 'bday' if i == 0 else 'off' }}" required><span class="hint">The attendee's. Instructors see if a student is under 18.</span></div>
+            <div class="field dob-field"><label for="a{{ i }}d">Date of birth</label><input type="date" id="a{{ i }}d" name="a{{ i }}_dob" value="{{ form.get('a%d_dob' % i, '') }}" autocomplete="{{ 'bday' if i == 0 else 'off' }}" required></div>
             {% endif %}
             {% if virtual %}{{ kit_choice(i) }}{% endif %}
             {{ bf.person_extras(questions, addons, 'a%d' % i, form) }}
           </fieldset>
           {% endfor %}
 
-          {% if friend.enabled and s.seats_left > seats %}
+          {% if friend_max > 0 %}
           <fieldset class="field friend-card">
             <legend class="sr-only">Bring a friend</legend>
-            <label class="friend-toggle"><input type="checkbox" name="bring_friend" value="yes" {{ 'checked' if form.get('bring_friend') == 'yes' }}>
-              <span><strong>Bring a friend</strong>
-                <span class="small">{% if friend.price_cents is not none %}Add a seat for a friend in this class. Their seat is <strong class="num">{{ friend.price_cents|money }}</strong>.{% elif friend.discount_cents %}Add a seat for a friend in this class. Their seat is <strong class="num">{{ friend.discount_cents|money }}</strong> off.{% else %}Add a seat for a friend in this class. It's quicker together, and they get their own certificate.{% endif %}</span></span>
-            </label>
-            <div class="friend-fields">
-              <div class="row-3">
-                <div class="field"><label for="a{{ seats }}f">Friend's first name</label><input type="text" id="a{{ seats }}f" name="a{{ seats }}_first" value="{{ form.get('a%d_first' % seats, '') }}"></div>
-                <div class="field"><label for="a{{ seats }}l">Last name</label><input type="text" id="a{{ seats }}l" name="a{{ seats }}_last" value="{{ form.get('a%d_last' % seats, '') }}"></div>
-                <div class="field"><label for="a{{ seats }}e">Their own email</label><input type="email" id="a{{ seats }}e" name="a{{ seats }}_email" value="{{ form.get('a%d_email' % seats, '') }}"></div>
-              </div>
-              {% if ask_birth_date %}
-              <div class="field dob-field"><label for="a{{ seats }}d">Friend's date of birth</label><input type="date" id="a{{ seats }}d" name="a{{ seats }}_dob" value="{{ form.get('a%d_dob' % seats, '') }}"></div>
-              {% endif %}
-              <p class="hint small">We'll email your friend an invite to make their own account.</p>
-              {% if virtual %}{{ kit_choice(seats) }}{% endif %}
-              {{ bf.person_extras(questions, addons, 'a%d' % seats, form) }}
+            <div class="friend-toggle"><span><strong>Bring a friend</strong>
+                <span class="small">{% if friend.price_cents is not none %}Add a seat for a friend in this class: <strong class="num">{{ friend.price_cents|money }}</strong> each{% elif friend.discount_cents %}Add a seat for a friend in this class: <strong class="num">{{ friend.discount_cents|money }}</strong> off each{% else %}Add a seat for a friend in this class{% endif %}{% if friend_max > 1 %}, up to {{ friend_max }} friends{% endif %}.</span></span>
+              <label class="sr-only" for="friends">How many friends?</label>
+              <select id="friends" name="friends" data-friends style="max-width:12rem">
+                <option value="0">No friends</option>
+                {% for n in range(1, friend_max + 1) %}<option value="{{ n }}"{{ ' selected' if form.get('friends')|string == n|string or (n == 1 and form.get('bring_friend') == 'yes') }}>{{ n }} friend{{ 's' if n > 1 }}</option>{% endfor %}
+              </select>
             </div>
+            {% for k in range(friend_max) %}{% set i = seats + k %}
+            <div class="friend-fields" data-friend="{{ k + 1 }}">
+              <p class="small"><strong>Friend {{ k + 1 }}</strong></p>
+              <div class="row-2">
+                <div class="field"><label for="a{{ i }}f">First name</label><input type="text" id="a{{ i }}f" name="a{{ i }}_first" value="{{ form.get('a%d_first' % i, '') }}"></div>
+                <div class="field"><label for="a{{ i }}l">Last name</label><input type="text" id="a{{ i }}l" name="a{{ i }}_last" value="{{ form.get('a%d_last' % i, '') }}"></div>
+              </div>
+              <div class="row-2">
+                <div class="field"><label for="a{{ i }}e">Their own email</label><input type="email" id="a{{ i }}e" name="a{{ i }}_email" value="{{ form.get('a%d_email' % i, '') }}"></div>
+                <div class="field"><label for="a{{ i }}p">Their mobile phone</label><input type="text" inputmode="tel" id="a{{ i }}p" name="a{{ i }}_phone" value="{{ form.get('a%d_phone' % i, '') }}"></div>
+              </div>
+              <p class="hint small">Upon registration, your friend will receive their own confirmation email with the class details.</p>
+              {% if virtual %}{{ kit_choice(i) }}{% endif %}
+              {{ bf.person_extras(questions, addons, 'a%d' % i, form) }}
+            </div>
+            {% endfor %}
           </fieldset>
           {% endif %}
 
@@ -240,23 +270,29 @@
           {% endif %}
 
           <div class="field credit-field">
-            <label for="credit_code">Credit or company code <span class="muted">(optional)</span></label>
-            <input type="text" id="credit_code" name="credit_code" value="{{ form.get('credit_code', '') }}" placeholder="NBC-XXXX-XXXX" autocomplete="off" maxlength="20" style="max-width:16rem;text-transform:uppercase">
-            <span class="hint">A credit code from an earlier booking, or a company code from your employer.</span>
+            <label for="credit_code">Promo code <span class="muted">(optional)</span></label>
+            <input type="text" id="credit_code" name="credit_code" value="{{ form.get('credit_code', '') }}" autocomplete="off" maxlength="20" style="max-width:16rem;text-transform:uppercase">
           </div>
+
+          <fieldset class="field terms-agree">
+            <legend class="sr-only">Terms</legend>
+            <label class="check"><input type="checkbox" name="agree_terms" value="yes" required {{ 'checked' if form.get('agree_terms') == 'yes' }}> I have read and agree to the <a href="{{ url_for('book.terms', kind=terms.slug) }}" target="_blank" rel="noopener">{{ terms.title|lower }}</a>: refunds and transfers, arriving late and the weather policy.</label>
+            {% if s.delivery_mode == 'blended' or virtual %}
+            <label class="check"><input type="checkbox" name="agree_online" value="yes" required {{ 'checked' if form.get('agree_online') == 'yes' }}> I understand the online learning must be completed before class. I'll get the link by email after I register, and I can't attend without it.</label>
+            {% endif %}
+          </fieldset>
 
           <div class="book-submit">
           <div class="total-bar" aria-live="polite">
             <span>Total</span>
             <strong class="num" id="book-total" data-seats="{{ seats }}">{{ (s.offers[0].price_cents * seats)|money if s.offers else '' }}</strong>
-            <span class="small muted">Codes come off on the payment page.</span>
+            <span class="small muted">Discount will be applied on the payment page.</span>
           </div>
 
           {% if testing %}
           <button class="pill red" type="submit" style="align-self:flex-start">Book (test, no payment) <span class="arrow" aria-hidden="true">→</span></button>
           {% else %}
-          <p class="small muted">Nothing is held yet. When you press Continue, your seat{{ 's are' if seats > 1 else ' is' }} held for 15 minutes while you pay on Stripe's secure page.</p>
-          {% if card_note %}<p class="small muted">Stripe keeps your card (NBC never sees the number), so if you change to a class that costs more, we can charge the difference without sending you a new payment page.</p>{% endif %}
+          <p class="small muted">Nothing is held yet.</p>
           <button class="pill red" type="submit" style="align-self:flex-start">Continue to payment <span class="arrow" aria-hidden="true">→</span></button>
           {% endif %}
           </div>
@@ -267,16 +303,18 @@
           var form = document.getElementById('book-form');
           var total = document.getElementById('book-total');
           if (!form || !total) return;
+          function friendCount() { var f = form.querySelector('[data-friends]'); return f ? parseInt(f.value, 10) || 0 : 0; }
           function money(c) { return '$' + (c / 100).toFixed(2).replace(/\.00$/, ''); }
           function update() {
             var p = form.querySelector('input[name="product_id"]:checked');
             if (!p) return;
             var seats = parseInt(total.dataset.seats, 10), sum = seats * parseInt(p.dataset.price, 10);
-            var friend = form.querySelector('input[name="bring_friend"]');
-            var friendOn = friend && friend.checked;
-            if (friendOn) sum += parseInt(p.dataset.friendPrice, 10);
+            var nf = friendCount();
+            form.querySelectorAll('[data-friend]').forEach(function (el) { el.hidden = Number(el.dataset.friend) > nf; });
+            sum += nf * parseInt(p.dataset.friendPrice, 10);
+            function off(el) { var b = el.closest('[data-friend]'); return b && b.hidden; }
             form.querySelectorAll('.addon-pick input:checked').forEach(function (a) {
-              if (!friendOn && a.closest('.friend-fields')) return;
+              if (off(a)) return;
               sum += parseInt(a.dataset.price, 10);
             });
             // 0033: virtual kits follow the course picked; the address shows only when a kit is bought.
@@ -284,7 +322,7 @@
               var kit = parseInt(p.dataset.kitPrice, 10), bought = 0;
               form.querySelectorAll('.kit-price').forEach(function (el) { el.textContent = money(kit); });
               form.querySelectorAll('.kit-choice input[value="bought"]:checked').forEach(function (k) {
-                if (!friendOn && k.closest('.friend-fields')) return;
+                if (off(k)) return;
                 bought += 1;
               });
               sum += bought * kit;
@@ -304,10 +342,8 @@
             var attends = form.querySelector('input[name="buyer_attends"]:checked');
             if (!attends || attends.value === 'yes') list.push({el: null, v: mine, who: 'You'});
             form.querySelectorAll('input[type="email"][name^="a"]').forEach(function (el) {
-              if (el.closest('.friend-fields')) {
-                var friend = form.querySelector('input[name="bring_friend"]');
-                if (!friend || !friend.checked) return;
-              }
+              var fb = el.closest('[data-friend]');
+              if (fb && fb.hidden) return;
               var seat = el.closest('.attendee');
               if (seat && seat.classList.contains('first-seat') && (!attends || attends.value === 'yes')) return;
               var v = (el.value || '').trim().toLowerCase();

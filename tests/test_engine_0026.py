@@ -33,7 +33,7 @@ def setting(run, key: str, value: str) -> None:
 @pytest.fixture(autouse=True)
 def _restore_settings(run):
     yield
-    for k, v in (("google_review_url", '""'), ("class_survey_url", '""'), ("require_birth_date", "false"),
+    for k, v in (("google_review_url", '""'), ("class_survey_url", '""'), ("require_birth_date", "true"),
                  ("bring_a_friend_price_cents", "null")):
         setting(run, k, v)
     run("DELETE FROM staff_group_members")

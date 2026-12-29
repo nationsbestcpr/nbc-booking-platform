@@ -2,7 +2,7 @@
 {% import "_roster.html" as rl with context %}
 {% block title %}{{ s.course_name }} · {{ class_date(s.starts_at, s.time_zone) }}{% endblock %}
 {% block heading %}{{ s.course_name }} <span class="accent">{{ class_date(s.starts_at, s.time_zone) }}</span>{% endblock %}
-{% block subhead %}<p><span class="num">{{ class_time(s.starts_at, s.ends_at, s.time_zone) }}</span> · {% if s.delivery_mode == 'virtual' %}Online, on Zoom{% else %}{{ s.site_name }}, {{ s.address_line1 }}, {{ s.site_city }}{% endif %} ·
+{% block subhead %}<p><span class="num">{{ class_time(s.starts_at, s.ends_at, s.time_zone) }}</span> · {% if s.delivery_mode == 'virtual' %}Virtual, on Zoom{% else %}{{ s.site_name }}, {{ s.address_line1 }}, {{ s.site_city }}{% endif %} ·
   <span class="status {{ 'ok' if can.assignment.role == 'lead' else 'wait' }}">{{ can.assignment.role|teaching_role }}</span>
   {% if s.status == 'completed' %} · <span class="status ok">Finished</span>{% endif %}</p>{% endblock %}
 {% block actions %}

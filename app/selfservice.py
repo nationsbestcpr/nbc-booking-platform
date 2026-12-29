@@ -120,10 +120,21 @@ _MILES = """3958.8 * 2 * asin(sqrt(
           * power(sin(radians((si.longitude - CAST(:lng AS float)) / 2)), 2)))"""
 
 
-def _targets(conn: Connection, r: dict, *, only: int | None = None) -> list[dict]:
+WIDER_MILES = (25, 50, 100)      # 0039: "more classes further away" choices under the nearby list
+
+
+def _targets(conn: Connection, r: dict, *, only: int | None = None, miles: float | None = None,
+             origin: tuple[float, float] | None = None, beyond: float | None = None) -> list[dict]:
+    """Classes the seat can move to: within cfg miles of the class's location (or of `origin`, the student's own
+    location, 0039), or within `miles` when given; `beyond` leaves out those within that many miles."""
     cfg = r["cfg"]
+    if origin:
+        r = {**r, "latitude": origin[0], "longitude": origin[1]}
     has_point = r["latitude"] is not None and r["longitude"] is not None
     near = f"si.latitude IS NOT NULL AND {_MILES} <= :miles" if has_point else "s.metro_id = :metro"
+    if has_point and beyond is not None:
+        near += f" AND {_MILES} > :beyond"
+    order_by = "miles, s.starts_at" if has_point and (origin or beyond is not None) else "s.starts_at, si.name"
     return [dict(x) for x in conn.execute(text(f"""
         SELECT s.id, s.public_id, s.starts_at, s.ends_at, s.time_zone, s.delivery_mode,
                si.name AS site_name, si.address_line1, si.city AS site_city, si.state_code AS site_state,
@@ -144,19 +155,27 @@ def _targets(conn: Connection, r: dict, *, only: int | None = None) -> list[dict
            AND NOT EXISTS (SELECT 1 FROM waitlist_entries w WHERE w.session_id = s.id AND w.status = 'waiting')
            AND {near}
            AND (CAST(:only AS bigint) IS NULL OR s.id = CAST(:only AS bigint))
-         ORDER BY s.starts_at, si.name
+         ORDER BY {order_by}
          LIMIT 30
-    """), {"p": r["product_id"], "fam": r["course_family_id"], "from_s": r["session_id"], "cut": cfg["cutoff_hours"],
+    """), {"beyond": beyond, "p": r["product_id"], "fam": r["course_family_id"], "from_s": r["session_id"], "cut": cfg["cutoff_hours"],
            "days": cfg["days"], "from_at": r["starts_at"], "price": r["unit_price_cents"], "lat": r["latitude"], "lng": r["longitude"],
-           "miles": cfg["miles"], "metro": r["metro_id"], "only": only}).mappings()]
+           "miles": miles or cfg["miles"], "metro": r["metro_id"], "only": only}).mappings()]
 
 
-def move_options(registration_id: int) -> dict:
-    """{allowed, why, classes, cfg}: whether the seat can move and where to."""
+def move_options(registration_id: int, *, wider: int | None = None,
+                 origin: tuple[float, float] | None = None) -> dict:
+    """{allowed, why, classes, further, wider, cfg}: whether the seat can move and where to. `classes` are within the
+    usual miles; `further` (0039, Bre 12/29) are more, up to `wider` miles, so a city whose classes are 16-30 miles apart
+    still offers them. Distances are from the student's own location when `origin` is given."""
     conn = db.connection()
     r = _seat(conn, registration_id)
     why = _why_not_move(r)
-    return {"allowed": why is None, "why": why, "classes": [] if why else _targets(conn, r), "cfg": r["cfg"],
+    wider = wider if wider in WIDER_MILES else WIDER_MILES[0]
+    near = [] if why else _targets(conn, r, origin=origin)
+    further = [] if why else _targets(conn, r, origin=origin, miles=max(wider, r["cfg"]["miles"]),
+                                      beyond=r["cfg"]["miles"])
+    return {"allowed": why is None, "why": why, "classes": near, "further": further, "wider": wider,
+            "wider_choices": WIDER_MILES, "from_you": bool(origin), "cfg": r["cfg"],
             "displaced": r["status"] == "displaced"}
 
 
@@ -186,7 +205,7 @@ def move(registration_id: int, to_session_id: int) -> dict:
             why = _why_not_move(r)
             if why:
                 raise SelfServiceError(why)
-            if not _targets(conn, r, only=to_session_id):
+            if not _targets(conn, r, only=to_session_id, miles=max(WIDER_MILES)):
                 raise SelfServiceError("That class can't be chosen any more (it may have filled up). Pick another one.")
             was_displaced = r["status"] == "displaced"
             conn.execute(text("""
@@ -241,9 +260,20 @@ def _why_not_credit(r: dict, *, staff: bool) -> str | None:
     return None
 
 
+CREDIT_PAUSED = "This option is not currently available."
+
+
+def student_credit_on() -> bool:
+    """0039: students turning a seat into credit is paused until after launch (Phase 2); the team still can."""
+    from . import booking_setup
+    return bool(booking_setup.setting("self_service_credit_enabled", False))
+
+
 def credit_options(registration_id: int, *, staff: bool = False) -> dict:
     r = _seat(db.connection(), registration_id)
     why = _why_not_credit(r, staff=staff)
+    if not staff and not student_credit_on():
+        why = CREDIT_PAUSED
     return {"allowed": why is None, "why": why, "amount_cents": 0 if why else _money_left(r),
             "valid_days": r["cfg"]["credit_days"]}
 
@@ -272,6 +302,8 @@ def to_credit(registration_id: int, *, gift_email: str = "", staff: bool = False
     with db.transaction() as conn:
         r = _seat(conn, registration_id, lock=True)
         why = _why_not_credit(r, staff=staff)
+        if not staff and not student_credit_on():
+            why = CREDIT_PAUSED
         if why:
             raise SelfServiceError(why)
         if staff and not user.can("booking.credit", r["metro_id"]):

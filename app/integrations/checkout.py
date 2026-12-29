@@ -152,7 +152,9 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
            base_url: str, buyer_user_id: int | None = None, client_ip: str | None = None,
            user_agent: str | None = None, booking_answers: dict[int, str] | None = None,
            booking_addon_ids: list[int] | None = None, parent_order_id: int | None = None,
-           staff_user_id: int | None = None, ship_to: dict | None = None, credit_code: str = "") -> dict:
+           staff_user_id: int | None = None, ship_to: dict | None = None, credit_code: str = "",
+           booking_type: str = "individual", business: dict | None = None,
+           terms_version_id: int | None = None) -> dict:
     """Hold the seats and open Stripe Checkout.
 
     attendees may include one friend's seat (is_friend: priced with the bring-a-friend
@@ -165,15 +167,24 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
     testing = test_checkout()
     if not testing and stripe_api.check_key_for_environment():
         raise BookingError("Online booking isn't open yet. Call us to book this class.")
-    if not attendees or len(attendees) > MAX_SEATS_PER_ORDER + 1:
+    friends_allowed = booking_setup.setting("bring_a_friend_max_friends", 1)
+    friends_allowed = int(friends_allowed) if isinstance(friends_allowed, (int, float)) else 1
+    if not attendees or len(attendees) > MAX_SEATS_PER_ORDER + max(friends_allowed, 1):
         raise BookingError(f"Book between 1 and {MAX_SEATS_PER_ORDER} seats at a time.")
     emails = [a.email.lower() for a in attendees]
     if len(set(emails)) != len(emails):
         raise BookingError("Each person attending needs their own email address. The Red Cross sends each "
                            "certificate to its own email, so two people can't share one.")
     friends = [a for a in attendees if a.is_friend]
-    if len(friends) > 1:
+    if len(friends) > max(friends_allowed, 0) or (friends and booking_type == "business"):
         raise BookingError("Bring a friend isn't available for this booking.")
+    if booking_type == "business":
+        if not (business or {}).get("name"):
+            raise BookingError("Enter your business's name.")
+        minimum = booking_setup.setting("business_booking_min_seats", 2)
+        minimum = int(minimum) if isinstance(minimum, (int, float)) else 2
+        if len(attendees) < minimum:
+            raise BookingError(f"A business booking is for {minimum} seats or more.")
 
     s = bookable_session(session_public_id)
     if not s or not s["on_sale"]:
@@ -274,10 +285,16 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
             order = conn.execute(text("""
                 INSERT INTO orders (channel, buyer_first_name, buyer_last_name, buyer_email, buyer_phone_e164,
                                     subtotal_cents, total_cents, livemode, client_ip, client_user_agent, buyer_user_id,
-                                    parent_order_id, created_by_user_id)
-                VALUES (:ch, :fn, :ln, :em, :ph, :sub, :sub, :live, CAST(:ip AS inet), :ua, :uid, :parent, :staff)
+                                    parent_order_id, created_by_user_id, booking_type, business_name,
+                                    business_website, business_employees, terms_version_id)
+                VALUES (:ch, :fn, :ln, :em, :ph, :sub, :sub, :live, CAST(:ip AS inet), :ua, :uid, :parent, :staff,
+                        :bt, :bn, :bw, :be, :tv)
                 RETURNING id, public_id
-            """), {"uid": buyer_user_id, "fn": buyer.first_name, "ln": buyer.last_name, "em": buyer.email,
+            """), {"bt": booking_type if booking_type in ("individual", "business") else "individual",
+                   "bn": (business or {}).get("name") if booking_type == "business" else None,
+                   "bw": (business or {}).get("website") if booking_type == "business" else None,
+                   "be": (business or {}).get("employees") if booking_type == "business" else None,
+                   "tv": terms_version_id, "uid": buyer_user_id, "fn": buyer.first_name, "ln": buyer.last_name, "em": buyer.email,
                    "ph": buyer.phone_e164, "parent": parent_order_id, "ch": "phone" if staff_user_id else "web",
                    "staff": staff_user_id,
                    "sub": subtotal, "live": livemode, "ip": client_ip, "ua": (user_agent or "")[:500] or None}
@@ -495,7 +512,7 @@ def order_summary(order_public_id: str) -> dict | None:
     if not _is_uuid(order_public_id):
         return None
     order = db.fetch_one("""
-        SELECT o.id, o.public_id, o.status, o.buyer_first_name, o.buyer_email, o.buyer_user_id,
+        SELECT o.id, o.public_id, o.status, o.buyer_first_name, o.buyer_email, o.buyer_user_id, o.booking_type,
                o.total_cents, o.discount_cents, o.channel, h.status AS hold_status, h.expires_at AS hold_expires_at,
                (SELECT count(*) FROM registrations r WHERE r.order_id = o.id
                    AND r.status IN ('confirmed', 'completed', 'no_show', 'awaiting_payment')) AS seats_confirmed,

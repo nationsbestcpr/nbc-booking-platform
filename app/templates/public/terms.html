@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ t.title }}{% endblock %}
+{% block content %}
+<div class="wrap narrow">
+  <section class="panel" aria-labelledby="terms-title">
+    <span class="eyebrow">| Nation's Best CPR |</span>
+    <h1 id="terms-title">{{ t.title }}</h1>
+    <div class="prose">{{ body }}</div>
+    <p class="small muted">Version {{ t.version }}.</p>
+  </section>
+</div>
+{% endblock %}

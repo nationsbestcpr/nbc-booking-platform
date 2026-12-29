@@ -796,8 +796,15 @@ CREATE TABLE orders (
   saved_payment_method_id   text,
   saved_card_brand          text,
   saved_card_last4          text,
-  card_saved_at             timestamptz
+  card_saved_at             timestamptz,
+  -- 0039: an individual books one seat (plus Bring a Friend); a business two or more, with its details
+  booking_type text NOT NULL DEFAULT 'individual' CHECK (booking_type IN ('individual', 'business')),
+  business_name text CHECK (business_name IS NULL OR length(trim(business_name)) BETWEEN 1 AND 200),
+  business_website text CHECK (business_website IS NULL OR length(business_website) <= 300),
+  business_employees text CHECK (business_employees IS NULL OR business_employees IN ('1-10', '11-50', '51-200', '201-500', '500+')),
+  CONSTRAINT orders_business_named CHECK (booking_type <> 'business' OR business_name IS NOT NULL)
 );
+COMMENT ON COLUMN orders.booking_type IS 'individual (one seat, plus Bring a Friend) or business (two seats or more, with the business''s details) (0039).';
 CREATE INDEX orders_buyer_email_idx ON orders (buyer_email);
 CREATE INDEX orders_parent_idx ON orders (parent_order_id) WHERE parent_order_id IS NOT NULL;
 CREATE INDEX orders_status_idx ON orders (status, created_at);
@@ -2711,15 +2718,14 @@ CREATE TRIGGER registrations_live_session BEFORE INSERT OR UPDATE OF session_id 
   FOR EACH ROW WHEN (NEW.status IN ('pending', 'awaiting_payment', 'confirmed'))
   EXECUTE FUNCTION trg_hold_requires_live_session();
 
--- 0037: online booking closes before class day (checkout_online_close_days); phone bookings until the class starts.
+-- 0037: online booking closes before class (checkout_online_close_hours since 0039); phone bookings until the class starts.
 CREATE FUNCTION online_sales_close(p_starts timestamptz, p_tz text) RETURNS timestamptz
 LANGUAGE sql STABLE AS $$
-  SELECT CASE WHEN d.days <= 0 THEN NULL
-              ELSE ((((p_starts AT TIME ZONE p_tz)::date) - (d.days - 1))::timestamp) AT TIME ZONE p_tz END
+  SELECT CASE WHEN h.hours <= 0 THEN NULL ELSE p_starts - make_interval(hours => h.hours) END
     FROM (SELECT coalesce((SELECT CASE WHEN jsonb_typeof(value) = 'number' THEN (value #>> '{}')::int END
-                             FROM app_settings WHERE key = 'checkout_online_close_days'), 1) AS days) d
+                             FROM app_settings WHERE key = 'checkout_online_close_hours'), 5) AS hours) h
 $$;
-COMMENT ON FUNCTION online_sales_close(timestamptz, text) IS 'When online booking closes for a class starting at p_starts in time zone p_tz (checkout_online_close_days; NULL = until it starts) (0037).';
+COMMENT ON FUNCTION online_sales_close(timestamptz, text) IS 'When online booking closes for a class starting at p_starts (checkout_online_close_hours before it; NULL = until it starts) (0037, hours since 0039).';
 
 CREATE FUNCTION trg_session_sales_close() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -2732,7 +2738,7 @@ CREATE TRIGGER sessions_sales_close BEFORE INSERT OR UPDATE OF starts_at, time_z
 -- Changing the setting moves every class that hasn't started.
 CREATE FUNCTION trg_online_close_setting() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF NEW.key = 'checkout_online_close_days' AND NEW.value IS DISTINCT FROM OLD.value THEN
+  IF NEW.key = 'checkout_online_close_hours' AND NEW.value IS DISTINCT FROM OLD.value THEN
     UPDATE sessions SET sales_close_at = NULL WHERE starts_at > now();     -- the sessions trigger recomputes it
   END IF;
   RETURN NEW;

@@ -407,9 +407,9 @@ INSERT INTO app_settings (key, value, description) VALUES
    'Helper instructors: students needed (by course code) to keep a helper instructor at the cutoff.'),
   ('co_instructor_no_add_hours', '24',
    'Helper instructors: no helper instructor is added inside this many hours of class.'),
-  ('bring_a_friend_price_cents', 'null',
+  ('bring_a_friend_price_cents', '7500',
    'Bring a Friend: the friend''s seat price in cents (blank: the discount below is used instead).'),
-  ('require_birth_date', 'false',
+  ('require_birth_date', 'true',
    'Booking: ask each student''s birth date at registration (under-18 shows on the roster).'),
   ('bring_a_friend_courses', '["FA_CPR_AED", "BLS"]',
    'Bring a Friend: the courses (by code) it''s offered with. As on Enrollware: not Instructor Training.'),
@@ -464,12 +464,12 @@ SELECT a.id, 'customer_service' FROM user_accounts a
 
 -- 0033: virtual classes. The built-in online city, location and Zoom "room"; the three kits; settings.
 INSERT INTO metros (slug, name, state_code, market_code, time_zone, booking_system, cutover_at, is_virtual)
-SELECT 'online', 'Online', 'VA', 'VIRTUAL', 'America/New_York',
+SELECT 'online', 'Virtual', 'VA', 'VIRTUAL', 'America/New_York',
        CASE WHEN EXISTS (SELECT 1 FROM metros WHERE booking_system = 'engine') THEN 'engine' ELSE 'enrollware' END,
        CASE WHEN EXISTS (SELECT 1 FROM metros WHERE booking_system = 'engine') THEN now() END, true
 ON CONFLICT (slug) DO UPDATE SET is_virtual = true;
 INSERT INTO sites (metro_id, slug, name, address_line1, city, state_code, postal_code, time_zone, is_virtual)
-SELECT id, 'online', 'Online (Zoom)', 'Online', 'Online', 'VA', '00000', 'America/New_York', true
+SELECT id, 'online', 'Virtual (Zoom)', 'Online', 'Online', 'VA', '00000', 'America/New_York', true
   FROM metros WHERE slug = 'online'
 ON CONFLICT (metro_id, slug) DO UPDATE SET is_virtual = true;
 INSERT INTO rooms (site_id, name, max_student_count)
@@ -522,8 +522,16 @@ INSERT INTO policy_versions (kind, version, title, body_markdown, rules, effecti
    '2026-12-01', 'NBC Terms (Chargeback Template T&C 2026), from the Ops Hub; loaded 12/29 for Bre''s checklist e28')
 ON CONFLICT (kind, version) DO NOTHING;
 
--- 0037: online booking closes before class day.
+-- 0037: online booking closes before class (hours since 0039); 0039: Bring a Friend friends, credits paused, business bookings.
 INSERT INTO app_settings (key, value, description) VALUES
-  ('checkout_online_close_days', '1',
-   'Online booking closes at midnight (class time), this many days ahead: 1 = when the class day starts, so no same-day booking online; 2 = a day earlier; 0 = sells until the class starts. Customer service can still book by phone until the class starts.')
+  ('checkout_online_close_hours', '5',
+   'Online booking closes this many hours before a class starts (0 = sells online until it starts). Customer service can still book by phone until the class starts.'),
+  ('bring_a_friend_max_friends', '2',
+   'Bring a Friend: how many friends one booking can add (each at the Bring a Friend price).'),
+  ('self_service_credit_enabled', 'false',
+   'Students can turn a seat into a credit code from their booking page. Off until after launch (Phase 2): the page says the option isn''t available yet; the team can still issue credits.'),
+  ('business_booking_min_seats', '2',
+   'A business booking is for at least this many seats; an individual books one seat (plus Bring a Friend).'),
+  ('online_courses', '[]',
+   'The online-only courses listed under "Online (non-certification)" in the class search: a list of {"name", "note", "price_cents", "url"}.')
 ON CONFLICT (key) DO NOTHING;

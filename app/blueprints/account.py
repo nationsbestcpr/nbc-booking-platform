@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 
-from .. import auth, oauth
+from .. import auth, db, oauth
 
 
 def _booking_context(next_url: str) -> dict | None:
@@ -158,6 +158,8 @@ def choose_password():
         return redirect(url_for("account.sign_in"))
     back = auth.safe_next(request.form.get("next")) or url_for("me.home")
     try:
+        if account_setup.needs_birth_date(user.email):          # 0039: a friend gives their own date of birth
+            account_setup.save_birth_date(user.email, request.form.get("birth_date", ""))
         account_setup.choose_password(user.id, request.form.get("password", ""),
                                       request.form.get("confirm_password", ""))
     except account_setup.PasswordError as exc:
@@ -214,8 +216,15 @@ def class_change(token: str):
             done = class_changes.answer(token, accept=request.form.get("choice") == "accept")
         except class_changes.ChangeError as exc:
             error = str(exc)
+        if done is not None and not done.get("accepted"):
+            # 0039 (12/29): "doesn't work for me" goes straight to picking another date, like a change of date.
+            seat = db.fetch_value("SELECT public_id FROM registrations WHERE id = :r", r=found["registration_id"])
+            flash("Thanks for letting us know. Pick another date below, or email info@nationsbestcpr.com.", "ok")
+            return redirect(url_for("me.change", public_id=seat))
         found = class_changes.lookup(token) or found
-    return render_template("account/class_change.html", found=found, done=done, error=error,
+    blended = db.fetch_value("SELECT delivery_mode IN ('blended', 'virtual') FROM sessions WHERE id = :s",
+                             s=found["to_id"]) if found else False
+    return render_template("account/class_change.html", found=found, done=done, error=error, blended=blended,
                            what=class_changes.WHAT), (400 if error else 200)
 
 

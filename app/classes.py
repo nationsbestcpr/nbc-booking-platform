@@ -99,6 +99,9 @@ def filters_from(args: Mapping[str, str]) -> Filters:
     return f
 
 
+ONLINE_COURSES = "online-courses"   # the "Online (non-certification)" choice in the city filter (0039)
+
+
 def cities() -> list[dict]:
     """Cities with at least one class on sale, for the city filter."""
     return db.fetch_all(f"""
@@ -130,6 +133,14 @@ def search(f: Filters) -> dict[str, Any]:
     Returns {classes, total, page, pages, page_list, cities, chosen, near,
     near_none, f, query} for the macros in _classes.html."""
     all_cities = cities()
+    if f.city == ONLINE_COURSES:
+        # 0039 (12/29 meeting): "Online (non-certification)": the online-only courses, not classes.
+        from . import booking_setup
+        listed = booking_setup.setting("online_courses", [])
+        return {"classes": [], "total": 0, "page": 1, "pages": 1, "page_list": [1], "cities": all_cities,
+                "chosen": None, "near": False, "near_none": False, "near_miles": NEAR_MILES, "f": f,
+                "query": f.query(), "courses": COURSES, "whens": WHEN, "per_options": PER_PAGE,
+                "online_courses": listed if isinstance(listed, list) else [], "online_chosen": True}
     chosen = next((c for c in all_cities if c["slug"] == f.city), None)
     if not chosen:
         f.city = ""

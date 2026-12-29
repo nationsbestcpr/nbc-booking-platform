@@ -1,0 +1,123 @@
+"""12/29 meeting (Bre, Jennifer): individual or business bookings, Bring a Friend for up to two friends at $75,
+required phone, date of birth and terms, credits paused, the 5-hour online cutoff, Enrollware's questions."""
+
+from __future__ import annotations
+
+import re
+
+from tests.conftest import csrf_from
+from tests.test_booking_round_two import booking_form, no_stripe, order_from, setting  # noqa: F401  (fixtures)
+from tests.test_dashboards import text_of, unique_email
+from tests.test_integrations import (  # noqa: F401  (fixtures)
+    fake, leave_ledgers_as_found, on_sale, on_sale_product, q, run_sync, signed_in_as)
+
+
+def test_individual_is_one_seat_and_business_asks_for_its_details(fake, on_sale, client, q, no_stripe):
+    signed_in_as(client, unique_email("ind"))
+    page = text_of(client.get(f"/book/{on_sale['public_id']}?seats=4"))
+    assert "Individual" in page and "Business" in page
+    assert 'name="seats" value="1"' in page and "Seat 2" not in page                 # an individual: one seat
+    assert "Promo code" in page and "Discount will be applied on the payment page." in page
+    assert "held for 15 minutes" not in page and "charge the difference" not in page
+    assert "The attendee's. Instructors see" not in page
+    biz = text_of(client.get(f"/book/{on_sale['public_id']}?as=business&seats=1"))
+    assert "Your business" in biz and "Seat 2" in biz and "Bring a friend" not in biz   # at least two seats
+    res = booking_form(client, on_sale, seats=2, others=[("Ann", unique_email("ann"))],
+                       extra={"business_name": ""})
+    assert res.status_code == 400 and "business's name" in text_of(res)
+    res = booking_form(client, on_sale, seats=2, others=[("Ann", unique_email("ann"))],
+                       extra={"business_name": "Acme Daycare", "business_website": "https://acme.example",
+                              "business_employees": "11-50"})
+    assert res.status_code == 303
+    order = order_from(q, res.headers["Location"])
+    assert order["booking_type"] == "business" and order["business_name"] == "Acme Daycare"
+    assert order["business_employees"] == "11-50" and order["terms_version_id"]
+
+
+def test_phone_birth_date_and_terms_are_required(fake, on_sale, client, no_stripe):
+    signed_in_as(client, unique_email("req"))
+    for missing, says in (("buyer_phone", "mobile phone"), ("a0_dob", "date of birth"),
+                          ("agree_terms", "agree to the terms")):
+        res = booking_form(client, on_sale, extra={missing: ""})
+        assert res.status_code == 400 and says in text_of(res), missing
+    res = client.get("/book/terms/class")
+    assert res.status_code == 200 and "terms" in text_of(res).lower()
+
+
+def test_two_friends_at_the_friend_price_with_their_phones_and_no_birth_dates(fake, on_sale, client, q, setting,
+                                                                               no_stripe):
+    setting("bring_a_friend_price_cents", 7500)
+    signed_in_as(client, unique_email("me"))
+    page = text_of(client.get(f"/book/{on_sale['public_id']}"))
+    assert "up to 2 friends" in page and "$75" in page
+    pals = [unique_email("pal1"), unique_email("pal2")]
+    extra = {"friends": "2"}
+    for k, email in enumerate(pals, start=1):
+        extra.update({f"a{k}_first": f"Pal{k}", f"a{k}_last": "Friend", f"a{k}_email": email})
+    res = booking_form(client, on_sale, extra=extra)
+    assert res.status_code == 400 and "mobile phone" in text_of(res)              # a friend's phone is asked
+    extra.update({"a1_phone": "(757) 555-0141", "a2_phone": "(757) 555-0142"})
+    res = booking_form(client, on_sale, extra=extra)
+    assert res.status_code == 303
+    order = order_from(q, res.headers["Location"])
+    friends = q("SELECT * FROM registrations WHERE order_id = :o AND is_bring_a_friend ORDER BY id", o=order["id"])
+    assert [f["attendee_email"] for f in friends] == pals
+    assert [(f["unit_price_cents"] - f["discount_cents"], f["attendee_birth_date"]) for f in friends] == [(7500, None)] * 2, [(f["unit_price_cents"], f["discount_cents"], f["attendee_birth_date"]) for f in friends]
+    assert friends[0]["attendee_phone_e164"] == "+17575550141"
+    done = text_of(client.get(res.headers["Location"]))
+    assert "Add a friend" not in done                                            # two friends already
+    assert "Directions" in done and "photo ID" not in done
+
+
+def test_a_friend_gives_their_birth_date_when_choosing_their_password(app, fake, on_sale, client, q, setting,
+                                                                      no_stripe):
+    from app import account_setup
+    setting("require_birth_date", True)
+    signed_in_as(client, unique_email("host"))
+    pal = unique_email("pal")
+    res = booking_form(client, on_sale, extra={"friends": "1", "a1_first": "Pal", "a1_last": "Friend",
+                                               "a1_email": pal, "a1_phone": "(757) 555-0150"})
+    assert res.status_code == 303
+    with app.app_context():
+        assert account_setup.needs_birth_date(pal)
+        account_setup.save_birth_date(pal, "1995-07-08")
+        assert not account_setup.needs_birth_date(pal)
+    assert str(q("SELECT attendee_birth_date FROM registrations WHERE attendee_email = :e", e=pal)[0][
+        "attendee_birth_date"]) == "1995-07-08"
+
+
+def test_credits_are_paused_for_students(app, fake, on_sale, client, q, no_stripe):
+    from app import selfservice
+    me = unique_email("cred")
+    signed_in_as(client, me)
+    res = booking_form(client, on_sale)
+    assert res.status_code == 303
+    rid = q("SELECT id FROM registrations WHERE attendee_email = :e", e=me)[0]["id"]
+    with app.app_context():
+        assert selfservice.credit_options(rid)["why"] == "This option is not currently available."
+        assert selfservice.credit_options(rid, staff=True)["why"] != "This option is not currently available."
+
+
+def test_online_booking_closes_five_hours_before_class(q):
+    row = q("""SELECT online_sales_close(timestamptz '2030-03-01 18:00Z', 'America/New_York') AS c""")[0]
+    assert row["c"].isoformat().startswith("2030-03-01T13:00")
+
+
+def test_enrollware_questions_come_over_once(app, client, sign_in, q):
+    sign_in("admin@example.test")
+    page = text_of(client.get("/admin/booking-questions"))
+    if "Add Enrollware's questions" in page:
+        res = client.post("/admin/booking-questions/enrollware",
+                          data={"csrf_token": csrf_from(client, "/admin/booking-questions")})
+        assert res.status_code == 302
+    rows = q("SELECT label, kind, is_required, is_active, choices FROM booking_questions WHERE label IN "
+             "('Occupation', 'How did you hear about us?', 'Employer or school name')")
+    assert len(rows) == 3 and all(r["is_required"] and r["is_active"] for r in rows)
+    assert "Daycare/Nanny" in next(r for r in rows if r["label"] == "Occupation")["choices"]
+    assert "Add Enrollware's questions" not in text_of(client.get("/admin/booking-questions"))
+    assert re.search(r"Occupation", text_of(client.get("/admin/booking-questions")))
+    from sqlalchemy import text
+    from app import db, enrollware_questions
+    with app.app_context(), db.transaction() as conn:      # leave the shared test database as it was
+        conn.execute(text("DELETE FROM booking_questions WHERE label = ANY(:l)"),
+                     {"l": [x[0] for x in enrollware_questions.QUESTIONS]})

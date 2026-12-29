@@ -435,6 +435,6 @@ def test_the_team_gets_testing_accounts_holding_one_of_everything(client, sign_i
     assert "accept" in html.unescape(client.get(res.headers["Location"]).get_data(as_text=True)).lower()
     # Bre signs in as her test students and sees what to try
     sign_in(bre, "team-test-password-1")
-    assert "Change date or get credit" in html.unescape(client.get("/my").get_data(as_text=True))
+    assert "Change date" in html.unescape(client.get("/my").get_data(as_text=True))
     sign_in(bre_c, "team-test-password-1")
     assert "Pick a new class" in html.unescape(client.get("/my").get_data(as_text=True))

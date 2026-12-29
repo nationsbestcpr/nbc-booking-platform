@@ -25,6 +25,17 @@
   {% else %}
   <div class="empty">No questions yet. The booking page asks only for names and emails until you add one.</div>
   {% endif %}
+  {% if enrollware_missing %}
+  <div class="notice">
+    <p><strong>Enrollware's registration questions:</strong> {{ enrollware_missing|length }} of {{ enrollware_total }} aren't here yet
+      ({% for q in enrollware_missing[:4] %}{{ q[0]|truncate(40) }}{{ ', ' if not loop.last }}{% endfor %}{% if enrollware_missing|length > 4 %}, …{% endif %}).
+      Adding them copies the wording, answer choices and whether Enrollware requires them. The questions the booking page
+      asks its own way (business or individual, age, the blended-learning agreement, Bring a Friend) aren't copied; the two
+      certification questions for instructor training come in switched off.</p>
+    <form method="post" action="{{ url_for('admin.questions_from_enrollware') }}">{{ csrf_input() }}
+      <button class="pill small-pill" type="submit">Add Enrollware's questions <span class="arrow" aria-hidden="true">+</span></button></form>
+  </div>
+  {% endif %}
   <p class="muted small">Questions aren't deleted, so past answers keep their wording. Turn one off to stop asking it.</p>
 </section>
 {% endblock %}

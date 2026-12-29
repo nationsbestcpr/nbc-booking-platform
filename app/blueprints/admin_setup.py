@@ -75,8 +75,23 @@ def questions():
           FROM booking_questions q
          ORDER BY q.is_active DESC, q.sort_order, q.id
     """)
+    from .. import enrollware_questions
     return render_template("admin/questions.html", rows=rows, kinds=booking_setup.KINDS,
-                           asked=booking_setup.ASKED_FOR, **_ctx())
+                           asked=booking_setup.ASKED_FOR, enrollware_missing=enrollware_questions.missing(),
+                           enrollware_total=len(enrollware_questions.QUESTIONS), **_ctx())
+
+
+@bp.post("/booking-questions/enrollware")
+@auth.permission_required(PERMISSION)
+def questions_from_enrollware():
+    from .. import enrollware_questions
+    done = enrollware_questions.import_all(auth.current_user().id)
+    if done["added"]:
+        flash(f"Added {len(done['added'])} question{'s' if len(done['added']) != 1 else ''} from Enrollware's "
+              "registration form. Edit, reorder or switch off any of them here.", "ok")
+    else:
+        flash("All of Enrollware's registration questions are already here.", "ok")
+    return redirect(url_for("admin.questions"))
 
 
 def _question_form(form) -> tuple[dict, dict]:

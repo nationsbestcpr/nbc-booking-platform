@@ -51,7 +51,9 @@ def product_id(q, short: str) -> int:
 def book(client, c: dict, product: int, kit: str, **extra):
     page = f"/book/{c['public_id']}"
     data = {"csrf_token": csrf_from(client, page), "seats": "1", "product_id": str(product),
-            "buyer_first_name": "Riley", "buyer_last_name": "Brooks", "buyer_attends": "yes", "a0_kit": kit, **extra}
+            "buyer_first_name": "Riley", "buyer_last_name": "Brooks", "buyer_attends": "yes", "a0_kit": kit,
+            "buyer_phone": "(804) 555-0100", "agree_terms": "yes", "agree_online": "yes", "a0_dob": "1990-04-02",
+            **extra}
     return client.post(page, data=data)
 
 
@@ -63,7 +65,7 @@ def test_a_student_books_a_virtual_class_with_a_kit_and_sees_the_tracking(client
     c = virtual_class(run)
     sign_in("riley.brooks@example.test")
     page = text_of(client.get(f"/book/{c['public_id']}"))
-    assert "Online, on Zoom" in page and "Your kit" in page and "Send me the kit" in page
+    assert "Virtual, on Zoom" in page and "Your kit" in page and "Send me the kit" in page
     assert "First Aid Only – Virtual" in page and "Online (Zoom)" not in page          # no address, no room
     # The kit needs an address.
     res = book(client, c, product_id(q, "A&P"), "bought")
@@ -78,7 +80,7 @@ def test_a_student_books_a_virtual_class_with_a_kit_and_sees_the_tracking(client
                 WHERE oa.registration_id = :r""", r=seat["id"])[0]
     assert kit["unit_price_cents"] == 8000 and "Adult & Pediatric" in kit["name"] and kit["status"] == "to_ship"
     done = text_of(client.get(res.headers["Location"]))
-    assert "Online, on Zoom" in done and "Zoom link" in done                            # how to join, by default
+    assert "Virtual, on Zoom" in done and "Zoom link" in done                            # how to join, by default
     # The hub's shipping desk sees it and adds the tracking.
     k = make_key(client, sign_in)
     listed = api("GET", "/shipments?status=to_ship", k, who="admin@example.test")
@@ -88,7 +90,7 @@ def test_a_student_books_a_virtual_class_with_a_kit_and_sees_the_tracking(client
     assert shipped.status_code == 200, shipped.json
     sign_in("riley.brooks@example.test")
     mine = text_of(client.get(f"/my/bookings/{seat['public_id']}"))
-    assert "Online, on Zoom" in mine and "9400111899223344556677" in mine and "tools.usps.com" in mine
+    assert "Virtual, on Zoom" in mine and "9400111899223344556677" in mine and "tools.usps.com" in mine
     assert "Directions" not in mine
     # A class's own Zoom link replaces the default text.
     run("""INSERT INTO session_private_details (session_id, join_url) VALUES (:s, 'https://zoom.us/j/123456')
@@ -150,6 +152,8 @@ def test_a_bls_student_adds_virtual_first_aid_and_picks_the_class(client, sign_i
     res = client.post(page, data={"csrf_token": csrf_from(client, page), "seats": "1",
                                   "product_id": str(bls["product_id"]), "buyer_first_name": "Alex",
                                   "buyer_last_name": "Alder", "buyer_attends": "yes", f"addon{vfa}_a0": "yes",
+                                  "buyer_phone": "(804) 555-0100", "agree_terms": "yes", "agree_online": "yes",
+                                  "a0_dob": "1990-04-02",
                                   f"addon{vfa}_a0_class": online["public_id"]})
     assert res.status_code == 400 and "skip the virtual First Aid add-on" in text_of(res)
     sign_in("riley.brooks@example.test")
@@ -157,7 +161,8 @@ def test_a_bls_student_adds_virtual_first_aid_and_picks_the_class(client, sign_i
     assert "Your virtual First Aid class" in html and str(online["public_id"]) in html
     assert str(soon["public_id"]) not in html                         # too soon for a kit to arrive
     base = {"csrf_token": csrf_from(client, page), "seats": "1", "product_id": str(bls["product_id"]),
-            "buyer_first_name": "Riley", "buyer_last_name": "Brooks", "buyer_attends": "yes", f"addon{vfa}_a0": "yes"}
+            "buyer_first_name": "Riley", "buyer_last_name": "Brooks", "buyer_attends": "yes", f"addon{vfa}_a0": "yes",
+            "buyer_phone": "(804) 555-0100", "agree_terms": "yes", "agree_online": "yes", "a0_dob": "1990-04-02"}
     res = client.post(page, data=base)
     assert res.status_code == 400 and "pick the date of the virtual class" in text_of(res)
     res = client.post(page, data={**base, f"addon{vfa}_a0_class": online["public_id"]})
@@ -180,7 +185,7 @@ def test_the_instructor_and_the_hub_set_the_zoom_link(client, sign_in, run, q, a
     sign_in("priya.raman@example.test")
     page = f"/teach/classes/{c['public_id']}"
     html = text_of(client.get(page))
-    assert "Online, on Zoom" in html and "Zoom link for your students" in html
+    assert "Virtual, on Zoom" in html and "Zoom link for your students" in html
     res = client.post(f"{page}/join", data={"csrf_token": csrf_from(client, page), "join_url": "zoom.us/j/1"})
     assert "starting with https://" in text_of(client.get(page))
     client.post(f"{page}/join", data={"csrf_token": csrf_from(client, page), "join_url": "https://zoom.us/j/777",

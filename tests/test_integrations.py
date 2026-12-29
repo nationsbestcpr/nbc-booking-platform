@@ -572,14 +572,19 @@ def on_sale_product(client, s) -> str:
 
 def book(client, s, seats=2, *, buyer_email=None, others=None, product=None):
     signed_in_as(client, buyer_email or unique_email("buyer"))
-    path = f"/book/{s['public_id']}?seats={seats}"
+    path = f"/book/{s['public_id']}?seats={seats}" + ("&as=business" if seats > 1 else "")
     if product is None:
         page = client.get(path)
         product = re.search(r'name="product_id" value="(\d+)" checked', page.get_data(as_text=True)).group(1)
     data = {"csrf_token": csrf_from(client, path), "seats": seats, "product_id": product,
-            "buyer_first_name": "Dana", "buyer_last_name": "Buyer", "buyer_phone": "(757) 555-0100", "buyer_attends": "yes"}
+            "buyer_first_name": "Dana", "buyer_last_name": "Buyer", "buyer_phone": "(757) 555-0100", "buyer_attends": "yes",
+            "agree_terms": "yes", "agree_online": "yes", "a0_dob": "1990-04-02",
+            # 0039: more than one seat is a business booking
+            "booking_type": "business" if seats > 1 else "individual", "business_name": "Dana's Daycare",
+            "business_employees": "1-10"}
     for i, email in enumerate(others or [unique_email("guest") for _ in range(seats - 1)], start=1):
-        data.update({f"a{i}_first": f"Guest{i}", f"a{i}_last": "Person", f"a{i}_email": email})
+        data.update({f"a{i}_first": f"Guest{i}", f"a{i}_last": "Person", f"a{i}_email": email,
+                     f"a{i}_dob": "1991-05-03"})
     return client.post(f"/book/{s['public_id']}", data=data)
 
 
@@ -922,7 +927,7 @@ def test_without_stripe_the_test_app_books_without_payment(fake, on_sale, client
 
 def test_signed_out_customer_signs_in_first_and_comes_back(fake, on_sale, client, q, monkeypatch):
     monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
-    path = f"/book/{on_sale['public_id']}?seats=2"
+    path = f"/book/{on_sale['public_id']}?seats=2&as=business"
     res = client.get(path)
     assert res.status_code == 302 and res.headers["Location"].startswith("/sign-in?next=")
     page = text_of(client.get(res.headers["Location"]))
@@ -943,7 +948,8 @@ def test_a_typed_email_cant_replace_the_accounts(fake, on_sale, client, q, monke
     signed_in_as(client, email)
     data = {"csrf_token": csrf_from(client, f"/book/{on_sale['public_id']}"), "seats": 1,
             "product_id": on_sale_product(client, on_sale), "buyer_first_name": "Ann", "buyer_last_name": "Own",
-            "buyer_email": "someone-else@example.test", "buyer_attends": "yes"}
+            "buyer_email": "someone-else@example.test", "buyer_attends": "yes", "buyer_phone": "(757) 555-0100",
+            "agree_terms": "yes", "agree_online": "yes", "a0_dob": "1990-04-02"}
     res = client.post(f"/book/{on_sale['public_id']}", data=data)
     order = q("SELECT * FROM orders WHERE public_id = CAST(:p AS uuid)", p=res.headers["Location"].split("order=")[1])[0]
     assert order["buyer_email"] == email

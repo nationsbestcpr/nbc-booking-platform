@@ -1315,8 +1315,8 @@ SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'refunds_ap
   'refund approvers and helper-instructor timing and seats are enforced by the database');
 SELECT pg_temp.check((SELECT value = '36'::jsonb FROM app_settings WHERE key = 'co_instructor_cutoff_hours')
                      AND (SELECT value = '24'::jsonb FROM app_settings WHERE key = 'co_instructor_no_add_hours')
-                     AND (SELECT value = 'false'::jsonb FROM app_settings WHERE key = 'require_birth_date'),
-  'helper-instructor cutoff 36 hours, no helper inside 24 hours, birth dates off until switched on');
+                     AND (SELECT value = 'true'::jsonb FROM app_settings WHERE key = 'require_birth_date'),
+  'helper-instructor cutoff 36 hours, no helper inside 24 hours, birth dates required (0039)');
 SELECT pg_temp.check(NOT EXISTS (SELECT 1 FROM role_permissions WHERE permission_code = 'alerts.settings'),
   'alert settings are for Superadmins');
 SELECT pg_temp.check((SELECT count(*) = 0 FROM class_change_seats WHERE status = 'accepted' AND transfer_id IS NULL),
@@ -1397,14 +1397,20 @@ SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE tabl
 
 -- 0037: online booking closes before class day
 SELECT pg_temp.check(online_sales_close(timestamptz '2027-01-11 14:00+00', 'America/New_York')
-                     = timestamptz '2027-01-11 00:00 America/New_York',
-  'online booking closes when the class day begins (checkout_online_close_days 1)');
+                     = timestamptz '2027-01-11 09:00+00',
+  'online booking closes before the class (5 hours since 0039)');
 SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'sessions_sales_close'),
   'every class''s sales close follows the setting');
 
 -- 0038: pretend Airtable edits (test site)
 SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'airtable_practice_changes'),
   'the test site keeps pretend Airtable edits apart from the real base');
+
+-- 0039: hours-based online cutoff; business bookings
+SELECT pg_temp.check(online_sales_close(timestamptz '2030-01-10 15:00Z', 'America/New_York') = timestamptz '2030-01-10 10:00Z',
+  'online booking closes 5 hours before class by default');
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'orders' AND column_name = 'booking_type'),
+  'orders say whether a booking was made as an individual or a business');
 
 \echo 'All schema checks passed.'
 ROLLBACK;

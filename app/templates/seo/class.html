@@ -9,7 +9,7 @@
     <ul>
       <li><span><strong class="num">{{ class_date(c.starts_at, c.time_zone) }}</strong><br><span class="num">{{ class_time(c.starts_at, c.ends_at, c.time_zone) }}</span></span></li>
       <li><span><strong><a href="/{{ c.metro_slug }}/locations/{{ c.site_slug }}/" style="color:inherit">{{ c.site_name }}</a></strong><br>{{ c.address_line1 }}{% if c.address_line2 %}, {{ c.address_line2 }}{% endif %}<br>{{ c.city }}, {{ c.site_state }} {{ c.postal_code }}</span></li>
-      <li><span>{{ c.delivery_mode|capitalize }} class{% if c.delivery_mode == 'blended' %}: an online part before class day, then the skills session here{% endif %}</span></li>
+      <li><span>{{ c.delivery_mode|capitalize }} class{% if c.delivery_mode == 'blended' %}: online learning before class day, then the skills session here{% endif %}</span></li>
       {% if c.parking_notes_public %}<li><span>Parking: {{ c.parking_notes_public }}</span></li>{% endif %}
     </ul>
   </aside>

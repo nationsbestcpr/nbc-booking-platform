@@ -147,7 +147,7 @@ def test_a_company_code_emails_its_contact_the_code_and_a_temporary_password(app
 
 
 def test_online_booking_closes_when_the_class_day_starts_but_phone_bookings_go_on(app, run, q):
-    """12/29: no same-day online booking (checkout_online_close_days 1); customer service's phone link still works."""
+    """12/29: no same-day online booking (then; 5 hours before class since 0039); customer service's phone link still works."""
     sid = q("""SELECT s.id FROM sessions s WHERE s.status = 'scheduled' AND s.starts_at > now() + interval '3 days'
                  AND (SELECT seats_left FROM session_availability WHERE session_id = s.id) > 1
                  AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.session_id = s.id)
@@ -183,7 +183,7 @@ def test_online_booking_closes_when_the_class_day_starts_but_phone_bookings_go_o
         s = checkout.bookable_session(str(pub))
         assert s is None or not s["on_sale"]
     # The setting at 0: sells until the class starts.
-    run("UPDATE app_settings SET value = '0' WHERE key = 'checkout_online_close_days'")
+    run("UPDATE app_settings SET value = '0' WHERE key = 'checkout_online_close_hours'")
     assert q("SELECT sales_close_at FROM sessions WHERE id = :s", s=sid)[0]["sales_close_at"] is None
-    run("UPDATE app_settings SET value = '1' WHERE key = 'checkout_online_close_days'")
+    run("UPDATE app_settings SET value = '5' WHERE key = 'checkout_online_close_hours'")
     run("UPDATE sessions SET starts_at = :a, ends_at = :b WHERE id = :s", a=old["starts_at"], b=old["ends_at"], s=sid)

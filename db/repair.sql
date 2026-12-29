@@ -1543,17 +1543,25 @@ ALTER TABLE user_identities ADD COLUMN IF NOT EXISTS must_change boolean NOT NUL
 
 -- 0037: online booking closes before class day.
 INSERT INTO app_settings (key, value, description) VALUES
-  ('checkout_online_close_days', '1',
-   'Online booking closes at midnight (class time), this many days ahead: 1 = when the class day starts, so no same-day booking online; 2 = a day earlier; 0 = sells until the class starts. Customer service can still book by phone until the class starts.')
+  ('checkout_online_close_hours', '5',
+   'Online booking closes this many hours before a class starts (0 = sells online until it starts). Customer service can still book by phone until the class starts.'),
+  ('bring_a_friend_max_friends', '2',
+   'Bring a Friend: how many friends one booking can add (each at the Bring a Friend price).'),
+  ('self_service_credit_enabled', 'false',
+   'Students can turn a seat into a credit code from their booking page. Off until after launch (Phase 2): the page says the option isn''t available yet; the team can still issue credits.'),
+  ('business_booking_min_seats', '2',
+   'A business booking is for at least this many seats; an individual books one seat (plus Bring a Friend).'),
+  ('online_courses', '[]',
+   'The online-only courses listed under "Online (non-certification)" in the class search: a list of {"name", "note", "price_cents", "url"}.')
 ON CONFLICT (key) DO NOTHING;
+DELETE FROM app_settings WHERE key = 'checkout_online_close_days';
 CREATE OR REPLACE FUNCTION online_sales_close(p_starts timestamptz, p_tz text) RETURNS timestamptz
 LANGUAGE sql STABLE AS $$
-  SELECT CASE WHEN d.days <= 0 THEN NULL
-              ELSE ((((p_starts AT TIME ZONE p_tz)::date) - (d.days - 1))::timestamp) AT TIME ZONE p_tz END
+  SELECT CASE WHEN h.hours <= 0 THEN NULL ELSE p_starts - make_interval(hours => h.hours) END
     FROM (SELECT coalesce((SELECT CASE WHEN jsonb_typeof(value) = 'number' THEN (value #>> '{}')::int END
-                             FROM app_settings WHERE key = 'checkout_online_close_days'), 1) AS days) d
+                             FROM app_settings WHERE key = 'checkout_online_close_hours'), 5) AS hours) h
 $$;
-COMMENT ON FUNCTION online_sales_close(timestamptz, text) IS 'When online booking closes for a class starting at p_starts in time zone p_tz (checkout_online_close_days; NULL = until it starts) (0037).';
+COMMENT ON FUNCTION online_sales_close(timestamptz, text) IS 'When online booking closes for a class starting at p_starts (checkout_online_close_hours before it; NULL = until it starts) (0037, hours since 0039).';
 
 CREATE OR REPLACE FUNCTION trg_session_sales_close() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -1567,7 +1575,7 @@ CREATE TRIGGER sessions_sales_close BEFORE INSERT OR UPDATE OF starts_at, time_z
 -- Changing the setting moves every class that hasn't started.
 CREATE OR REPLACE FUNCTION trg_online_close_setting() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF NEW.key = 'checkout_online_close_days' AND NEW.value IS DISTINCT FROM OLD.value THEN
+  IF NEW.key = 'checkout_online_close_hours' AND NEW.value IS DISTINCT FROM OLD.value THEN
     UPDATE sessions SET sales_close_at = NULL WHERE starts_at > now();     -- the sessions trigger recomputes it
   END IF;
   RETURN NEW;
@@ -1595,4 +1603,15 @@ BEGIN
     END IF;
   END IF;
   RETURN NEW;
+END $$;
+
+-- 0039: individual or business bookings.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS booking_type text NOT NULL DEFAULT 'individual' CHECK (booking_type IN ('individual', 'business'));
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS business_name text CHECK (business_name IS NULL OR length(trim(business_name)) BETWEEN 1 AND 200);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS business_website text CHECK (business_website IS NULL OR length(business_website) <= 300);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS business_employees text CHECK (business_employees IS NULL OR business_employees IN ('1-10', '11-50', '51-200', '201-500', '500+'));
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'orders_business_named') THEN
+    ALTER TABLE orders ADD CONSTRAINT orders_business_named CHECK (booking_type <> 'business' OR business_name IS NOT NULL);
+  END IF;
 END $$;

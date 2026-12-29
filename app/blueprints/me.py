@@ -173,7 +173,14 @@ def _paid_by(seat: dict, user) -> bool:
 
 def _change_page(seat: dict, user, *, error: str | None = None, form=None, code: int = 200):
     seat["mine"] = (seat["attendee_email"] or "").lower() == user.email.lower()
-    moves = selfservice.move_options(seat["id"])
+    origin = None
+    try:
+        lat, lng = float(request.args.get("lat", "")), float(request.args.get("lng", ""))
+        if -90 <= lat <= 90 and -180 <= lng <= 180:
+            origin = (lat, lng)
+    except ValueError:
+        pass
+    moves = selfservice.move_options(seat["id"], wider=request.args.get("wider", type=int), origin=origin)
     credit = selfservice.credit_options(seat["id"])
     if credit["allowed"] and not _paid_by(seat, user):
         credit = {**credit, "allowed": False, "why": f"Only the person who paid for this seat "
@@ -285,7 +292,7 @@ def booking_ics(public_id: str):
              f"UID:{seat['public_id']}@nationsbestcpr.com", f"DTSTAMP:{stamp(datetime.now(timezone.utc))}",
              f"DTSTART:{stamp(seat['starts_at'])}", f"DTEND:{stamp(seat['ends_at'])}",
              f"SUMMARY:{esc(seat['course_name'] + ' (Nation’s Best CPR)')}", f"LOCATION:{esc(where)}",
-             f"DESCRIPTION:{esc('Seat for ' + seat['attendee_first_name'] + ' ' + seat['attendee_last_name'] + '. Bring a photo ID.' + (' Finish the online part before class.' if seat['delivery_mode'] == 'blended' else ''))}",
+             f"DESCRIPTION:{esc('Seat for ' + seat['attendee_first_name'] + ' ' + seat['attendee_last_name'] + '.' + (' Finish the online learning before class.' if seat['delivery_mode'] == 'blended' else ''))}",
              "END:VEVENT", "END:VCALENDAR"]
     return Response("\r\n".join(lines) + "\r\n", mimetype="text/calendar",
                     headers={"Content-Disposition": 'attachment; filename="nbc-class.ics"'})
