@@ -239,6 +239,20 @@ def _held(email: str) -> list[int]:
            AND s.starts_at > now() - interval '18 months'""", e=email)]
 
 
+def _clashing_places(email: str) -> list[int]:
+    """Waiting places on a course the account already holds (12/29): the same-course rule would skip them when a seat
+    opens, and 'See other dates' could offer nothing, so a top-up replaces them."""
+    held = _held(email)
+    return [r["id"] for r in db.fetch_all("""
+        SELECT w.id FROM waitlist_entries w JOIN sessions s ON s.id = w.session_id
+         WHERE w.email = :e AND w.status = 'waiting' AND s.course_family_id = ANY(:h)""", e=email, h=held or [0])]
+
+
+def _needs_place(email: str) -> bool:
+    return bool(_clashing_places(email)) or not _has(
+        email, "SELECT 1 FROM waitlist_entries WHERE email = :e AND status IN ('waiting', 'offered')")
+
+
 def _account(key: str, suffix: str, first: str, last: str, hashed: str) -> tuple[int, str]:
     email = email_for(key, suffix)
     with db.transaction() as conn:
@@ -301,6 +315,11 @@ def _waitlist(user_id: int, key: str, first: str, hashed: str, full: dict | None
     uid, email = _account(key, "waitlist", first, "Waitlist", hashed)
     Tester = _filler_for(first, "Waitlist", email)
     made: list[str] = []
+    stale = _clashing_places(email)
+    if stale:
+        with db.transaction() as conn:
+            conn.execute(text("UPDATE waitlist_entries SET status = 'left', status_changed_at = now() WHERE id = ANY(:i)"),
+                         {"i": stale})
     if full and not _has(email, "SELECT 1 FROM waitlist_entries WHERE email = :e AND status IN ('waiting', 'offered')"):
         held = _held(email)
         if full["course_family_id"] in held:      # 12/29: never wait on a course the account already holds (the
@@ -457,8 +476,7 @@ def load(user_id: int) -> dict:
 
     from . import class_changes
     hashed = generate_password_hash(_password())
-    need_wait = any(not _has(email_for(k, "waitlist"), """SELECT 1 FROM waitlist_entries WHERE email = :e
-                                                            AND status IN ('waiting', 'offered')""") for k, _ in TEAM)
+    need_wait = any(_needs_place(email_for(k, "waitlist")) for k, _ in TEAM)
     full = _full(user_id) if need_wait else None             # only fill a class up when someone needs a place
     cancelled = _cancelled()
     old = _existing_change()

@@ -407,6 +407,11 @@ def test_the_team_gets_testing_accounts_holding_one_of_everything(client, sign_i
     assert q("SELECT certificate_url FROM registrations WHERE attendee_email = :e AND status = 'completed'",
              e=bre_w)[0]["certificate_url"].startswith("https://")
     assert q("SELECT count(*) AS n FROM registrations WHERE attendee_email = :e AND status = 'displaced'", e=bre_c)[0]["n"] == 1
+    # 12/29: the waiting place is never on the course the account already holds (the same-course rule would skip it)
+    assert not q("""SELECT 1 FROM waitlist_entries w JOIN sessions s ON s.id = w.session_id
+                     JOIN sessions f ON f.course_family_id = s.course_family_id
+                     JOIN registrations r ON r.session_id = f.id AND r.attendee_email = w.email AND r.status = 'completed'
+                    WHERE w.email = :e AND w.status = 'waiting'""", e=bre_w)
     assert q("SELECT count(*) AS n FROM credit_codes WHERE issued_to_email = :e AND status = 'active'", e=bre)[0]["n"] == 1
     assert q("""SELECT count(*) AS n FROM corporate_codes c JOIN user_accounts a ON a.id = c.poc_user_id
                  WHERE a.email = :e""", e=bre)[0]["n"] == 1
