@@ -494,8 +494,10 @@ def test_enrollwares_add_ons_come_over_once_with_their_prices_courses_and_shippi
         hcpm = q("SELECT f.code, c.delivery_mode FROM addon_courses c JOIN course_families f ON f.id = c.course_family_id "
                  "WHERE c.addon_id = :a ORDER BY f.code", a=rows["hcpm"]["id"])
         assert [(r["code"], r["delivery_mode"]) for r in hcpm] == [("BLS", None), ("FA_CPR_AED", "classroom")]
+        # The three virtual kits are in the booking engine from the start (0033), so 26 come over.
         assert len(q("SELECT 1 FROM audit_log WHERE action = 'addon.add' AND entity_id = ANY(:i)",
-                     i=[r["id"] for r in rows.values()])) == 29
+                     i=[r["id"] for r in rows.values()])) == 26
+        assert rows["vfa"]["books_virtual_course"] == "First Aid"
         # Pressing it again changes nothing, and a price the team changed stays.
         with app.app_context(), db.transaction() as conn:
             conn.execute(text("UPDATE addons SET price_cents = 800 WHERE code = 'lamcard'"))
@@ -504,6 +506,6 @@ def test_enrollwares_add_ons_come_over_once_with_their_prices_courses_and_shippi
         assert "Add Enrollware's add-ons" not in text_of(client.get("/admin/addons"))
     finally:
         with app.app_context(), db.transaction() as conn:
-            conn.execute(text("DELETE FROM addons WHERE code = ANY(:c) "
+            conn.execute(text("DELETE FROM addons WHERE code = ANY(:c) AND code NOT LIKE 'virtual-%-kit' "
                               "AND NOT EXISTS (SELECT 1 FROM order_addons o WHERE o.addon_id = addons.id)"),
                          {"c": codes})

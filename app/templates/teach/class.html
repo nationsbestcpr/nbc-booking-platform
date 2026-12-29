@@ -2,7 +2,7 @@
 {% import "_roster.html" as rl with context %}
 {% block title %}{{ s.course_name }} · {{ class_date(s.starts_at, s.time_zone) }}{% endblock %}
 {% block heading %}{{ s.course_name }} <span class="accent">{{ class_date(s.starts_at, s.time_zone) }}</span>{% endblock %}
-{% block subhead %}<p><span class="num">{{ class_time(s.starts_at, s.ends_at, s.time_zone) }}</span> · {{ s.site_name }}, {{ s.address_line1 }}, {{ s.site_city }} ·
+{% block subhead %}<p><span class="num">{{ class_time(s.starts_at, s.ends_at, s.time_zone) }}</span> · {% if s.delivery_mode == 'virtual' %}Online, on Zoom{% else %}{{ s.site_name }}, {{ s.address_line1 }}, {{ s.site_city }}{% endif %} ·
   <span class="status {{ 'ok' if can.assignment.role == 'lead' else 'wait' }}">{{ can.assignment.role|teaching_role }}</span>
   {% if s.status == 'completed' %} · <span class="status ok">Finished</span>{% endif %}</p>{% endblock %}
 {% block actions %}
@@ -18,6 +18,19 @@
   <div class="stat"><strong class="num">{{ s.seat_limit }}</strong><span>Class max</span></div>
   <div class="stat"><strong class="num">{{ s.waitlist_count }}</strong><span>Waiting</span></div>
 </div>
+
+{% if join is not none and can.teaches %}
+<section class="panel" aria-labelledby="join-title">
+  <div class="panel-head"><h2 id="join-title">Zoom link for your students</h2>
+    {% if join.url %}<a class="btn-small primary" href="{{ join.url }}" target="_blank" rel="noopener">Open Zoom</a>{% endif %}</div>
+  <form method="post" action="{{ url_for('teach.class_join', public_id=s.public_id) }}" class="toolbar">{{ csrf_input() }}
+    <div class="field" style="flex:2"><label for="join_url">Zoom link</label><input type="url" id="join_url" name="join_url" value="{{ join.url or '' }}" placeholder="https://zoom.us/j/…"></div>
+    <div class="field" style="flex:2"><label for="join_notes">Note for students <span class="muted">(optional)</span></label><input type="text" id="join_notes" name="join_notes" value="{{ join.notes if join.url else '' }}" maxlength="500" placeholder="Passcode, or what to have ready"></div>
+    <button class="btn-small" type="submit">Save</button>
+  </form>
+  {% if not join.url %}<p class="small muted">Until you add it, students see: “{{ join.notes }}”</p>{% endif %}
+</section>
+{% endif %}
 
 {% if team or helper %}
 <section class="panel" aria-labelledby="team-title">

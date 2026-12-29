@@ -105,6 +105,8 @@ def feed_registrations():
                r.attendee_phone_e164 AS phone, r.unit_price_cents, r.discount_cents, r.amount_paid_cents,
                r.amount_refunded_cents, r.is_bring_a_friend, r.checked_in_at, r.completed_at, r.cancelled_at,
                coalesce(r.confirmed_at, r.created_at) AS registered_at, r.updated_at,
+               r.virtual_kit,                      -- 0033: a virtual class: 'bought' (see addons.shipping) or 'own'
+
                o.public_id AS order_id, o.channel, o.status AS order_status, o.total_cents AS order_total_cents,
                o.amount_paid_cents AS order_paid_cents, o.amount_refunded_cents AS order_refunded_cents,
                CASE WHEN o.status = 'awaiting_payment' THEN greatest(o.total_cents - o.amount_paid_cents, 0) ELSE 0 END

@@ -77,7 +77,7 @@ def questions_for(session: Mapping) -> dict[str, list[dict]]:
 
 def addons_for(session: Mapping) -> dict[str, list[dict]]:
     rows = db.fetch_all("""
-        SELECT a.id, a.code, a.name, a.description, a.price_cents, a.per, a.ships
+        SELECT a.id, a.code, a.name, a.description, a.price_cents, a.per, a.ships, a.books_virtual_course
           FROM addons a
          WHERE a.show_on_booking_page
            AND (NOT EXISTS (SELECT 1 FROM addon_courses c WHERE c.addon_id = a.id)
@@ -85,6 +85,10 @@ def addons_for(session: Mapping) -> dict[str, list[dict]]:
                               AND (c.delivery_mode IS NULL OR c.delivery_mode = :mode)))
          ORDER BY a.sort_order, a.name
     """, fam=session["course_family_id"], mode=session.get("delivery_mode"))
+    from . import virtual
+    for a in rows:
+        # 0033: an add-on that comes with a seat in a virtual class lists the classes it can book.
+        a["classes"] = virtual.classes_for_addon(a["books_virtual_course"]) if a.get("books_virtual_course") else []
     return {"seat": [a for a in rows if a["per"] == "seat"], "booking": [a for a in rows if a["per"] == "booking"]}
 
 

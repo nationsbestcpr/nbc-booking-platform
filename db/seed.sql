@@ -460,3 +460,37 @@ INSERT INTO user_roles (user_account_id, role_code)
 SELECT a.id, 'customer_service' FROM user_accounts a
  WHERE a.email = 'opshub-service@nationsbestcpr.com'
    AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_account_id = a.id AND ur.revoked_at IS NULL);
+
+
+-- 0033: virtual classes. The built-in online city, location and Zoom "room"; the three kits; settings.
+INSERT INTO metros (slug, name, state_code, market_code, time_zone, booking_system, cutover_at, is_virtual)
+SELECT 'online', 'Online', 'VA', 'VIRTUAL', 'America/New_York',
+       CASE WHEN EXISTS (SELECT 1 FROM metros WHERE booking_system = 'engine') THEN 'engine' ELSE 'enrollware' END,
+       CASE WHEN EXISTS (SELECT 1 FROM metros WHERE booking_system = 'engine') THEN now() END, true
+ON CONFLICT (slug) DO UPDATE SET is_virtual = true;
+INSERT INTO sites (metro_id, slug, name, address_line1, city, state_code, postal_code, time_zone, is_virtual)
+SELECT id, 'online', 'Online (Zoom)', 'Online', 'Online', 'VA', '00000', 'America/New_York', true
+  FROM metros WHERE slug = 'online'
+ON CONFLICT (metro_id, slug) DO UPDATE SET is_virtual = true;
+INSERT INTO rooms (site_id, name, max_student_count)
+SELECT id, 'Zoom', 50 FROM sites WHERE is_virtual
+ON CONFLICT (site_id, name) DO NOTHING;
+INSERT INTO addons (code, name, description, price_cents, per, show_on_booking_page, ships) VALUES
+  ('virtual-adult-pediatric-kit', 'Virtual Adult & Pediatric First Aid/CPR/AED kit (shipping included)',
+   'Adult manikin, infant manikin, AED trainer and first aid supplies, shipped to you with a prepaid return label.',
+   8000, 'seat', false, true),
+  ('virtual-adult-only-kit', 'Virtual Adult First Aid/CPR/AED kit (shipping included)',
+   'Adult manikin, AED trainer and first aid supplies, shipped to you with a prepaid return label.',
+   6000, 'seat', false, true),
+  ('virtual-first-aid-only-kit', 'Virtual First Aid Only kit (shipping included)',
+   'Limb trainer, gloves, gauze pads and a gauze roll, shipped to you.',
+   1500, 'seat', false, true)
+ON CONFLICT (code) DO UPDATE SET ships = true;
+UPDATE addons SET books_virtual_course = 'First Aid' WHERE code = 'vfa';
+INSERT INTO app_settings (key, value, description) VALUES
+  ('virtual_kit_days', '7',
+   'Virtual classes: a kit can be bought only for a class at least this many days away (time to ship it). Closer '
+   'classes are for students who already have a kit.'),
+  ('virtual_join_default', '"Your instructor emails the Zoom link the day before class. Join 10 minutes early from a computer with a camera, with your kit open beside you."',
+   'Virtual classes: how to join, when a class has no Zoom link of its own yet (shown in the confirmation and on the booking).')
+ON CONFLICT (key) DO NOTHING;

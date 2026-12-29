@@ -11,7 +11,7 @@
     <label for="{{ anchor }}-city">City</label>
     <select id="{{ anchor }}-city" name="city">
       <option value="">{{ 'Near me' if f.here else 'All cities' }}</option>
-      {% for c in found.cities %}<option value="{{ c.slug }}"{{ ' selected' if f.city == c.slug }}>{{ c.name }}, {{ c.state_code }}</option>{% endfor %}
+      {% for c in found.cities %}<option value="{{ c.slug }}"{{ ' selected' if f.city == c.slug }}>{{ c.name }}{% if c.slug != 'online' %}, {{ c.state_code }}{% endif %}</option>{% endfor %}
     </select>
   </div>
   <div class="field">
@@ -49,7 +49,7 @@
 {% set tgt = (' target="' ~ link_target ~ '" rel="noopener"')|safe if link_target else '' %}
 {% if found.classes %}
 <p class="muted small num results-line">
-  {{ (found.page - 1) * found.f.per + 1 }}–{{ (found.page - 1) * found.f.per + found.classes|length }} of {{ found.total }} upcoming class{{ 'es' if found.total != 1 }}{% if found.chosen %} in {{ found.chosen.name }}, {{ found.chosen.state_code }}{% endif %}
+  {{ (found.page - 1) * found.f.per + 1 }}–{{ (found.page - 1) * found.f.per + found.classes|length }} of {{ found.total }} upcoming class{{ 'es' if found.total != 1 }}{% if found.chosen %} in {{ found.chosen.name }}{% if found.chosen.slug != 'online' %}, {{ found.chosen.state_code }}{% endif %}{% endif %}
 </p>
 <div class="class-days">
   {% for day, items in found.classes|groupby('local_date') %}
@@ -60,7 +60,7 @@
       <li class="class-row">
         <span class="cr-time num">{{ class_time(c.starts_at, c.ends_at, c.time_zone) }}</span>
         <span class="cr-what"><a href="/{{ c.city_slug }}/{{ c.course_slug }}/{{ c.slug }}/"{{ tgt }}><strong>{{ c.course_name }}</strong></a><span class="muted small">{{ c.delivery_mode|capitalize }}</span></span>
-        <span class="cr-where">{{ c.site_name }}<span class="muted small">{{ c.site_city }}, {{ c.state_code }}{% if c.miles is not none %} · <span class="num">{{ c.miles|round|int }} mi</span>{% endif %}</span></span>
+        <span class="cr-where">{{ c.site_name }}<span class="muted small">{% if c.site_city == 'Online' %}Join from home{% else %}{{ c.site_city }}, {{ c.state_code }}{% endif %}{% if c.miles is not none %} · <span class="num">{{ c.miles|round|int }} mi</span>{% endif %}</span></span>
         <span class="cr-price">{% for o in c.offers or [] %}<span>{{ o.name }} <strong class="num">{{ o.price|money }}</strong></span>{% endfor %}</span>
         {#- No seats-left count (12/7 decision): a low number puts students off and shows competitors our numbers. -#}
         {% if c.seats_left <= 0 %}
@@ -111,7 +111,7 @@
 {{ class_rows(found, book_endpoint=book_endpoint, book_label=book_label, link_target=link_target) }}
 {{ pager(found, endpoint, anchor) }}
 {% if city_links %}<nav class="city-links" aria-label="Classes by city"><span class="small muted">Classes by city:</span>
-  {% for c in found.cities %}<a class="small" href="/{{ c.slug }}/">{{ c.name }}, {{ c.state_code }}</a>{% endfor %}</nav>{% endif %}
+  {% for c in found.cities %}<a class="small" href="/{{ c.slug }}/">{{ c.name }}{% if c.slug != 'online' %}, {{ c.state_code }}{% endif %}</a>{% endfor %}</nav>{% endif %}
 {% endif %}
 {% endmacro %}
 

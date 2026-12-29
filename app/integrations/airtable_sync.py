@@ -452,7 +452,10 @@ _DELIVERY = {"blended": ("blended", "Blended"), "skills": ("blended", "Skills se
 
 
 def _delivery(hint: str | None, name: str) -> tuple[str, str]:
-    """(engine delivery mode, label). A Skills session is the in-person part of blended learning."""
+    """(engine delivery mode, label). A Skills session is the in-person part of blended learning. A virtual course
+    (0033) is named "V-A&P r.25", "V-A r.25", "V-FAo r.25" in Course Master (its Delivery Type says Blended)."""
+    if re.match(r"\s*v-", name, re.I) or "virtual" in name.lower():
+        return ("virtual", "Virtual")
     text_ = (hint or name).lower()
     for word, result in _DELIVERY.items():
         if word in text_:
@@ -466,6 +469,16 @@ _PRODUCT_NAMES = {
     "BLS": ("BLS", "Basic Life Support (BLS)", "Companion", "Basic Life Support (BLS), second price"),
     "IT": ("IT", "Instructor Training", "Companion", "Instructor Training, second price"),
 }
+
+
+def _virtual_course(name: str) -> tuple[str, str]:
+    """(short name, plain name) of a virtual course: one session sells all three from the same seats (0033)."""
+    n = name.lower()
+    if "fao" in n or "first aid only" in n:
+        return "First Aid", "First Aid Only"
+    if "a&p" in n or "pediatric" in n:
+        return "A&P", "Adult & Pediatric First Aid/CPR/AED"
+    return "Adult", "Adult First Aid/CPR/AED"
 
 
 def _sync_courses(m: dict, run_id: int, stats: dict) -> dict[str, list[dict]]:
@@ -496,6 +509,8 @@ def _sync_courses(m: dict, run_id: int, stats: dict) -> dict[str, list[dict]]:
                 raise RowProblem("COURSE_NO_PRICE", f"“{name}” has no price.")
             delivery, label = _delivery(_text(v.get("delivery")), name)
             main_short, main_name, comp_short, comp_name = _PRODUCT_NAMES[family]
+            if delivery == "virtual":
+                main_short, main_name = _virtual_course(name)
             code = re.sub(r"[^A-Z0-9]+", "_", name.upper()).strip("_")[:50]
             word = label.split()[0].upper()            # BLENDED / SKILLS / CLASSROOM
             seats = _number(v.get("max_seats"))
@@ -608,6 +623,11 @@ def _sync_locations(m: dict, run_id: int, stats: dict, needed: set[str] | None,
         v = _values(record, m)
         if (_text(v.get("metro")) or "").strip().lower() == VIRTUAL:
             virtual.add(record["id"])
+            try:
+                out[record["id"]] = _online_site(record, m, v)          # 0033: the built-in online location
+            except RowProblem as exc:
+                broken.add(record["id"])
+                _problem(run_id, stats, record["id"], exc, m["table"])
             continue
         try:
             site = _location(record, m, v)
@@ -621,6 +641,24 @@ def _sync_locations(m: dict, run_id: int, stats: dict, needed: set[str] | None,
             broken.add(record["id"])
             _problem(run_id, stats, record["id"], RowProblem("LOCATION_REFUSED", _db_reason(exc)), m["table"])
     return out, virtual, broken
+
+
+def _online_site(record: dict, m: dict, v: dict) -> dict:
+    """Airtable's Virtual location is the engine's built-in "Online (Zoom)" location (0033): no address, no room."""
+    with db.transaction() as conn:
+        _register(conn, record, m["table"], v)
+        row = conn.execute(text("""
+            UPDATE sites SET airtable_record_id = :r, source_synced_at = now(), source_deleted_at = NULL
+             WHERE is_virtual RETURNING id, metro_id, time_zone, slug, name
+        """), {"r": record["id"]}).mappings().first()
+        if row is None:
+            raise RowProblem("NO_ONLINE_LOCATION", "the booking engine has no online location yet (migration 0033).")
+        # If Airtable's Virtual location is ever replaced by another record, the old one lets go of the location.
+        conn.execute(text("""UPDATE location_instructor_settings SET site_id = NULL
+                              WHERE site_id = :s AND location_record_id <> :r"""), {"s": row["id"], "r": record["id"]})
+        runs.resolve(conn, source=SOURCE, external_ref=record["id"])
+    return {"site_id": row["id"], "metro_id": row["metro_id"], "time_zone": row["time_zone"], "slug": row["slug"],
+            "name": row["name"], "room_max": None, "is_virtual": True}
 
 
 def _location(record: dict, m: dict, v: dict) -> dict | None:
@@ -886,6 +924,7 @@ class ClassRow:
     co: str | None
     room_name: str | None
     digest: bytes = b""          # everything this row's class depends on; unchanged = nothing to save
+    explicit_max: bool = False   # Max Seats came from the row or its course, not the family default (0033)
 
     @property
     def main(self) -> dict:
@@ -896,12 +935,10 @@ def _parse_class(record: dict, v: dict, products: dict, sites: dict, virtual: se
                  broken: set[str] = frozenset(), mapped: dict | None = None,
                  families: dict | None = None) -> ClassRow | None:
     """Read one row. None for a row that's none of the engine's business: a planning row
-    that was never on sale, or an online (virtual) class."""
+    that was never on sale. Virtual classes are read since 0033 (the online location)."""
     statuses = _statuses(v.get("status"))
     published = airtable.on_sale(statuses)
     cancelled = any(s.lower().startswith(airtable.CANCELLED_PREFIX) for s in statuses)
-    if _is_record_ids(v.get("location")) and v["location"][0] in virtual:
-        return None                  # an online class: not sold here
     if _is_record_ids(v.get("location")) and v["location"][0] in broken:
         raise SkipQuietly()          # its location has a problem of its own, listed once
     if mapped is not None:
@@ -920,6 +957,11 @@ def _parse_class(record: dict, v: dict, products: dict, sites: dict, virtual: se
     if not course_rows:
         raise RowProblem("CLASS_UNKNOWN_COURSE", "its Course isn't one of the synced Course Master rows.")
     main = course_rows[0]
+    if bool(site.get("is_virtual")) != (main["delivery"] == "virtual"):
+        raise RowProblem("CLASS_VIRTUAL_MISMATCH",
+                         "a class at the Virtual location needs a virtual course (V-A&P, V-A or V-FAo), and a virtual "
+                         "course needs the Virtual location." if site.get("is_virtual") else
+                         "a virtual course (V-…) needs the Virtual location.")
     zone = ZoneInfo(site["time_zone"])
 
     # The date and start time as typed, in the location's own time zone. (The base's
@@ -943,6 +985,7 @@ def _parse_class(record: dict, v: dict, products: dict, sites: dict, virtual: se
 
     seats = _number(v.get("seats"))
     one_max = int(seats) if seats and seats >= 1 else (main.get("max_seats") or fam["one_instructor_max"])
+    explicit_max = bool((seats and seats >= 1) or main.get("max_seats"))
     price = _cents(v.get("price"))
     companion_price = _cents(v.get("companion_price"))
     offers = [(main, price if price is not None and price >= 0 else main["price"])]
@@ -961,7 +1004,7 @@ def _parse_class(record: dict, v: dict, products: dict, sites: dict, virtual: se
         offers=offers,
         lead=None if _is_record_ids(v.get("lead_instructor")) else _text(v.get("lead_instructor")),
         co=None if _is_record_ids(v.get("co_instructor")) else _text(v.get("co_instructor")),
-        room_name=None if _is_record_ids(v.get("room")) else _text(v.get("room")))
+        room_name=None if _is_record_ids(v.get("room")) else _text(v.get("room")), explicit_max=explicit_max)
 
 
 def _apply_class(rows: list[ClassRow], m: dict) -> str:
@@ -971,9 +1014,13 @@ def _apply_class(rows: list[ClassRow], m: dict) -> str:
     cancelled only when every row says Cancelled (a cancelled Adult row just
     stops selling Adult), and on sale when any live row has Enrollware."""
     first = rows[0]
+    online = bool(first.site.get("is_virtual"))
     for other in rows[1:]:
-        if (other.site["site_id"], other.main["family_id"], other.main["delivery"], other.starts, other.ends) != \
-                (first.site["site_id"], first.main["family_id"], first.main["delivery"], first.starts, first.ends):
+        # 0033: a virtual class's three courses start together and end at different times (it runs to the longest).
+        if (other.site["site_id"], other.main["family_id"], other.main["delivery"], other.starts,
+                None if online else other.ends) != \
+                (first.site["site_id"], first.main["family_id"], first.main["delivery"], first.starts,
+                 None if online else first.ends):
             raise RowProblem("CLASS_ROWS_DISAGREE", "the rows for this class (e.g. its A&P and Adult rows) have "
                              "different locations, courses or times. Make them match.")
     live = [r for r in rows if not r.cancelled]
@@ -983,6 +1030,9 @@ def _apply_class(rows: list[ClassRow], m: dict) -> str:
     site, main, starts, ends = first.site, first.main, first.starts, first.ends
     zone = ZoneInfo(site["time_zone"])
     one_max = max(r.one_max for r in rows)
+    if online:
+        ends = max(r.ends for r in rows)
+        one_max = max([r.one_max for r in rows if r.explicit_max] or [one_max])
     lead = next((r.lead for r in rows if r.lead), None)
     co = next((r.co for r in rows if r.co), None)
     room_name = next((r.room_name for r in rows if r.room_name), None)
@@ -995,7 +1045,10 @@ def _apply_class(rows: list[ClassRow], m: dict) -> str:
         changed = False
         for r in rows:
             changed = _register(conn, r.record, m["table"], r.values, r.digest) or changed
-        room = _room(conn, site, room_name, one_max)
+        room = _room(conn, site, "Zoom" if online else room_name, one_max)
+        if online:
+            # One Zoom class: one instructor's seats, no helper instructor and no waiting list beyond them.
+            room = {**room, "max_student_count": one_max}
         capacity = min(one_max, room["max_student_count"])
         session = None
         if existing_id:

@@ -113,10 +113,14 @@ def booking(public_id: str):
     seat["mine"] = (seat["attendee_email"] or "").lower() == user.email.lower()
     can_change = seat["status"] in ("confirmed", "displaced") and seat["class_status"] in ("scheduled", "cancelled")
     support = db.fetch_value("SELECT value FROM app_settings WHERE key = 'red_cross_support'") or {}
-    from .. import addons_after
+    from .. import addons_after, virtual
     extras = addons_after.options(seat["id"]) if seat["class_status"] == "scheduled" else []
+    online = seat["delivery_mode"] == "virtual"
+    join = virtual.join_info(seat["session_id"]) if online and seat["status"] in ("confirmed", "completed") else None
+    kits = virtual.kit_shipments(seat["id"]) if online else []
     return render_template("me/booking.html", r=seat, tabs=areas.tabs_for(user), can_change=can_change,
-                           certificate=selfservice.certificate_state(seat), red_cross=support, extras=extras)
+                           certificate=selfservice.certificate_state(seat), red_cross=support, extras=extras,
+                           online=online, join=join, kits=kits)
 
 
 @bp.post("/my/bookings/<public_id>/addons")

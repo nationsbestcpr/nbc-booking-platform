@@ -26,7 +26,12 @@
     <dl class="kv">
       <dt>Class</dt><dd>{{ order.course_name }}</dd>
       <dt>When</dt><dd class="num">{{ class_date(order.starts_at, order.time_zone) }} · {{ class_time(order.starts_at, order.ends_at, order.time_zone) }}</dd>
+      {% if order.delivery_mode == 'virtual' %}
+      <dt>Where</dt><dd>Online, on Zoom</dd>
+      {% if join %}<dt>How to join</dt><dd>{% if join.url %}<a href="{{ join.url }}" target="_blank" rel="noopener">{{ join.url }}</a><br>{% endif %}{{ join.notes }}</dd>{% endif %}
+      {% else %}
       <dt>Where</dt><dd>{{ order.site_name }}, {{ order.address_line1 }}, {{ order.site_city }}, {{ order.site_state }} {{ order.postal_code }}</dd>
+      {% endif %}
       <dt>Attending</dt><dd>{% for a in order.attendees %}{{ a.attendee_first_name }} {{ a.attendee_last_name }} ({{ a.short_name }}{{ ', your friend' if a.is_bring_a_friend }}){{ ', ' if not loop.last }}{% endfor %}</dd>
       {% if order.addons %}<dt>Add-ons</dt><dd>{% for a in order.addons %}{{ a.name }}{% if a.attendee_first_name %} for {{ a.attendee_first_name }}{% endif %} <span class="num">{{ a.unit_price_cents|money }}</span>{{ ', ' if not loop.last }}{% endfor %}</dd>{% endif %}
       {% if booked and order.test_booking %}<dt>Paid</dt><dd>Test booking: no payment taken ({{ order.total_cents|money }} at full price)</dd>

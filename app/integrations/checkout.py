@@ -59,6 +59,8 @@ class Person:
     answers: dict[int, str] = field(default_factory=dict)   # booking question id -> answer
     addon_ids: list[int] = field(default_factory=list)      # per-seat add-ons for this person
     birth_date: Any = None                                   # a date, when asked at registration (0026)
+    virtual_kit: str | None = None                           # a virtual class: 'bought' or 'own' (0033)
+    addon_classes: dict[int, str] = field(default_factory=dict)  # add-on id -> virtual class picked with it (0033)
 
 
 def _setting(conn: Connection, key: str, default: int) -> int:
@@ -194,12 +196,51 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
     if any(aid not in seat_addons for a in attendees for aid in a.addon_ids) or \
             any(aid not in order_addons_ for aid in booking_addon_ids or []):
         raise BookingError("An add-on you picked isn't offered any more. Check your choices and try again.")
+    # 0033: a virtual class: each seat buys the kit for its course (shipped) or has one already.
+    from .. import virtual
+    if virtual.is_virtual(s):
+        kit = virtual.kits_for(s["offers"]).get(product_id)
+        for n, a in enumerate(attendees, start=1):
+            who = "Your friend" if a.is_friend else f"Seat {n}"
+            if a.virtual_kit not in ("bought", "own"):
+                raise BookingError(f"{who}: choose the kit for this virtual class, or say you already have one.")
+            if a.virtual_kit == "bought":
+                if not kit:
+                    raise BookingError("The kit for this course isn't available right now. Choose \u201cI already "
+                                       "have a kit\u201d, or another course.")
+                if not virtual.can_ship_kit(s["starts_at"]):
+                    raise BookingError(f"This class is too soon for us to ship a kit (it takes {virtual.kit_days()} "
+                                       "days). Pick a later class, or choose \u201cI already have a kit\u201d.")
+                seat_addons[kit["id"]] = {**kit, "per": "seat"}
+                a.addon_ids = [*a.addon_ids, kit["id"]]
+    else:
+        for a in attendees:
+            a.virtual_kit = None
+    # 0033: an add-on that comes with a virtual class (BLS + Virtual First Aid) needs its class picked.
+    picked: dict[tuple[int, int], int] = {}
+    for n, a in enumerate(attendees, start=1):
+        for aid in a.addon_ids:
+            course = (seat_addons.get(aid) or {}).get("books_virtual_course")
+            if not course:
+                continue
+            want = a.addon_classes.get(aid) or ""
+            ok = {str(c["public_id"]): c for c in virtual.classes_for_addon(course)}
+            if want not in ok:
+                raise BookingError(f"{'Your friend' if a.is_friend else f'Seat {n}'}: pick the date of the virtual "
+                                   f"class that comes with {seat_addons[aid]['name']}.")
+            picked[(id(a), aid)] = db.fetch_value("SELECT id FROM sessions WHERE public_id = CAST(:p AS uuid)",
+                                                  p=want)
+            clash = booking_setup.same_course_clashes(picked[(id(a), aid)], [a.email.lower()])
+            if clash:
+                raise BookingError(_clash_message(clash).replace("pick a different course",
+                                                                 "skip the virtual First Aid add-on"))
     questions = {q["id"]: q for kind in booking_setup.questions_for(s).values() for q in kind}
     livemode = False if testing else stripe_api.is_live_key()
     from ..features import replacing_enrollware
     replacing = replacing_enrollware()
     ships = replacing and any((seat_addons.get(aid) or {}).get("ships") for a in attendees for aid in a.addon_ids) \
-        or replacing and any((order_addons_.get(aid) or {}).get("ships") for aid in booking_addon_ids or [])
+        or replacing and any((order_addons_.get(aid) or {}).get("ships") for aid in booking_addon_ids or []) \
+        or any(a.virtual_kit == "bought" for a in attendees)          # a virtual kit always ships
     if ships and not ship_to:
         raise BookingError("Enter where we should send the kit.")
 
@@ -252,13 +293,14 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
                 reg_id = conn.execute(text("""
                     INSERT INTO registrations (order_id, seat_hold_id, session_id, product_id, attendee_first_name,
                                                attendee_last_name, attendee_email, attendee_phone_e164, unit_price_cents,
-                                               discount_cents, amount_paid_cents, is_bring_a_friend, attendee_birth_date)
-                    VALUES (:o, :h, :s, :p, :fn, :ln, :em, :ph, :price, :disc, 0, :friend, :dob)
+                                               discount_cents, amount_paid_cents, is_bring_a_friend, attendee_birth_date,
+                                               virtual_kit)
+                    VALUES (:o, :h, :s, :p, :fn, :ln, :em, :ph, :price, :disc, 0, :friend, :dob, :kit)
                     RETURNING id
                 """), {"o": order["id"], "h": hold["id"], "s": s["id"], "p": product_id, "fn": a.first_name,
                        "ln": a.last_name, "em": a.email, "ph": a.phone_e164, "price": price,
                        "disc": price - friend_price if a.is_friend else 0, "friend": a.is_friend,
-                       "dob": a.birth_date}).scalar_one()
+                       "dob": a.birth_date, "kit": a.virtual_kit}).scalar_one()
                 if covered and not a.is_friend:
                     conn.execute(text("""INSERT INTO corporate_code_uses (corporate_code_id, registration_id, order_id)
                                           VALUES (:c, :r, :o)"""), {"c": credit["corporate_id"], "r": reg_id,
@@ -267,7 +309,7 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
                                  {"r": reg_id})
                     covered -= 1
                 for aid in a.addon_ids:
-                    _add_addon(conn, order["id"], seat_addons[aid], reg_id)
+                    _add_addon(conn, order["id"], seat_addons[aid], reg_id, picked.get((id(a), aid)))
                 for qid, answer in a.answers.items():
                     _answer(conn, order["id"], reg_id, questions.get(qid), answer)
             for aid in booking_addon_ids or []:
@@ -351,11 +393,13 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
     return {**made, "url": cs["url"]}
 
 
-def _add_addon(conn: Connection, order_id: int, addon: dict, registration_id: int | None) -> None:
+def _add_addon(conn: Connection, order_id: int, addon: dict, registration_id: int | None,
+               session_id: int | None = None) -> None:
     conn.execute(text("""
-        INSERT INTO order_addons (order_id, addon_id, registration_id, name, unit_price_cents, quantity)
-        VALUES (:o, :a, :r, :n, :p, 1)
-    """), {"o": order_id, "a": addon["id"], "r": registration_id, "n": addon["name"], "p": addon["price_cents"]})
+        INSERT INTO order_addons (order_id, addon_id, registration_id, name, unit_price_cents, quantity, session_id)
+        VALUES (:o, :a, :r, :n, :p, 1, :s)
+    """), {"o": order_id, "a": addon["id"], "r": registration_id, "n": addon["name"], "p": addon["price_cents"],
+           "s": session_id})
 
 
 def _answer(conn: Connection, order_id: int, registration_id: int | None, question: dict | None, answer: str) -> None:
@@ -459,7 +503,7 @@ def order_summary(order_public_id: str) -> dict | None:
                 AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id)
                 AND NOT EXISTS (SELECT 1 FROM checkout_sessions c WHERE c.order_id = o.id)) AS test_booking,
                s.starts_at, s.ends_at, s.time_zone, s.public_id AS session_public_id, cf.name AS course_name,
-               si.name AS site_name, si.address_line1, si.city AS site_city, si.state_code AS site_state,
+               s.id AS session_id, s.delivery_mode, si.name AS site_name, si.address_line1, si.city AS site_city, si.state_code AS site_state,
                si.postal_code
           FROM orders o
           JOIN seat_holds h ON h.order_id = o.id
@@ -713,6 +757,11 @@ def _confirm(conn: Connection, found: dict, cs: dict, amounts: dict) -> None:
     if found["checkout_id"] is not None:
         conn.execute(text("""UPDATE checkout_sessions SET status = 'complete', completed_at = now()
                               WHERE id = :c"""), {"c": found["checkout_id"]})
+    # 0033: an add-on that comes with a virtual class (BLS + Virtual First Aid): the seat there, now it's paid.
+    from .. import virtual
+    for reg in virtual.enroll_addon_classes(conn, found["order_id"]):
+        enqueue(conn, "ghl", "sync_registration", key=f"ghl-registration-{reg}-booked", entity_type="registration", entity_id=reg,
+                payload={"registration_id": reg})
 
 
 def _paid_without_seat(conn: Connection, found: dict, cs: dict, amounts: dict, reason: str) -> None:

@@ -40,6 +40,18 @@
   <span><span><strong>{{ a.name }}</strong> <span class="num">+{{ a.price_cents|money }}</span></span>
     {% if a.description %}<span class="muted small">{{ a.description }}</span>{% endif %}</span>
 </label>
+{% if a.books_virtual_course %}{# 0033: pick the virtual class that comes with it #}
+<div class="field addon-class">
+  <label for="{{ name }}_class">Your virtual {{ 'First Aid' if a.books_virtual_course == 'First Aid' else a.books_virtual_course }} class</label>
+  {% if a.classes %}
+  <select id="{{ name }}_class" name="{{ name }}_class">
+    <option value="">Pick a date…</option>
+    {% for c in a.classes %}<option value="{{ c.public_id }}" {{ 'selected' if form.get(name ~ '_class') == c.public_id|string }}>{{ class_date(c.starts_at, c.time_zone) }} · {{ class_time(c.starts_at, c.ends_at, c.time_zone) }}</option>{% endfor %}
+  </select>
+  <span class="hint">On Zoom. Only dates at least a week away, so your kit can arrive.</span>
+  {% else %}<span class="hint">No virtual class has a seat yet. Add it later from your booking.</span>{% endif %}
+</div>
+{% endif %}
 {% endmacro %}
 
 {#- One person's questions and per-seat add-ons. -#}

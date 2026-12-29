@@ -412,8 +412,10 @@ CREATE TABLE metros (
   airtable_record_id   text UNIQUE REFERENCES airtable_records (record_id),
   created_at           timestamptz NOT NULL DEFAULT now(),
   updated_at           timestamptz NOT NULL DEFAULT now(),
-  CHECK (booking_system = 'enrollware' OR cutover_at IS NOT NULL)
+  CHECK (booking_system = 'enrollware' OR cutover_at IS NOT NULL),
+  is_virtual           boolean NOT NULL DEFAULT false        -- 0033: the built-in city "Online" (one only)
 );
+CREATE UNIQUE INDEX metros_one_virtual ON metros ((true)) WHERE is_virtual;
 COMMENT ON TABLE metros IS '[MIRROR: Airtable + OWNED cutover state] A metro is on Enrollware or the engine, never both.';
 
 ALTER TABLE user_roles
@@ -443,8 +445,10 @@ CREATE TABLE sites (
   created_at            timestamptz NOT NULL DEFAULT now(),
   updated_at            timestamptz NOT NULL DEFAULT now(),
   UNIQUE (metro_id, slug),
-  UNIQUE (id, metro_id)                                   -- target of sessions' composite FK
+  UNIQUE (id, metro_id),                                  -- target of sessions' composite FK
+  is_virtual            boolean NOT NULL DEFAULT false      -- 0033: the built-in "Online (Zoom)" location (one only)
 );
+CREATE UNIQUE INDEX sites_one_virtual ON sites ((true)) WHERE is_virtual;
 COMMENT ON TABLE sites IS '[MIRROR: Airtable Master Locations] Public venue details only. Private details are in site_private_details.';
 
 -- Private fields are physically separate so a public page query cannot
@@ -505,7 +509,7 @@ CREATE TABLE products (
   code                  text NOT NULL UNIQUE,             -- 'AP_FACPRAED_BLENDED'
   name                  text NOT NULL,                    -- 'Adult & Pediatric FA/CPR/AED – Blended'
   short_name            text NOT NULL,                    -- 'A&P', 'Adult', 'BLS', 'IT'
-  delivery_mode         text NOT NULL CHECK (delivery_mode IN ('blended', 'classroom')),
+  delivery_mode         text NOT NULL CHECK (delivery_mode IN ('blended', 'classroom', 'virtual')),  -- 0033: virtual
   ghl_course_code       text NOT NULL,                    -- COURSE token in the opportunity name
   base_price_cents      integer NOT NULL CHECK (base_price_cents >= 0),
   stripe_product_id     text UNIQUE,                      -- 'prod_...'
@@ -535,7 +539,7 @@ CREATE TABLE sessions (
   site_id                   bigint NOT NULL REFERENCES sites (id),
   room_id                   bigint NOT NULL REFERENCES rooms (id),
   course_family_id          smallint NOT NULL REFERENCES course_families (id),
-  delivery_mode             text NOT NULL CHECK (delivery_mode IN ('blended', 'classroom')),
+  delivery_mode             text NOT NULL CHECK (delivery_mode IN ('blended', 'classroom', 'virtual')),  -- 0033
   starts_at                 timestamptz NOT NULL,
   ends_at                   timestamptz NOT NULL,
   time_zone                 text NOT NULL,                             -- site's zone at sync time
@@ -585,8 +589,9 @@ CREATE TABLE sessions (
   FOREIGN KEY (room_id, site_id) REFERENCES rooms (id, site_id),
   FOREIGN KEY (site_id, metro_id) REFERENCES sites (id, metro_id),
   -- A room cannot hold two live classes at once.
+  -- 0033: online classes may run at the same time (each instructor has their own Zoom).
   CONSTRAINT sessions_no_room_overlap
-    EXCLUDE USING gist (room_id WITH =, time_range WITH &&) WHERE (status <> 'cancelled'),
+    EXCLUDE USING gist (room_id WITH =, time_range WITH &&) WHERE (status <> 'cancelled' AND delivery_mode <> 'virtual'),
   -- 0014: the Red Cross class number(s) (CLS), from the Red Cross class list or typed by staff
   red_cross_class_numbers   text[] NOT NULL DEFAULT '{}',
   red_cross_numbers_set_at  timestamptz,
@@ -618,7 +623,10 @@ CREATE TABLE session_private_details (
   access_code          text,                 -- overrides the site's when a class has its own
   instructor_notes     text,
   poc_override         text,
-  updated_at           timestamptz NOT NULL DEFAULT now()
+  updated_at           timestamptz NOT NULL DEFAULT now(),
+  -- 0033: how students join a virtual class (the booked student and the instructor see it).
+  join_url             text CHECK (join_url ~ '^https://[^\s]+$'),
+  join_notes           text
 );
 COMMENT ON TABLE session_private_details IS '[MIRROR: Airtable] Per-class private packet data. Never on public pages.';
 
@@ -1015,6 +1023,8 @@ CREATE TABLE registrations (
   -- The student's birth date, when asked at registration (0026; under-18 shows on the roster).
   attendee_birth_date     date
     CHECK (attendee_birth_date IS NULL OR attendee_birth_date BETWEEN DATE '1900-01-01' AND DATE '2100-01-01'),
+  -- 0033: a seat in a virtual class: the kit was bought with it, or the student has their own.
+  virtual_kit             text CHECK (virtual_kit IN ('bought', 'own')),
   FOREIGN KEY (session_id, product_id) REFERENCES session_products (session_id, product_id),
   -- Each named attendee needs their own email, or GHL would merge them into one contact.
   UNIQUE (order_id, attendee_email),
@@ -1147,7 +1157,7 @@ CREATE TABLE booking_questions (
   choices              text[] NOT NULL DEFAULT '{}',
   is_required          boolean NOT NULL DEFAULT false,
   asked_for            text NOT NULL DEFAULT 'attendee' CHECK (asked_for IN ('attendee', 'booking')),
-  delivery_mode        text CHECK (delivery_mode IN ('blended', 'classroom')),
+  delivery_mode        text CHECK (delivery_mode IN ('blended', 'classroom', 'virtual')),
   ghl_field_key        text CHECK (ghl_field_key ~ '^opportunity\.[a-z0-9_]+$'),
   is_active            boolean NOT NULL DEFAULT true,
   sort_order           integer NOT NULL DEFAULT 0,
@@ -1194,7 +1204,9 @@ CREATE TABLE addons (
   updated_by_user_id    bigint REFERENCES user_accounts (id),
   created_at            timestamptz NOT NULL DEFAULT now(),
   updated_at            timestamptz NOT NULL DEFAULT now(),
-  ships                 boolean NOT NULL DEFAULT false   -- 0014: posted to the customer (asks for an address)
+  ships                 boolean NOT NULL DEFAULT false,  -- 0014: posted to the customer (asks for an address)
+  -- 0033: the add-on comes with a seat in a virtual class of this course (BLS + Virtual First Aid)
+  books_virtual_course  text CHECK (books_virtual_course IN ('A&P', 'Adult', 'First Aid'))
 );
 COMMENT ON TABLE addons IS '[OWNED] Extras sold with a seat or a booking (wallet card, kit, ...). Staff create them and choose whether booking pages show them; no course rows = every course.';
 
@@ -1202,7 +1214,7 @@ CREATE TABLE addon_courses (
   addon_id          bigint NOT NULL REFERENCES addons (id) ON DELETE CASCADE,
   course_family_id  smallint NOT NULL REFERENCES course_families (id),
   delivery_mode     text CONSTRAINT addon_courses_delivery_mode_check
-                      CHECK (delivery_mode IN ('blended', 'classroom')),   -- 0030: NULL = both formats
+                      CHECK (delivery_mode IN ('blended', 'classroom', 'virtual')),   -- 0030: NULL = every format
   PRIMARY KEY (addon_id, course_family_id)
 );
 COMMENT ON TABLE addon_courses IS '[OWNED] Courses an add-on is offered with (none = every course).';
@@ -1224,7 +1236,10 @@ CREATE TABLE order_addons (
   created_at         timestamptz NOT NULL DEFAULT now(),
   updated_at         timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT order_addons_one_per_seat UNIQUE NULLS NOT DISTINCT (order_id, addon_id, registration_id),
-  CONSTRAINT order_addons_discount_check CHECK (discount_cents <= unit_price_cents * quantity)
+  CONSTRAINT order_addons_discount_check CHECK (discount_cents <= unit_price_cents * quantity),
+  -- 0033: the virtual class picked with an add-on that books one, and the seat made there once paid
+  session_id         bigint REFERENCES sessions (id),
+  registration_made_id bigint REFERENCES registrations (id)
 );
 
 -- 0014: where a shipped add-on goes, and whether it went (replaces Enrollware's Delivery / Date Shipped / Tracking #)
@@ -3736,3 +3751,16 @@ BEGIN
 END $$;
 
 COMMIT;
+
+
+-- 0033: a virtual class is on the built-in online location, and only a virtual class is.
+CREATE OR REPLACE FUNCTION trg_session_virtual_site() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF (NEW.delivery_mode = 'virtual') IS DISTINCT FROM (SELECT is_virtual FROM sites WHERE id = NEW.site_id) THEN
+    RAISE EXCEPTION 'a virtual class must be on the online location, and only a virtual class can be (session %)',
+      NEW.id USING ERRCODE = 'check_violation', HINT = 'nbc_virtual_site';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER sessions_virtual_site BEFORE INSERT OR UPDATE OF site_id, delivery_mode ON sessions
+  FOR EACH ROW EXECUTE FUNCTION trg_session_virtual_site();

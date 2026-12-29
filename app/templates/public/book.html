@@ -3,6 +3,19 @@
 {% block title %}Book {{ s.course_name }}{% endblock %}
 {% block content %}
 {% set d = local_dt(s.starts_at, s.time_zone) %}
+{% macro kit_choice(n) %}{# 0033: a virtual class: buy the kit for the course, or have one already #}
+  {% set picked = form.get('a%d_kit' % n) or ('bought' if kit_ok and kits else 'own') %}
+  <fieldset class="field kit-choice">
+    <legend>Your kit</legend>
+    <div class="choice-tiles">
+      <label class="tile{{ ' is-disabled' if not (kit_ok and kits) }}"><input type="radio" name="a{{ n }}_kit" value="bought" {{ 'checked' if picked == 'bought' and kit_ok }} {{ 'disabled' if not (kit_ok and kits) }}>
+        <strong>Send me the kit{% if kits %} · <span class="num kit-price">{{ (kits.values()|list|first).price_cents|money }}</span>{% endif %}</strong>
+        <span>{% if kit_ok and kits %}Manikins and supplies for your course, shipped to you with a prepaid return label.{% else %}Not for this date: shipping takes {{ kit_days }} days. Pick a later class to get a kit.{% endif %}</span></label>
+      <label class="tile"><input type="radio" name="a{{ n }}_kit" value="own" {{ 'checked' if picked == 'own' or not kit_ok }}>
+        <strong>I already have a kit</strong><span>From an earlier class or from work.</span></label>
+    </div>
+  </fieldset>
+{% endmacro %}
 <div class="wrap">
   <div class="auth book">
     <aside class="auth-side" aria-labelledby="class-title"><div class="side-stick">
@@ -10,8 +23,13 @@
       <h1 id="class-title">{{ s.course_name }}</h1>
       <ul>
         <li><span><strong class="num">{{ class_date(s.starts_at, s.time_zone) }}</strong><br><span class="num">{{ class_time(s.starts_at, s.ends_at, s.time_zone) }}</span></span></li>
+        {% if virtual %}
+        <li><span><strong>Online, on Zoom</strong><br>You join from home. How to join is in your confirmation.</span></li>
+        <li><span>Virtual class: online coursework first, then the skills session live with an instructor, using your kit.</span></li>
+        {% else %}
         <li><span><strong>{{ s.site_name }}</strong><br>{{ s.address_line1 }}{% if s.address_line2 %}, {{ s.address_line2 }}{% endif %}<br>{{ s.site_city }}, {{ s.site_state }} {{ s.postal_code }}</span></li>
         <li><span>{{ s.delivery_mode|capitalize }} class{% if s.delivery_mode == 'blended' %}: an online part before class day, then the skills session here{% endif %}</span></li>
+        {% endif %}
         {% if s.parking_notes_public %}<li><span>Parking: {{ s.parking_notes_public }}</span></li>{% endif %}
       </ul>
       <p class="num" style="color:#d9d9ee">{% if s.on_sale and s.seats_left > 0 %}Seats available{% elif s.on_sale %}This class is full.{% else %}This class isn't on sale.{% endif %}</p>
@@ -116,7 +134,7 @@
             <legend>Course</legend>
             <div class="choice-tiles">
               {% for o in s.offers %}
-              <label class="tile"><input type="radio" name="product_id" value="{{ o.id }}" {{ 'checked' if (product_id == o.id) or (not product_id and loop.first) }} data-price="{{ o.price_cents }}" data-friend-price="{{ friend_prices[o.id] }}" required>
+              <label class="tile"><input type="radio" name="product_id" value="{{ o.id }}" {{ 'checked' if (product_id == o.id) or (not product_id and loop.first) }} data-price="{{ o.price_cents }}" data-friend-price="{{ friend_prices[o.id] }}"{% if virtual %} data-kit-price="{{ kits[o.id].price_cents if o.id in kits else 0 }}"{% endif %} required>
                 <strong>{{ o.short_name }} · <span class="num">{{ o.price_cents|money }}</span></strong><span>{{ o.name }}</span></label>
               {% endfor %}
             </div>
@@ -158,6 +176,7 @@
             {% if ask_birth_date %}
             <div class="field dob-field"><label for="a{{ i }}d">Date of birth</label><input type="date" id="a{{ i }}d" name="a{{ i }}_dob" value="{{ form.get('a%d_dob' % i, '') }}" autocomplete="{{ 'bday' if i == 0 else 'off' }}" required><span class="hint">The attendee's. Instructors see if a student is under 18.</span></div>
             {% endif %}
+            {% if virtual %}{{ kit_choice(i) }}{% endif %}
             {{ bf.person_extras(questions, addons, 'a%d' % i, form) }}
           </fieldset>
           {% endfor %}
@@ -179,6 +198,7 @@
               <div class="field dob-field"><label for="a{{ seats }}d">Friend's date of birth</label><input type="date" id="a{{ seats }}d" name="a{{ seats }}_dob" value="{{ form.get('a%d_dob' % seats, '') }}"></div>
               {% endif %}
               <p class="hint small">We'll email your friend an invite to make their own account.</p>
+              {% if virtual %}{{ kit_choice(seats) }}{% endif %}
               {{ bf.person_extras(questions, addons, 'a%d' % seats, form) }}
             </div>
           </fieldset>
@@ -199,7 +219,7 @@
           {% if ship_on %}
           <fieldset class="ship-to" aria-describedby="ship-hint">
             <legend><h2 style="margin:0">Where to send the kit</h2></legend>
-            <p class="small muted" id="ship-hint">Only needed if you add a kit or supplies above. We post it before class.</p>
+            <p class="small muted" id="ship-hint">{% if virtual %}For the kit{{ 's' if seats > 1 }} you're buying. We post {{ 'them' if seats > 1 else 'it' }} right away, so {{ 'they arrive' if seats > 1 else 'it arrives' }} before class.{% else %}Only needed if you add a kit or supplies above. We post it before class.{% endif %}</p>
             <div class="field"><label for="ship_name">Name on the package</label>
               <input type="text" id="ship_name" name="ship_name" value="{{ form.ship_name or '' }}" autocomplete="shipping name" maxlength="120"></div>
             <div class="field"><label for="ship_line1">Street address</label>
@@ -259,6 +279,18 @@
               if (!friendOn && a.closest('.friend-fields')) return;
               sum += parseInt(a.dataset.price, 10);
             });
+            // 0033: virtual kits follow the course picked; the address shows only when a kit is bought.
+            if (p.dataset.kitPrice !== undefined) {
+              var kit = parseInt(p.dataset.kitPrice, 10), bought = 0;
+              form.querySelectorAll('.kit-price').forEach(function (el) { el.textContent = money(kit); });
+              form.querySelectorAll('.kit-choice input[value="bought"]:checked').forEach(function (k) {
+                if (!friendOn && k.closest('.friend-fields')) return;
+                bought += 1;
+              });
+              sum += bought * kit;
+              var ship = form.querySelector('.ship-to');
+              if (ship) ship.hidden = bought === 0;
+            }
             total.textContent = money(sum);
           }
           form.addEventListener('change', update);

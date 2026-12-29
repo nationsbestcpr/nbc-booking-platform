@@ -369,7 +369,8 @@ def test_sync_creates_city_site_products_and_classes(fake, run_sync, q):
 
     stats = run_sync()
     assert stats["status"] == "partial"
-    assert stats["classes_created"] == 2 and stats["classes_skipped"] == 1 and stats["problems"] == 1
+    # 0033: the Virtual location is read now; an in-person course there is a problem to fix, not a skip
+    assert stats["classes_created"] == 2 and stats["classes_skipped"] == 2 and stats["problems"] == 2
 
     city = q("SELECT * FROM metros WHERE slug = :s", s=fake.metro_slug)[0]
     assert city["booking_system"] == "enrollware" and city["time_zone"] == "America/New_York"
@@ -395,10 +396,44 @@ def test_sync_creates_city_site_products_and_classes(fake, run_sync, q):
     assert not q("SELECT 1 FROM sites WHERE name = 'Somewhere unused'")  # only locations classes use
     issue = q("SELECT * FROM integration_issues WHERE external_ref = :r AND resolved_at IS NULL", r=broken)[0]
     assert issue["code"] == "CLASS_NO_START" and "start time" in issue["message"]
+    issue = q("SELECT * FROM integration_issues WHERE external_ref = :r AND resolved_at IS NULL", r=online)[0]
+    assert issue["code"] == "CLASS_VIRTUAL_MISMATCH" and "virtual course" in issue["message"]
     # Airtable is only ever read.
     assert {c[0] for c in fake.calls if c[1].startswith(airtable.API)} == {"GET"}
     # Rental fees are never requested from Airtable.
     assert all("Per Class Rate" not in str(c[2]["params"]) for c in fake.calls)
+
+
+def test_sync_brings_in_virtual_classes_as_one_session_with_three_courses(fake, run_sync, q):
+    """0033 (Bre, 12/29): Airtable has each virtual class as three rows (A&P, Adult, First Aid Only) at the Virtual
+    location. They become one online session selling all three from the same seats, ending with the longest."""
+    ap, adult, fao = rec_id(), rec_id(), rec_id()
+    for rid, name, minutes, seats in ((ap, "V-A&P r.25", 120, 6), (adult, "V-A r.25", 105, 0), (fao, "V-FAo r.25", 75, 0)):
+        fake.tables["Course Master"].append({"id": rid, "fields": {
+            "Converted Course Name": name, "Course Family": "FA_CPR_AED", "Delivery Type": "Blended", "Price": 50,
+            "Max Seats": seats, "Duration in Minutes": minutes, "Status": "Active", "Concurrent Group Key": "FA_CPR_AED_BL"}})
+    rows = [fake.add_class(location=fake.virtual_loc, course=c, start="6:00 PM", minutes=m)
+            for c, m in ((ap, 120), (adult, 105), (fao, 75))]
+    stats = run_sync()
+    assert stats["classes_created"] == 3, stats
+    sessions = {session_for(q, r)["id"] for r in rows}
+    assert len(sessions) == 1
+    s = session_for(q, rows[0])
+    assert s["delivery_mode"] == "virtual" and s["capacity"] == 6 and s["waitlist_limit"] == 0
+    site = q("SELECT * FROM sites WHERE id = :i", i=s["site_id"])[0]
+    assert site["is_virtual"] and site["name"] == "Online (Zoom)" and site["airtable_record_id"] == fake.virtual_loc
+    assert q("SELECT ends_at - starts_at AS d FROM sessions WHERE id = :i", i=s["id"])[0]["d"] == timedelta(minutes=120)
+    offered = {r["short_name"]: (r["name"], r["price_cents"]) for r in q("""
+        SELECT p.short_name, p.name, sp.price_cents FROM session_products sp JOIN products p ON p.id = sp.product_id
+         WHERE sp.session_id = :s""", s=s["id"])}
+    assert offered == {"A&P": ("Adult & Pediatric First Aid/CPR/AED – Virtual", 5000),
+                       "Adult": ("Adult First Aid/CPR/AED – Virtual", 5000),
+                       "First Aid": ("First Aid Only – Virtual", 5000)}
+    # Two virtual classes may run at the same time (each instructor has their own Zoom).
+    other = fake.add_class(location=fake.virtual_loc, course=ap, start="6:30 PM", minutes=120)
+    run_sync()
+    second = session_for(q, other)
+    assert second and second["id"] != s["id"] and second["room_id"] == s["room_id"]
 
 
 def test_sync_follows_changes_in_airtable(fake, run_sync, q):

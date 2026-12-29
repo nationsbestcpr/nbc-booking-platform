@@ -304,6 +304,25 @@ def class_replace(public_id: str):
         return refuse(400, str(exc))
 
 
+@bp.put("/classes/<public_id>/join")
+@needs("class.change")
+def class_join(public_id: str):
+    """A virtual class's joining details (0033): {"join_url": "https://zoom.us/j/...", "join_notes": "..."}. The booked
+    students see them on their booking and in the confirmation; empty join_url goes back to the default text."""
+    from .. import virtual
+    s = class_or_404(public_id)
+    if s["delivery_mode"] != "virtual":
+        return refuse(400, "Only a virtual class has a Zoom link.")
+    b = body()
+    try:
+        with db.transaction() as conn:
+            change = virtual.set_join(conn, s["id"], str(b.get("join_url") or ""), str(b.get("join_notes") or ""))
+            audit.record(conn, "class.join_link", "session", s["id"], before=change["before"], after=change["after"])
+    except virtual.VirtualError as exc:
+        return refuse(400, str(exc))
+    return ok({"class_id": public_id, **virtual.join_info(s["id"])})
+
+
 @bp.get("/classes/<public_id>/changes")
 @needs("class.view")
 def class_change_list(public_id: str):

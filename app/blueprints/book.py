@@ -98,7 +98,11 @@ def _birth_date(f, key: str, who: str, extras: dict):
 def _extras(s: dict) -> dict:
     """What the form asks and offers for this class: questions, add-ons, bring a friend, birth dates."""
     baf = booking_setup.bring_a_friend_for(s)
-    return {"questions": booking_setup.questions_for(s), "addons": booking_setup.addons_for(s),
+    from .. import virtual
+    online = virtual.is_virtual(s)
+    return {"virtual": online, "kits": virtual.kits_for(s["offers"]) if online else {},
+            "kit_ok": online and virtual.can_ship_kit(s["starts_at"]), "kit_days": virtual.kit_days() if online else 0,
+            "questions": booking_setup.questions_for(s), "addons": booking_setup.addons_for(s),
             "ask_birth_date": bool(booking_setup.setting("require_birth_date", False)),
             "friend": baf, "friend_prices": {o["id"]: booking_setup.friend_price(o["price_cents"])
                                              for o in s["offers"]}}
@@ -109,7 +113,8 @@ def _render(s: dict, *, seats: int, form, buyer: dict, error: str | None, produc
     from .. import waitlist
     from ..features import replacing_enrollware
     extras = _extras(s)
-    ship_on = replacing_enrollware() and any(a.get("ships") for a in extras["addons"]["seat"] + extras["addons"]["booking"])
+    ship_on = (replacing_enrollware() and any(a.get("ships") for a in extras["addons"]["seat"] + extras["addons"]["booking"])) \
+        or bool(extras["virtual"] and extras["kit_ok"] and extras["kits"])
     return render_template("public/book.html", s=s, seats=seats, form=form, buyer=buyer, error=error,
                            ship_on=ship_on, card_note=replacing_enrollware(),
                            product_id=product_id, online=checkout.online_booking(),
@@ -146,7 +151,15 @@ def _attendee(f, i: int, who: str, extras: dict, *, friend: bool = False) -> tup
         return None, error
     person.answers, error = booking_setup.read_answers(f, extras["questions"]["attendee"], f"a{i}", who)
     person.addon_ids = booking_setup.read_addons(f, extras["addons"]["seat"], f"a{i}")
+    person.virtual_kit = f.get(f"a{i}_kit") or None
+    person.addon_classes = _addon_classes(f, extras, f"a{i}", person.addon_ids)
     return person, error
+
+
+def _addon_classes(f, extras: dict, suffix: str, addon_ids: list[int]) -> dict[int, str]:
+    """The virtual class picked with each add-on that comes with one (0033)."""
+    return {a["id"]: f.get(f"addon{a['id']}_{suffix}_class", "") for a in extras["addons"]["seat"]
+            if a.get("books_virtual_course") and a["id"] in addon_ids}
 
 
 @bp.post("/<public_id>")
@@ -181,6 +194,8 @@ def submit(public_id: str):
                     break
                 me.answers, error = booking_setup.read_answers(f, extras["questions"]["attendee"], "a0", "You")
                 me.addon_ids = booking_setup.read_addons(f, extras["addons"]["seat"], "a0")
+                me.virtual_kit = f.get("a0_kit") or None
+                me.addon_classes = _addon_classes(f, extras, "a0", me.addon_ids)
                 attendees.append(me)
             else:
                 person, error = _attendee(f, i, f"Seat {i + 1}", extras)
@@ -203,7 +218,8 @@ def submit(public_id: str):
         from ..features import replacing_enrollware
         shipped = {a["id"] for a in extras["addons"]["seat"] + extras["addons"]["booking"] if a.get("ships")}
         if replacing_enrollware() and (shipped & {aid for a in attendees for aid in a.addon_ids}
-                                       or shipped & set(booking_addon_ids)):
+                                       or shipped & set(booking_addon_ids)) \
+                or any(a.virtual_kit == "bought" for a in attendees):         # 0033: a virtual kit ships
             try:
                 ship_to = replacing.read_address(f)
             except replacing.ReplacingError as exc:
@@ -293,7 +309,11 @@ def done():
     friend = booking_setup.bring_a_friend_for(s)
     can_bring_friend = bool(friend["enabled"] and s and s["on_sale"] and s["seats_left"] > 0
                             and order["status"] == "paid" and order["seats_confirmed"] > 0)
+    from .. import virtual
+    join = virtual.join_info(order["session_id"]) if order.get("delivery_mode") == "virtual" and \
+        order["status"] == "paid" else None
     return render_template("public/book_done.html", order=order, friend=friend, can_bring_friend=can_bring_friend,
+                           join=join,
                            friend_prices={o["id"]: booking_setup.friend_price(o["price_cents"])
                                           for o in (s["offers"] if s else [])}, s=s)
 

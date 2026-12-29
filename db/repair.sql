@@ -1443,3 +1443,60 @@ BEGIN
   END IF;
   RETURN NEW;
 END $fn$;
+
+-- 0032: staff alerts come from the Ops Hub
+INSERT INTO app_settings (key, value, description) VALUES
+  ('engine_staff_alerts', 'false',
+   'Staff alerts: the engine also emails the group and posts urgent ones to Teams (off: the Ops Hub sends them; '
+   'the engine only records them).')
+ON CONFLICT (key) DO NOTHING;
+
+-- 0033: virtual classes
+ALTER TABLE metros ADD COLUMN IF NOT EXISTS is_virtual boolean NOT NULL DEFAULT false;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS is_virtual boolean NOT NULL DEFAULT false;
+CREATE UNIQUE INDEX IF NOT EXISTS metros_one_virtual ON metros ((true)) WHERE is_virtual;
+CREATE UNIQUE INDEX IF NOT EXISTS sites_one_virtual ON sites ((true)) WHERE is_virtual;
+ALTER TABLE session_private_details ADD COLUMN IF NOT EXISTS join_url text;
+ALTER TABLE session_private_details ADD COLUMN IF NOT EXISTS join_notes text;
+ALTER TABLE registrations ADD COLUMN IF NOT EXISTS virtual_kit text;
+ALTER TABLE addons ADD COLUMN IF NOT EXISTS books_virtual_course text;
+ALTER TABLE order_addons ADD COLUMN IF NOT EXISTS session_id bigint REFERENCES sessions (id);
+ALTER TABLE order_addons ADD COLUMN IF NOT EXISTS registration_made_id bigint REFERENCES registrations (id);
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['products', 'sessions', 'booking_questions', 'addon_courses'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = t::regclass AND conname = t || '_delivery_mode_check'
+                      AND pg_get_constraintdef(oid) LIKE '%virtual%') THEN
+      EXECUTE format('ALTER TABLE %I DROP CONSTRAINT IF EXISTS %I', t, t || '_delivery_mode_check');
+      EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I CHECK (delivery_mode IN (''blended'', ''classroom'', ''virtual''))',
+                     t, t || '_delivery_mode_check');
+    END IF;
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'session_private_details'::regclass
+                    AND conname = 'session_private_details_join_url_check') THEN
+    ALTER TABLE session_private_details ADD CONSTRAINT session_private_details_join_url_check
+      CHECK (join_url ~ '^https://[^\s]+$');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'registrations'::regclass
+                    AND conname = 'registrations_virtual_kit_check') THEN
+    ALTER TABLE registrations ADD CONSTRAINT registrations_virtual_kit_check CHECK (virtual_kit IN ('bought', 'own'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'sessions_no_room_overlap'
+                    AND pg_get_constraintdef(oid) LIKE '%virtual%') THEN
+    ALTER TABLE sessions DROP CONSTRAINT IF EXISTS sessions_no_room_overlap;
+    ALTER TABLE sessions ADD CONSTRAINT sessions_no_room_overlap
+      EXCLUDE USING gist (room_id WITH =, time_range WITH &&) WHERE (status <> 'cancelled' AND delivery_mode <> 'virtual');
+  END IF;
+END $$;
+CREATE OR REPLACE FUNCTION trg_session_virtual_site() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF (NEW.delivery_mode = 'virtual') IS DISTINCT FROM (SELECT is_virtual FROM sites WHERE id = NEW.site_id) THEN
+    RAISE EXCEPTION 'a virtual class must be on the online location, and only a virtual class can be (session %)',
+      NEW.id USING ERRCODE = 'check_violation', HINT = 'nbc_virtual_site';
+  END IF;
+  RETURN NEW;
+END $fn$;
+DROP TRIGGER IF EXISTS sessions_virtual_site ON sessions;
+CREATE TRIGGER sessions_virtual_site BEFORE INSERT OR UPDATE OF site_id, delivery_mode ON sessions
+  FOR EACH ROW EXECUTE FUNCTION trg_session_virtual_site();

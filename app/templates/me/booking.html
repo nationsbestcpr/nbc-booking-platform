@@ -17,14 +17,20 @@
   <dl class="kv">
     <dt>Date</dt><dd class="num">{{ class_date(r.starts_at, r.time_zone) }}</dd>
     <dt>Time</dt><dd class="num">{{ class_time(r.starts_at, r.ends_at, r.time_zone) }}</dd>
+    {% if online %}
+    <dt>Place</dt><dd>Online, on Zoom</dd>
+    {% if join %}<dt>How to join</dt><dd>{% if join.url %}<a class="btn-small primary" href="{{ join.url }}" target="_blank" rel="noopener">Join on Zoom</a>{% endif %}{% if join.notes %}<p class="small">{{ join.notes }}</p>{% endif %}</dd>{% endif %}
+    <dt>Kit</dt><dd>{% if r.virtual_kit == 'own' %}You said you already have a kit.{% elif kits %}{% for k in kits %}{{ k.item }}: {% if k.status == 'to_ship' %}being packed{% elif k.status == 'shipped' %}shipped{% if k.shipped_on %} {{ k.shipped_on.strftime('%b %-d') }}{% endif %}{% if k.tracking_number %} · {% if k.tracking_url %}<a href="{{ k.tracking_url }}" target="_blank" rel="noopener">track it ({{ k.tracking_number }})</a>{% else %}tracking {{ k.tracking_number }}{% endif %}{% endif %}{% elif k.status == 'delivered' %}delivered{% endif %}{{ '; ' if not loop.last }}{% endfor %}{% else %}Bought with this booking.{% endif %}</dd>
+    {% else %}
     <dt>Place</dt><dd>{{ r.site_name }}<br>{{ r.address_line1 }}{% if r.address_line2 %}, {{ r.address_line2 }}{% endif %}<br>{{ r.site_city }}, {{ r.site_state }} {{ r.postal_code }}</dd>
+    {% endif %}
     {% if r.directions_public %}<dt>Finding us</dt><dd>{{ r.directions_public }}</dd>{% endif %}
     {% if r.parking_notes_public %}<dt>Parking</dt><dd>{{ r.parking_notes_public }}</dd>{% endif %}
   </dl>
   {% if upcoming %}
   <div class="row-actions wrap">
     <a class="btn-small primary" href="{{ url_for('me.booking_ics', public_id=r.public_id) }}">Add to my calendar</a>
-    <a class="btn-small" href="https://www.google.com/maps/search/?api=1&query={{ (r.address_line1 ~ ', ' ~ r.site_city ~ ', ' ~ r.site_state ~ ' ' ~ r.postal_code)|urlencode }}" target="_blank" rel="noopener">Directions</a>
+    {% if not online %}<a class="btn-small" href="https://www.google.com/maps/search/?api=1&query={{ (r.address_line1 ~ ', ' ~ r.site_city ~ ', ' ~ r.site_state ~ ' ' ~ r.postal_code)|urlencode }}" target="_blank" rel="noopener">Directions</a>{% endif %}
   </div>
   {% endif %}
 </section>

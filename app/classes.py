@@ -249,7 +249,7 @@ def seat(user_id: int, email: str, email_verified: bool, public_id: str) -> dict
         SELECT r.id, r.public_id, r.status, r.attendee_first_name, r.attendee_last_name, r.attendee_email,
                r.is_bring_a_friend, r.unit_price_cents, r.discount_cents, r.amount_paid_cents, r.amount_refunded_cents,
                r.checked_in_at, r.completed_at, r.cancelled_at, r.cancel_reason_code, r.prerequisites_done_at,
-               r.certificate_url, r.certificate_recorded_at,
+               r.certificate_url, r.certificate_recorded_at, r.virtual_kit, s.id AS session_id,
                (SELECT c.code FROM credit_codes c WHERE c.source_registration_id = r.id) AS credit_code,
                o.id AS order_id, o.public_id AS order_public_id, o.status AS order_status, o.channel,
                o.buyer_user_id = :uid AS bought_here, o.buyer_first_name, o.buyer_last_name, o.buyer_email,

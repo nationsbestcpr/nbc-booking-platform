@@ -141,12 +141,13 @@ def import_all(user_id: int) -> dict:
         for code, name, desc, cents, per, shown, ships, courses, ew_code in todo:
             aid = conn.execute(text("""
                 INSERT INTO addons (code, name, description, price_cents, per, show_on_booking_page, sort_order, ships,
-                                    created_by_user_id, updated_by_user_id)
-                VALUES (:c, :n, :d, :p, :per, :shown, :s, :ships, :u, :u)
+                                    created_by_user_id, updated_by_user_id, books_virtual_course)
+                VALUES (:c, :n, :d, :p, :per, :shown, :s, :ships, :u, :u, :vc)
                 ON CONFLICT (code) DO NOTHING RETURNING id
             """), {"c": code, "n": name, "d": desc, "p": cents, "per": per, "shown": shown,
-                   "s": order[code], "ships": ships,
-                   "u": user_id}).scalar()
+                   "s": order[code], "ships": ships, "u": user_id,
+                   # 0033: Virtual First Aid comes with a seat in a virtual First Aid Only class, picked at booking
+                   "vc": "First Aid" if code == "vfa" else None}).scalar()
             if aid is None:
                 continue
             pairs = [(c, None) if isinstance(c, str) else c for c in courses]

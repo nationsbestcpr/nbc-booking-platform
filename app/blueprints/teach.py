@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 
-from .. import areas, attendance, auth, bidding, db, instructor_portal as portal
+from .. import areas, attendance, audit, auth, bidding, db, instructor_portal as portal
 
 bp = Blueprint("teach", __name__, url_prefix="/teach")
 
@@ -117,12 +117,31 @@ def class_day(public_id: str):
          WHERE a.session_id = :s AND a.role IN ('lead', 'co') AND a.id <> :me
            AND (a.status = 'assigned' OR (a.role = 'co' AND a.release_reason = 'low_enrollment'))
          ORDER BY a.role DESC, a.status""", s=s["id"], me=can["assignment"]["id"]) if can["teaches"] else []
-    from .. import class_changes
-    return render_template("teach/class.html", s=s, can=can, students=students, marks=attendance.MARKS,
+    from .. import class_changes, virtual
+    join = virtual.join_info(s["id"]) if s["delivery_mode"] == "virtual" else None
+    return render_template("teach/class.html", s=s, can=can, students=students, marks=attendance.MARKS, join=join,
                            mine=portal.assignment_for(s), window=portal.confirm_days(),
                            days_away=(s["local_date"] - portal.today_in(s["time_zone"])).days, team=team,
                            helper=class_changes.co_status(s["id"]),
                            tabs=areas.tabs_for(auth.current_user()))
+
+
+@bp.post("/classes/<public_id>/join")
+@auth.permission_required("own.classes_view")
+def class_join(public_id: str):
+    """A virtual class: the Zoom link the students see (0033)."""
+    from .. import virtual
+    s, can = _my_class(public_id, teaching=True)
+    if s["delivery_mode"] != "virtual":
+        abort(404)
+    try:
+        with db.transaction() as conn:
+            change = virtual.set_join(conn, s["id"], request.form.get("join_url", ""), request.form.get("join_notes", ""))
+            audit.record(conn, "class.join_link", "session", s["id"], before=change["before"], after=change["after"])
+        flash("Saved: your students see it on their booking.", "ok")
+    except virtual.VirtualError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("teach.class_day", public_id=public_id) + "#join-title")
 
 
 @bp.post("/classes/<public_id>/confirm")
