@@ -1121,6 +1121,9 @@ def team_alert_email(job: dict) -> None:
     """A team alert for one member of the group it went to: the alert's text on their GHL contact, then the tag (the
     "NBC Team | Alert" workflow emails them). Nothing goes once the alert is handled."""
     from ..waitlist import base_url
+    from .. import alerts
+    if not alerts.engine_sends():
+        return                       # 0032: the Ops Hub sends staff alerts; one queued before the switch is dropped
     p = job["payload"]
     with db.engine().connect() as conn:
         a = conn.execute(text("""

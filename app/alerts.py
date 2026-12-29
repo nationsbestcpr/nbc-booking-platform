@@ -58,6 +58,11 @@ class AlertError(ValueError):
     pass
 
 
+def engine_sends() -> bool:
+    """0032: does the engine itself send staff alerts (Teams, email)? Off: the Ops Hub does; the engine records them."""
+    return db.fetch_value("SELECT value FROM app_settings WHERE key = 'engine_staff_alerts'") is True
+
+
 def _route(conn: Connection, kind: str) -> dict:
     row = conn.execute(text("SELECT group_code, urgent, email FROM alert_routes WHERE kind = :k"),
                        {"k": kind}).mappings().first()

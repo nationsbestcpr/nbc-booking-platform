@@ -722,6 +722,29 @@ def integrations_progress():
                              "total": r["total"], "seconds": r["seconds"]} for r in runs.running()])
 
 
+@bp.post("/integrations/reader")
+@auth.permission_required("system.issue_resolve")
+def integrations_reader():
+    """Open every table to the Ops Hub's read-only login now (the same step as each start), and say what happened."""
+    from .. import db_reader
+    try:
+        r = db_reader.ensure()
+    except db_reader.ReaderError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("admin.integrations") + "#reader-title")
+    if not r["done"]:
+        flash(f"Nothing was opened: {r['reason']}. Add it to the published app's Secrets, then republish.", "error")
+    elif r.get("failed"):
+        flash("Opened every table except: " + "; ".join(f"{t} ({why})" for t, why in sorted(r["failed"].items())),
+              "error")
+    else:
+        flash(f"The Ops Hub's login now reads every table ({r['tables']} in full, "
+              f"{len(r['some_columns'])} without their secret columns).", "ok")
+    with db.transaction() as conn:
+        audit.record(conn, "system.reader_grants", "system", None, after={"failed": sorted(r.get("failed", {}))})
+    return redirect(url_for("admin.integrations") + "#reader-title")
+
+
 @bp.get("/integrations")
 @auth.permission_required("system.health_view")
 def integrations():

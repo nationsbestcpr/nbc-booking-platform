@@ -84,3 +84,24 @@ def test_one_table_that_refuses_doesnt_close_the_others(app, monkeypatch):
             assert db_reader.status()["closed"] == []                          # the next start opens it
         finally:
             _drop(app)
+
+
+def test_the_integrations_page_shows_the_hub_login_and_opens_tables(app, client, sign_in, monkeypatch):
+    monkeypatch.setenv("OPSHUB_DB_READER_USER", ROLE)
+    monkeypatch.delenv("OPSHUB_DB_READER_PASSWORD", raising=False)
+    try:
+        with app.app_context():
+            db_reader.ensure(password=PASSWORD)
+        sign_in("admin@example.test")
+        page = client.get("/admin/integrations").get_data(as_text=True)
+        assert "Ops Hub read-only database login" in page and "OPSHUB_DB_READER_PASSWORD" in page
+        from tests.conftest import csrf_from
+        res = client.post("/admin/integrations/reader",
+                          data={"csrf_token": csrf_from(client, "/admin/integrations")}, follow_redirects=True)
+        assert "Nothing was opened" in res.get_data(as_text=True)           # no secret on this copy
+        monkeypatch.setenv("OPSHUB_DB_READER_PASSWORD", PASSWORD)
+        res = client.post("/admin/integrations/reader",
+                          data={"csrf_token": csrf_from(client, "/admin/integrations")}, follow_redirects=True)
+        assert "now reads every table" in res.get_data(as_text=True)
+    finally:
+        _drop(app)

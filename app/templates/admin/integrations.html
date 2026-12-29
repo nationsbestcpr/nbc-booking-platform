@@ -110,7 +110,9 @@
     {% if not reader.exists %}<span class="status off">Not set up</span>{% elif reader.closed %}<span class="status bad">{{ reader.closed|length }} closed</span>{% else %}<span class="status ok">Reads every table</span>{% endif %}</div>
   {% if reader.exists %}
   <p class="small">Login <code>{{ reader.role }}</code> reads {{ reader.readable }} tables. Secrets stay closed: {{ reader.hidden|join(', ') }}.</p>
-  {% if reader.closed %}<p class="small">Still closed: {{ reader.closed|join(', ') }}. The next start opens them; if they stay closed, the start-up log says why.</p>{% endif %}
+  {% if reader.closed %}<p class="small">Still closed: {{ reader.closed|join(', ') }}.</p>{% endif %}
+  {% if not reader.secret_set %}<p class="notice warn small">The published app has no <code>OPSHUB_DB_READER_PASSWORD</code> secret, so starting the app can't open new tables. Add it (the same password the Ops Hub uses), then republish.</p>{% endif %}
+  <form method="post" action="{{ url_for('admin.integrations_reader') }}">{{ csrf_input() }}<button class="btn-small" type="submit">Open the tables now</button></form>
   {% if reader.other_owners %}<p class="small muted">Some tables belong to {{ reader.other_owners|join(', ') }}, not the app's login.</p>{% endif %}
   {% else %}<p class="small muted">{{ reader.error or 'Set the OPSHUB_DB_READER_PASSWORD secret and republish to create it.' }}</p>{% endif %}
 </section>

@@ -148,7 +148,8 @@ def status() -> dict:
     closed = [r["t"] for r in rows if not r["ok"] and r["t"] not in HIDDEN_TABLES]
     others = sorted({r["owner"] for r in rows if r["owner"] != me})
     return {"exists": True, "role": name, "readable": sum(1 for r in rows if r["ok"]), "closed": closed,
-            "hidden": sorted(HIDDEN_TABLES), "other_owners": others}
+            "hidden": sorted(HIDDEN_TABLES), "other_owners": others,
+            "secret_set": bool(os.environ.get("OPSHUB_DB_READER_PASSWORD"))}
 
 
 def off() -> bool:

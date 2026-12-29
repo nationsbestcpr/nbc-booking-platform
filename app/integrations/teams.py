@@ -24,6 +24,9 @@ def _base_url() -> str:
 
 @handler("internal", "teams_alert")
 def teams_alert(job: dict) -> None:
+    from .. import alerts
+    if not alerts.engine_sends():
+        return                       # 0032: the Ops Hub sends staff alerts; one queued before the switch is dropped
     url = os.environ.get("TEAMS_WEBHOOK_URL", "").strip()
     if not url:
         raise NotConfigured("Teams: TEAMS_WEBHOOK_URL isn't set, so urgent alerts aren't posted to Teams yet.")

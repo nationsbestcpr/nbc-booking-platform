@@ -237,10 +237,17 @@ def test_alerts_follow_their_route_to_teams_and_each_members_email(client, sign_
     monkeypatch.setattr(http, "request", lambda method, url, **kw: sent.append((url, kw["json"])) or {})
     monkeypatch.delenv("TEAMS_WEBHOOK_URL", raising=False)
     with app.app_context():
-        with pytest.raises(http.NotConfigured):
+        teams.teams_alert({"payload": {"alert_id": aid}})          # switch off (0032): dropped, nothing posted
+    assert sent == []
+    run("UPDATE app_settings SET value = 'true' WHERE key = 'engine_staff_alerts'")
+    try:
+        with app.app_context():
+            with pytest.raises(http.NotConfigured):
+                teams.teams_alert({"payload": {"alert_id": aid}})
+            monkeypatch.setenv("TEAMS_WEBHOOK_URL", "https://example.webhook.office.com/hook")
             teams.teams_alert({"payload": {"alert_id": aid}})
-        monkeypatch.setenv("TEAMS_WEBHOOK_URL", "https://example.webhook.office.com/hook")
-        teams.teams_alert({"payload": {"alert_id": aid}})
+    finally:
+        run("UPDATE app_settings SET value = 'false' WHERE key = 'engine_staff_alerts'")
     assert sent and "Paid, no seat" in str(sent[0][1])
     # The page for the same settings.
     sign_in("admin@example.test")
