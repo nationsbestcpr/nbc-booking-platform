@@ -107,4 +107,15 @@
     {% endif %}
   </section>
 </div>
+{% if can_delete %}
+<section class="panel attention" aria-labelledby="delete-title">
+  <h2 id="delete-title">Delete this account <span class="status wait">Test site only</span></h2>
+  <p class="small">Removes the account and everything tied to its email: bookings, payments made in test mode, waiting places, kits and roles. Use it to sign up again with the same email. It can't be undone.</p>
+  <form method="post" action="{{ url_for('admin.users_delete', uid=account.id) }}" class="toolbar">{{ csrf_input() }}
+    <div class="field" style="flex:2"><label for="confirm_email">Type <strong>{{ account.email }}</strong> to confirm</label>
+      <input type="email" id="confirm_email" name="confirm_email" autocomplete="off" required></div>
+    <button class="btn-small danger" type="submit">Delete the account</button>
+  </form>
+</section>
+{% endif %}
 {% endblock %}

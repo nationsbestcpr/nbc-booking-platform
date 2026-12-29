@@ -265,12 +265,36 @@ def _load_account(uid: int) -> dict:
     return account
 
 
+@bp.post("/users/<int:uid>/delete")
+@auth.permission_required("user.manage")
+def users_delete(uid: int):
+    """Test site only: delete the account and everything tied to it, so the email can sign up again."""
+    from .. import test_accounts
+    if not test_accounts.allowed():
+        abort(404)
+    acct = db.fetch_one("SELECT email FROM user_accounts WHERE id = :u", u=uid)
+    if not acct:
+        abort(404)
+    if (request.form.get("confirm_email") or "").strip().lower() != (acct["email"] or "").lower():
+        flash("Type the account's email exactly to confirm. Nothing was deleted.", "error")
+        return redirect(url_for("admin.users_detail", uid=uid) + "#delete-title")
+    try:
+        done = test_accounts.delete_account(uid)
+    except test_accounts.DeleteError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("admin.users_detail", uid=uid) + "#delete-title")
+    seats = done["counts"].get("registrations", 0)
+    flash(f"Deleted {done['email']}: {seats} seat{'s' if seats != 1 else ''} and everything else tied to it. "
+          "The email can sign up again.", "ok")
+    return redirect(url_for("admin.users"))
+
+
 @bp.get("/users/<int:uid>")
 @auth.permission_required("user.manage")
 def users_detail(uid: int):
     account = _load_account(uid)
     grants = db.fetch_all("""
-        SELECT ur.id, ur.role_code, r.name, r.is_self_service, r.grants_all, ur.granted_at,
+        SELECT ur.id, ur.role_code, r.name, r.is_self_service, r.grants_all, r.is_service, ur.granted_at,
                m.name AS city, g.display_name AS granted_by
           FROM user_roles ur
           JOIN roles r ON r.code = ur.role_code
@@ -315,7 +339,10 @@ def users_detail(uid: int):
            AND i.source_deleted_at IS NULL
          ORDER BY (i.user_account_id IS NULL) LIMIT 1
     """, id=uid, e=account["email"])
+    from .. import test_accounts
     return render_template("admin/user_detail.html", account=account, grants=grants, grantable=grantable,
+                           can_delete=test_accounts.allowed() and not any(g.get("grants_all") or g.get("is_service")
+                                                                          for g in grants),
                            cities=cities, history=history, removed=removed, is_self=uid == me.id,
                            can_view_as=can_view_as, instructor=instructor, is_instructor="instructor" in held,
                            password_links=password_setup.enabled(), tabs=areas.tabs_for(me))
