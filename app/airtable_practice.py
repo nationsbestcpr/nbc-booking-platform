@@ -196,7 +196,60 @@ def undo(user_id: int, session_id: int) -> dict:
             raise TestDataError("That change was already undone.")
         audit.record(conn, "test_data.airtable_practice_undo", "session", session_id, after={"records": records})
     stats = airtable_sync.run("manual", user_id=user_id, record_id=records[0])
-    return {"stats": stats, **_after(session_id)}
+    restored = _reset_class(session_id)
+    return {"stats": stats, "restored": restored, **_after(session_id)}
+
+
+def undo_all(user_id: int) -> int:
+    """Undo every pretend change (Reset all). Returns how many classes were put back."""
+    _guard()
+    sessions = [r["session_id"] for r in db.fetch_all("SELECT DISTINCT session_id FROM airtable_practice_changes")]
+    for sid in sessions:
+        try:
+            undo(user_id, sid)
+        except TestDataError:
+            pass                                 # undone meanwhile
+    return len(sessions)
+
+
+def _reset_class(session_id: int) -> dict:
+    """After Undo (12/29), put the class back as it was before the pretend change, so the same test can be run again:
+    seats a pretend cancellation sent to 'Pick a new class' are booked in it again, its released instructors are
+    assigned again, and the emails already sent for it may be sent again next time (their send records are kept,
+    renamed, instead of blocking a repeat)."""
+    out = {"seats": 0, "instructors": 0}
+    with db.transaction() as conn:
+        s = conn.execute(text("SELECT id, status FROM sessions WHERE id = :s FOR NO KEY UPDATE"),
+                         {"s": session_id}).mappings().first()
+        if s is None or s["status"] != "scheduled":
+            return out
+        out["seats"] = len(conn.execute(text("""
+            UPDATE registrations SET status = 'confirmed'
+             WHERE session_id = :s AND status = 'displaced' RETURNING id"""), {"s": session_id}).scalars().all())
+        for aid in conn.execute(text("""SELECT id FROM assignments WHERE session_id = :s AND status = 'removed'
+                                         AND release_reason = 'class_cancelled' ORDER BY id"""),
+                                {"s": session_id}).scalars().all():
+            try:
+                with conn.begin_nested():        # the instructor may have taken another class at that time since
+                    conn.execute(text("""UPDATE assignments SET status = 'assigned', released_at = NULL,
+                                                released_by = NULL, release_reason = NULL WHERE id = :a"""), {"a": aid})
+                out["instructors"] += 1
+            except Exception:                    # noqa: BLE001 - the database refused it: leave that one released
+                pass
+        conn.execute(text("UPDATE sessions SET cancel_notified_at = NULL WHERE id = :s"), {"s": session_id})
+        aids = [str(a) for a in conn.execute(text("SELECT id FROM assignments WHERE session_id = :s"),
+                                             {"s": session_id}).scalars()]
+        conn.execute(text("""
+            UPDATE outbox_jobs SET idempotency_key = idempotency_key || '#reset-' || id::text
+             WHERE status NOT IN ('pending', 'running')
+               AND (idempotency_key LIKE :c OR idempotency_key LIKE :m
+                    OR idempotency_key = ANY(:ic) OR split_part(idempotency_key, '-', 5) = ANY(:aids)
+                       AND idempotency_key LIKE 'ghl-airtable-instr-moved-%')
+               AND idempotency_key NOT LIKE '%#reset-%'
+        """), {"c": f"ghl-cancelled-{session_id}-%", "m": f"ghl-airtable-moved-{session_id}-%",
+               "ic": [f"ghl-instr-cancelled-{a}" for a in aids], "aids": aids or ["0"]})
+        audit.record(conn, "test_data.airtable_practice_reset", "session", session_id, after=out)
+    return out
 
 
 def _after(session_id: int) -> dict:

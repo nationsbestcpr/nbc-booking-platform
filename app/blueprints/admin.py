@@ -946,7 +946,7 @@ def test_data_post():
             flash(("Testing accounts ready. Added " + added + "." if added else "Testing accounts ready: nothing was "
                    "missing.") + f" {len(r['instructors'])} instructor and {r['demo_sign_ins']} demo sign-ins use the "
                   f"same password; {r['refunds_added']} more refunds are waiting for approval.", "ok")
-        elif do in ("airtable_change", "airtable_undo"):
+        elif do in ("airtable_change", "airtable_undo", "airtable_reset"):
             from .. import airtable_practice
             from ..filters import local_dt
             if do == "airtable_change":
@@ -961,9 +961,19 @@ def test_data_post():
                 if kind != "cancel":
                     said += (f" (now {local_dt(r['starts_at'], r['time_zone']):%a %b %-d, %-I:%M %p}): "
                              f"{r['queued']} emails queued for its students and instructors.")
+            elif do == "airtable_reset":
+                n = airtable_practice.undo_all(user.id)
+                flash(f"Reset: {n} class{'es' if n != 1 else ''} put back as they were (seats, instructors and "
+                      "emails), ready to try again." if n else "There were no Airtable changes to reset.", "ok")
+                return redirect(url_for("admin.test_data") + "#at-title")
             else:
                 r = airtable_practice.undo(user.id, int(request.form.get("session", "0") or 0))
-                said = "Undone: the class has its real Airtable values again."
+                back = r.get("restored") or {}
+                said = ("Undone: the class has its real Airtable values again"
+                        + (f", {back['seats']} seat{'s' if back['seats'] != 1 else ''} booked in it again"
+                           if back.get("seats") else "")
+                        + (f", its instructor assigned again" if back.get("instructors") else "")
+                        + ". You can try the same change again (its emails will go out again).")
             problems = (r.get("stats") or {}).get("problems") or 0
             flash(said + (f" The sync listed {problems} problem(s): see Integrations." if problems else ""),
                   "error" if problems else "ok")

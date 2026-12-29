@@ -1349,13 +1349,30 @@ def test_pretend_airtable_changes_on_the_test_site_never_touch_the_base(fake, on
     assert q("SELECT starts_at FROM sessions WHERE id = :s", s=s["id"])[0]["starts_at"] == moved["starts_at"]
     assert "moved to 11:30 AM" in text_of(client.get("/admin/test-data"))
 
-    post(do="airtable_change", kind="cancel", **{"class": str(s["public_id"])})
-    assert "isn't on any more" not in text_of(client.get("/admin/test-data"))
-    assert q("SELECT status FROM sessions WHERE id = :s", s=s["id"])[0]["status"] == "cancelled"
-
-    post(do="airtable_undo", session=str(s["id"]))
-    back = q("SELECT status, starts_at FROM sessions WHERE id = :s", s=s["id"])[0]
-    assert back["status"] == "scheduled" and back["starts_at"] == before
+    res = book(client, s, seats=1)                     # a paid seat, to see the cancellation and the reset
+    assert stripe_post(client, completed_event(res.headers["Location"].rsplit("/", 1)[1], 10800)).status_code == 200
+    seat = q("SELECT id FROM registrations WHERE session_id = :s AND status = 'confirmed'", s=s["id"])[0]["id"]
+    sign_in("admin@example.test")
+    told = "SELECT count(*) AS n FROM outbox_jobs WHERE idempotency_key = :k"
+    for attempt in (1, 2):                             # cancel, undo, and the same test again
+        post(do="airtable_change", kind="cancel", **{"class": str(s["public_id"])})
+        assert q("SELECT status FROM sessions WHERE id = :s", s=s["id"])[0]["status"] == "cancelled"
+        with app.app_context():
+            from app import class_changes
+            class_changes.notify_cancelled()
+        assert q("SELECT status FROM registrations WHERE id = :r", r=seat)[0]["status"] == "displaced"
+        assert q(told, k=f"ghl-cancelled-{s['id']}-{seat}")[0]["n"] == 1
+        with app.app_context(), db.transaction() as conn:   # as if the worker sent it
+            conn.execute(text("UPDATE outbox_jobs SET status = 'succeeded' WHERE idempotency_key = :k"),
+                         {"k": f"ghl-cancelled-{s['id']}-{seat}"})
+        if attempt == 1:
+            post(do="airtable_undo", session=str(s["id"]))
+        else:
+            post(do="airtable_reset")
+        back = q("SELECT status, starts_at FROM sessions WHERE id = :s", s=s["id"])[0]
+        assert back["status"] == "scheduled" and back["starts_at"] == before
+        assert q("SELECT status FROM registrations WHERE id = :r", r=seat)[0]["status"] == "confirmed"
+        assert q(told, k=f"ghl-cancelled-{s['id']}-{seat}")[0]["n"] == 0      # renamed: a repeat emails again
     assert not q("SELECT 1 FROM airtable_practice_changes WHERE session_id = :s", s=s["id"])
 
     # On the live site nothing is laid over the base, even if a row were left behind.

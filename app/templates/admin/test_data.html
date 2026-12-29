@@ -50,8 +50,9 @@
     class: its students go to "Pick a new class" and are emailed on the worker's next pass, its instructors are released
     and told. A moved class: its students keep their seats and get the "Class changed" email with the new details, its
     instructors get "Class rescheduled" and are asked to confirm again. Classes your testing accounts are booked in are
-    listed first, so the emails reach your inbox. Undo puts the real Airtable values back (a moved class moves back, and
-    that is told too).</p></details>
+    listed first, so the emails reach your inbox. Undo (or Reset all) puts the class back as it was: the real Airtable
+    values, its students' seats booked in it again after a cancellation, its instructor assigned again, so you can run
+    the same test again and get the emails again. A moved class that moves back is told about it too.</p></details>
   {% if at_classes %}
   <form method="post" action="{{ url_for('admin.test_data_post') }}" class="stack">{{ csrf_input() }}
     <input type="hidden" name="do" value="airtable_change">
@@ -73,7 +74,9 @@
   </form>
   {% else %}<p class="muted small">No upcoming classes from Airtable to change.</p>{% endif %}
   {% if at_changes %}
-  <h3>Changes in force</h3>
+  <div class="panel-head"><h3>Changes in force</h3>
+    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="airtable_reset">
+      <button class="btn-small" type="submit" title="Undo every change below and put the classes back as they were">Reset all</button></form></div>
   <div class="scroll-x"><table class="table"><thead><tr><th>Class now</th><th>Change</th><th>Booked</th><th></th></tr></thead><tbody>
   {% for c in at_changes %}
     <tr><td class="small">{{ local_dt(c.starts_at, c.time_zone).strftime('%a %b %-d, %-I:%M %p') }} · {{ c.course }} · {{ c.site }}, {{ c.city }}{% if c.status == 'cancelled' %} · <strong>cancelled</strong>{% endif %}</td>
