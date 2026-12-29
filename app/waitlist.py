@@ -373,11 +373,31 @@ def _movable_entry(conn: Connection, public_id: str, *, lock: bool = False) -> d
     return dict(e)
 
 
+def _people_emails(conn: Connection, entry_id: int, fallback: str) -> list[str]:
+    emails = [r[0] for r in conn.execute(text("SELECT email FROM waitlist_entry_people WHERE waitlist_entry_id = :e "
+                                              "ORDER BY position"), {"e": entry_id}) if r[0]]
+    return [e.lower() for e in (emails or [fallback])]
+
+
+def _same_course_note(clashes: list[dict]) -> str:
+    from .filters import class_date
+    c = clashes[0]
+    return (f"{c['email']} already has {c['course_name']} on {class_date(c['starts_at'], c['time_zone'])}. One email "
+            f"can take the same course only once every {c['months']} months, because the Red Cross certifies by email, "
+            "so dates within that time aren't shown.")
+
+
 def move_options(public_id: str) -> list[dict]:
+    return move_choices(public_id)["options"]
+
+
+def move_choices(public_id: str) -> dict:
     """Other classes of the same course in the same city the place could move to (the 15 nearest the original date,
     in date order), each with how:
     'book' (seats are free: the saved card is charged and the seats booked now) or 'wait' (full: the place moves to
-    that class's waiting list)."""
+    that class's waiting list). Dates someone in the group can't take (the same-course rule) are left out and
+    'blocked' says why (12/29: a move used to try them and fail). Returns {options, blocked}."""
+    from . import booking_setup
     with db.engine().connect() as conn:
         e = _movable_entry(conn, public_id)
         cfg = _settings(conn)
@@ -398,9 +418,14 @@ def move_options(public_id: str) -> list[dict]:
              LIMIT 40                                                   -- the dates nearest the one they wanted
         """), {"p": e["preferred_product_id"], "fam": e["course_family_id"], "metro": e["metro_id"],
                "from_s": e["session_id"]}).mappings().all()
-    out = []
+        emails = _people_emails(conn, e["id"], e["email"])
+    out, blocked = [], None
     for r in rows:
         if now >= cutoff(r["starts_at"], r["time_zone"], r["location_type"], cfg):
+            continue
+        clashes = booking_setup.same_course_clashes(r["id"], emails)
+        if clashes:
+            blocked = blocked or _same_course_note(clashes)
             continue
         if r["free"] >= e["party_size"]:
             how = "book"
@@ -409,19 +434,27 @@ def move_options(public_id: str) -> list[dict]:
         else:
             continue
         out.append({**dict(r), "how": how, "total_cents": r["price_cents"] * e["party_size"]})
-    return sorted(out[:15], key=lambda o: o["starts_at"])
+    return {"options": sorted(out[:15], key=lambda o: o["starts_at"]), "blocked": blocked}
 
 
 def move(public_id: str, to_public_id: str) -> dict:
     """Move the place to another class without the student typing anything again. Free seats there: the saved card
     is charged and the seats booked now ({how: 'book', booked}). Full: the place joins that class's waiting list
-    ({how: 'wait', public_id} of the new place). Either way the original place leaves its list."""
+    ({how: 'wait', public_id} of the new place). Either way the original place leaves its list, but only once the move
+    has worked: a booking that fails (card refused, same-course rule) leaves the place where it was ({booked: False,
+    problem})."""
     option = next((o for o in move_options(public_id) if str(o["public_id"]) == to_public_id), None)
     if option is None:
         raise WaitlistError("That class can't be picked any more. Choose another date.")
     try:
         with db.transaction() as conn:
             e = _movable_entry(conn, public_id, lock=True)
+            from . import booking_setup
+            clashes = booking_setup.same_course_clashes(option["id"], _people_emails(conn, e["id"], e["email"]))
+            if clashes:
+                raise WaitlistError(_same_course_note(clashes).replace(", so dates within that time aren't shown", "")
+                                    + " Pick a later date.")
+            before = (e["status"], e["card_problem"])
             if option["how"] == "book":
                 s = {"id": option["id"], "starts_at": option["starts_at"], "time_zone": option["time_zone"],
                      "location_type": option["location_type"]}
@@ -457,8 +490,18 @@ def move(public_id: str, to_public_id: str) -> dict:
         raise
     if option["how"] == "book":
         booked = _auto_enroll(offer_id)
+        problem = None
+        if not booked:
+            with db.transaction() as conn:
+                problem = conn.execute(text("SELECT failure_reason FROM waitlist_offers WHERE id = :o"),
+                                       {"o": offer_id}).scalar()
+                # Skipped by the same-course rule: the place stays on its own list, as it was. (A refused card keeps
+                # it too, as 'card_declined', until a new card is saved.)
+                conn.execute(text("""UPDATE waitlist_entries SET status = :st, card_problem = :cp, status_changed_at = now()
+                                      WHERE id = :e AND status = 'skipped'"""),
+                             {"e": e["id"], "st": before[0], "cp": before[1]})
         offer_free_seats(e["session_id"])
-        return {"how": "book", "booked": bool(booked), "entry_public_id": public_id}
+        return {"how": "book", "booked": bool(booked), "entry_public_id": public_id, "problem": problem}
     offer_free_seats(e["session_id"])
     return {"how": "wait", "public_id": str(new["public_id"])}
 

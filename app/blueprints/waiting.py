@@ -113,16 +113,18 @@ def place_move(public_id: str):
                       "You've left the old list.", "ok")
                 return redirect(url_for("waiting.place_page", public_id=done["public_id"]))
             flash("Done: we charged your saved card and booked the new date. Your confirmation is on its way."
-                  if done["booked"] else "We couldn't book that date with your saved card. Your place on the "
-                  "original list is kept.", "ok" if done["booked"] else "error")
+                  if done["booked"] else f"We couldn't book that date{': ' + done['problem'] if done.get('problem') else '.'} "
+                  "Nothing was charged, and you're still on your original list.", "ok" if done["booked"] else "error")
             return redirect(url_for("waiting.place_page", public_id=public_id))
         except waitlist.WaitlistError as exc:
             error = str(exc)
+    blocked = None
     try:
-        options = waitlist.move_options(str(e["public_id"]))
+        got = waitlist.move_choices(str(e["public_id"]))
+        options, blocked = got["options"], got["blocked"]
     except waitlist.WaitlistError as exc:
         options, error = [], error or str(exc)
-    return render_template("public/waitlist_move.html", e=e, options=options, error=error)
+    return render_template("public/waitlist_move.html", e=e, options=options, error=error, blocked=blocked)
 
 
 @bp.post("/place/<public_id>/leave")

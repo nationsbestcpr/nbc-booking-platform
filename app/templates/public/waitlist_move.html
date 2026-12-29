@@ -9,6 +9,7 @@
       off your current waiting list. A date with seats is booked straight away and the card is charged; a full date puts you
       on its waiting list instead, where nothing is charged until a seat opens.</p>
     {% if error %}<p class="notice warn">{{ error }}</p>{% endif %}
+    {% if blocked %}<p class="notice">{{ blocked }}</p>{% endif %}
     {% if options %}
     <form method="post">
       {{ csrf_input() }}

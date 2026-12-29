@@ -438,3 +438,26 @@ def test_a_place_moves_to_another_date_without_typing_anything_again(app, client
     assert (reg["status"], reg["session_id"], reg["waitlist_entry_id"]) == ("confirmed", open_class["id"], moved["id"])
     assert q("SELECT status FROM waitlist_entries WHERE id = :e", e=moved["id"])[0]["status"] == "converted"
     assert "booked the new date" in text_of(client.get(page2))
+
+
+def test_other_dates_leaves_out_dates_the_same_course_rule_refuses_and_the_place_stays(app, client, run, q, full_class):
+    """12/29 (Christopher's test): a student who already had this course got dates offered, the move failed and the
+    page said the place was kept while the place had been skipped. Now those dates aren't offered, the page says
+    why, and the place stays on its list."""
+    s = full_class
+    w = joined(client, s, s["pid"])
+    e = entry_of(q, w["email"])
+    near = starts_of(q, s)
+    open_class = new_class(run, seats=3, starts_at=near + timedelta(days=4, minutes=13))
+    # The student already holds this course (a seat of theirs in it, within 18 months).
+    run("UPDATE registrations SET attendee_email = :e WHERE id = :r", e=w["email"], r=s["seats"][0]["id"])
+    page = f"/waitlist/place/{e['public_id']}"
+    listing = text_of(client.get(f"{page}/other-dates"))
+    assert "already has" in listing and "once every 18 months" in listing
+    assert open_class["public_id"] not in listing          # within 18 months of the course they hold: not offered
+    res = post(client, f"{page}/other-dates", f"{page}/other-dates", {"to": open_class["public_id"]})
+    assert res.status_code in (200, 400)
+    assert q("SELECT status FROM waitlist_entries WHERE id = :e", e=e["id"])[0]["status"] == "waiting"
+    assert not q("SELECT 1 FROM registrations WHERE attendee_email = :e AND session_id = :s", e=w["email"],
+                 s=open_class["id"])
+    assert not q("SELECT 1 FROM team_alerts WHERE dedupe_key = :k", k=f"waitlist_skipped:{e['id']}")

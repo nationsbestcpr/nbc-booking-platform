@@ -112,14 +112,15 @@ def _cancelled(avoid: list[int] | None = None) -> dict | None:
             or db.fetch_one(q.replace("s.slug NOT LIKE 'nbc-test-%' AND", ""), avoid=avoid or [0]))
 
 
-def _full(user_id: int) -> dict | None:
+def _full(user_id: int, avoid: list[int] | None = None) -> dict | None:
     """A full class with room on its waiting list; failing that, a class nearly full is filled up with practice
     students (seats it actually has free, sold the way the practice bookings are) so it has a waiting list."""
     full = db.fetch_one(_BASE + _STUDENT_COURSES + """
        AND s.status = 'scheduled' AND s.is_published AND av.seats_left = 0 AND s.starts_at > now() + interval '3 days'
+       AND NOT (s.course_family_id = ANY(:avoid))
        AND s.waitlist_limit >= (SELECT coalesce(sum(party_size), 0) FROM waitlist_entries w
                                  WHERE w.session_id = s.id AND w.status IN ('waiting', 'offered')) + 4
-     ORDER BY s.starts_at LIMIT 1""")
+     ORDER BY s.starts_at LIMIT 1""", avoid=avoid or [0])
     if full:
         return full
     almost = db.fetch_one(_BASE + _STUDENT_COURSES + """
@@ -127,7 +128,8 @@ def _full(user_id: int) -> dict | None:
        AND av.seats_left BETWEEN 1 AND 20 AND s.waitlist_limit >= 4
        AND s.starts_at BETWEEN now() + interval '7 days' AND now() + interval '45 days'
        AND NOT EXISTS (SELECT 1 FROM waitlist_entries w WHERE w.session_id = s.id AND w.status IN ('waiting', 'offered'))
-     ORDER BY av.seats_left, s.starts_at LIMIT 1""")
+       AND NOT (s.course_family_id = ANY(:avoid))
+     ORDER BY av.seats_left, s.starts_at LIMIT 1""", avoid=avoid or [0])
     if not almost:
         return None
     from .practice import _Filler
@@ -299,6 +301,10 @@ def _waitlist(user_id: int, key: str, first: str, hashed: str, full: dict | None
     uid, email = _account(key, "waitlist", first, "Waitlist", hashed)
     Tester = _filler_for(first, "Waitlist", email)
     made: list[str] = []
+    if full and not _has(email, "SELECT 1 FROM waitlist_entries WHERE email = :e AND status IN ('waiting', 'offered')"):
+        held = _held(email)
+        if full["course_family_id"] in held:      # 12/29: never wait on a course the account already holds (the
+            full = _full(user_id, held)          # same-course rule would skip the place when a seat opens)
     if full and not _has(email, "SELECT 1 FROM waitlist_entries WHERE email = :e AND status IN ('waiting', 'offered')"):
         wid = _book(Tester, full, user_id, "wait")
         if wid:
