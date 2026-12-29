@@ -1328,6 +1328,17 @@ def test_pretend_airtable_changes_on_the_test_site_never_touch_the_base(fake, on
     def post(**data):
         return client.post("/admin/test-data", data={"csrf_token": csrf_from(client, "/admin/test-data"), **data})
 
+    other = fake.add_class(start="2:00 PM")           # the same room that afternoon: a move there is refused
+    run_sync()
+    post(do="airtable_change", kind="time", time="14:00", **{"class": str(s["public_id"])})
+    page = text_of(client.get("/admin/test-data"))
+    assert "refused that change" in page and "another class is already in that room" in page
+    assert not q("SELECT 1 FROM airtable_practice_changes WHERE session_id = :s", s=s["id"])
+    assert q("SELECT starts_at FROM sessions WHERE id = :s", s=s["id"])[0]["starts_at"] == before
+    assert not q("""SELECT 1 FROM integration_issues WHERE external_ref = :r AND resolved_at IS NULL""", r=rid)
+    fake.record(other)["fields"]["Status"] = ["Approved", "Enrollware", "CANCELLED - Weather"]   # the room is free
+    run_sync()
+
     res = post(do="airtable_change", kind="time", time="11:30", **{"class": str(s["public_id"])})
     assert res.status_code == 302
     moved = q("SELECT starts_at, previous_starts_at FROM sessions WHERE id = :s", s=s["id"])[0]

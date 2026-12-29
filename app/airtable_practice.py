@@ -148,6 +148,9 @@ def make(user_id: int, public_id: str, kind: str, *, day: str = "", clock: str =
         records = _records(conn, s["id"])
         if not records:
             raise TestDataError("That class didn't come from Airtable.")
+        earlier = {r: f for r, f in conn.execute(text(
+            "SELECT airtable_record_id, fields FROM airtable_practice_changes WHERE airtable_record_id = ANY(:r)"),
+            {"r": records}).all()}
         for rid in records:                    # every row of the class (A&P and Adult rows), so they agree
             conn.execute(text("""
                 INSERT INTO airtable_practice_changes (airtable_record_id, session_id, fields, made_by_user_id)
@@ -159,7 +162,28 @@ def make(user_id: int, public_id: str, kind: str, *, day: str = "", clock: str =
         audit.record(conn, "test_data.airtable_practice_change", "session", s["id"],
                      after={"kind": kind, "fields": fields, "records": records})
     stats = airtable_sync.run("manual", user_id=user_id, record_id=records[0])
-    return {"kind": kind, "stats": stats, **_after(s["id"])}
+    after = _after(s["id"])
+    took = {"cancel": after["status"] == "cancelled",
+            "time": after["starts_at"] != s["starts_at"] or "date" not in fields and "start_time" not in fields,
+            "place": after["site_id"] != s["site_id"]}[kind]
+    if not took:
+        # The engine refused it, as it would a real Airtable edit (another class in that room then, the instructor
+        # teaching elsewhere, ...): put back what was there before and say why.
+        why = db.fetch_value("""SELECT message FROM integration_issues WHERE source = 'airtable' AND resolved_at IS NULL
+                                   AND external_ref = ANY(:r) ORDER BY last_seen_at DESC LIMIT 1""", r=records)
+        from .integrations import runs
+        with db.transaction() as conn:
+            for rid in records:
+                if rid in earlier:
+                    conn.execute(text("UPDATE airtable_practice_changes SET fields = CAST(:f AS jsonb), updated_at = now() "
+                                      "WHERE airtable_record_id = :r"), {"r": rid, "f": json.dumps(earlier[rid])})
+                else:
+                    conn.execute(text("DELETE FROM airtable_practice_changes WHERE airtable_record_id = :r"), {"r": rid})
+                runs.resolve(conn, source="airtable", external_ref=rid)
+        reason = (why or "").split(": ", 1)[-1] or "it broke one of the booking rules."
+        raise TestDataError(f"The booking engine refused that change, as it would the same edit in Airtable: {reason} "
+                            "Nothing was changed. Try another time or place.")
+    return {"kind": kind, "stats": stats, **after}
 
 
 def undo(user_id: int, session_id: int) -> dict:
@@ -183,7 +207,7 @@ def _after(session_id: int) -> dict:
            AND (idempotency_key LIKE :a OR idempotency_key LIKE 'ghl-airtable-instr-moved-%')""",
         a=f"ghl-airtable-moved-{session_id}-%") or 0
     return {"status": s.get("status"), "starts_at": s.get("starts_at"), "time_zone": s.get("time_zone"),
-            "queued": int(told)}
+            "site_id": s.get("site_id"), "queued": int(told)}
 
 
 def lay_over(records: list[dict], m: dict) -> int:
