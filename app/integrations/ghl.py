@@ -48,6 +48,7 @@ Incoming GHL webhooks (/webhooks/ghl) stay unbuilt.
 from __future__ import annotations
 
 import time
+import uuid
 
 import json
 import os
@@ -1407,11 +1408,11 @@ def account_message(job: dict) -> None:
                 VALUES ('attendee_invite', 'customer', 'email', 'ghl', :to, 'registration', :r, :d, 'sent', now())
                 ON CONFLICT (dedupe_key) DO NOTHING
             """), {"to": m["email"], "r": job["payload"]["registration_id"],
-                   "d": f"invite:{job['payload']['registration_id']}:{int(time.time())}"})
+                   "d": f"invite:{job['payload']['registration_id']}:{uuid.uuid4().hex}"})
         conn.execute(text("""
             INSERT INTO notifications (kind, audience, channel, provider, recipient, subject_type, subject_id,
                                        dedupe_key, status, sent_at)
             VALUES (:k, 'customer', 'email', 'ghl', :to, 'user_account', :u, :d, 'sent', now())
             ON CONFLICT (dedupe_key) DO NOTHING
         """), {"k": f"account_{job['payload']['kind']}", "to": m["email"], "u": job["payload"]["user_id"],
-               "d": f"acct-msg:{job['id'] if 'id' in job else job['payload']['user_id']}:{int(time.time())}"})
+               "d": f"acct-msg:{job['payload']['user_id']}:{uuid.uuid4().hex}"})
