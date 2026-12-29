@@ -42,6 +42,7 @@ SUPERADMIN = "@superadmin"
 _MY_ACCOUNT: tuple[str, list[Item]] = ("My account", [
     ("vendors.my_application", "Vendor application", (VENDOR_APPLICANT,)),
     ("associates.my_application", "Associate Partner application", (VENDOR_APPLICANT,)),
+    ("me.payments", "Receipts and payments", ()),          # 12/29: every receipt, payment and refund
     ("me.profile", "Profile", ()),
     ("me.settings", "Password", ()),
 ])

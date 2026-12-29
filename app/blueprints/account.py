@@ -115,7 +115,7 @@ def invite(token: str):
     if request.method == "POST" and not found["account_id"]:
         form = {k: request.form.get(k, "") for k in ("first_name", "last_name")}
         try:
-            uid = auth.create_account(email=found["attendee_email"], intent="student",
+            uid = auth.create_account(email=found["attendee_email"], intent="student", welcome=False,
                                       password=request.form.get("password", ""), **form)
             if invites.claim(found, uid):
                 return claimed()
@@ -147,6 +147,24 @@ def welcome(token: str):
             flash("Your password is set. Next time, sign in with your email and this password.", "ok")
             return redirect(auth.landing())
     return render_template("account/welcome.html", found=found, errors=errors), (400 if errors else 200)
+
+
+@bp.post("/account/choose-password")
+def choose_password():
+    """The "Choose your password" window (a temporary password from an email): their own password, then on."""
+    from .. import account_setup
+    user = auth.current_user()
+    if user is None:
+        return redirect(url_for("account.sign_in"))
+    back = auth.safe_next(request.form.get("next")) or url_for("me.home")
+    try:
+        account_setup.choose_password(user.id, request.form.get("password", ""),
+                                      request.form.get("confirm_password", ""))
+    except account_setup.PasswordError as exc:
+        flash(exc.message, "error")
+        return redirect(back)
+    flash("Your password is saved. Next time, sign in with your email and this password.", "ok")
+    return redirect(back)
 
 
 @bp.route("/forgot-password", methods=["GET", "POST"])

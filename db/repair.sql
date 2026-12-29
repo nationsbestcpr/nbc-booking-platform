@@ -1537,3 +1537,6 @@ END $fn$;
 DROP TRIGGER IF EXISTS sessions_finalize_complete ON sessions;
 CREATE TRIGGER sessions_finalize_complete BEFORE UPDATE OF finalized_at ON sessions
   FOR EACH ROW EXECUTE FUNCTION trg_session_finalize_complete();
+
+-- 0036: temporary passwords.
+ALTER TABLE user_identities ADD COLUMN IF NOT EXISTS must_change boolean NOT NULL DEFAULT false;

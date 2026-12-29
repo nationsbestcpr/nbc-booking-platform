@@ -676,6 +676,14 @@ def _payment(conn: Connection, found: dict, cs: dict, amounts: dict) -> int | No
            "live": found["livemode"]}).scalar_one()
 
 
+def _booked_for_you(conn: Connection, reg_id: int, email: str, first: str, last: str) -> None:
+    """Someone else booked this seat (bring a friend, an employer): the attendee gets an account if their email has
+    none, and ONE email with the booking and the way in (a temporary password for a new account) (12/29)."""
+    from .. import account_setup
+    uid, _made = account_setup.ensure_account(conn, email, first, last)
+    account_setup.queue_message(conn, "booked_for_you", uid, key=f"reg-{reg_id}", registration_id=reg_id)
+
+
 def _confirm(conn: Connection, found: dict, cs: dict, amounts: dict) -> None:
     session = conn.execute(text("SELECT status, starts_at <= now() AS started FROM sessions WHERE id = :s "
                                 "FOR NO KEY UPDATE"), {"s": found["session_id"]}).mappings().one()
@@ -731,8 +739,7 @@ def _confirm(conn: Connection, found: dict, cs: dict, amounts: dict) -> None:
         enqueue(conn, "ghl", "sync_registration", key=f"ghl-registration-{r['id']}-booked",
                 entity_type="registration", entity_id=r["id"], payload={"registration_id": r["id"]})
         if r["attendee_email"].lower() != found["buyer_email"].lower():
-            enqueue(conn, "ghl", "send_invite", key=f"ghl-invite-{r['id']}-first", entity_type="registration",
-                    entity_id=r["id"], payload={"registration_id": r["id"]})
+            _booked_for_you(conn, r["id"], r["attendee_email"], r["attendee_first_name"], r["attendee_last_name"])
     if any(r["attendee_email"].lower() != found["buyer_email"].lower() for r in regs):
         # Booked for someone else: the booker becomes a GHL contact too, tagged as a booker.
         enqueue(conn, "ghl", "sync_booker", key=f"ghl-booker-order-{found['order_id']}",
@@ -983,8 +990,7 @@ def book_on_invoice(*, session_public_id: str, product_id: int, buyer: Person, a
                 enqueue(conn, "ghl", "sync_registration", key=f"ghl-registration-{reg_id}-booked",
                         entity_type="registration", entity_id=reg_id, payload={"registration_id": reg_id})
                 if a.email.lower() != buyer.email.lower():
-                    enqueue(conn, "ghl", "send_invite", key=f"ghl-invite-{reg_id}-first", entity_type="registration",
-                            entity_id=reg_id, payload={"registration_id": reg_id})
+                    _booked_for_you(conn, reg_id, a.email, a.first_name, a.last_name)
             if any(e != buyer.email.lower() for e in emails):
                 enqueue(conn, "ghl", "sync_booker", key=f"ghl-booker-order-{order['id']}", entity_type="order",
                         entity_id=order["id"], payload={"order_id": order["id"]})

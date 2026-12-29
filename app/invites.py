@@ -94,8 +94,10 @@ def status_for(registration_ids: list[int]) -> dict[int, dict]:
         SELECT r.id,
                (SELECT max(n.sent_at) FROM notifications n
                  WHERE n.kind = 'attendee_invite' AND n.subject_type = 'registration' AND n.subject_id = r.id) AS sent_at,
-               EXISTS (SELECT 1 FROM outbox_jobs j WHERE j.target = 'ghl' AND j.operation = 'send_invite'
-                          AND j.entity_id = r.id AND j.status IN ('pending', 'running', 'failed')) AS sending,
+               EXISTS (SELECT 1 FROM outbox_jobs j WHERE j.target = 'ghl'
+                          AND ((j.operation = 'send_invite' AND j.entity_id = r.id)
+                               OR (j.operation = 'account_message' AND j.payload->>'registration_id' = r.id::text))
+                          AND j.status IN ('pending', 'running', 'failed')) AS sending,
                EXISTS (SELECT 1 FROM user_accounts a WHERE a.email = r.attendee_email
                           AND a.email_verified_at IS NOT NULL) AS joined
           FROM registrations r WHERE r.id = ANY(:ids)

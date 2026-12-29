@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 from sqlalchemy import text
 
-from .. import areas, auth, booking_setup, classes, db, invites, selfservice
+from .. import areas, auth, booking_setup, classes, db, history, invites, selfservice
 from ..filters import money
 from ..integrations.outbox import enqueue
 
@@ -83,9 +83,12 @@ def resend_invite(reg_public_id: str):
               "folder before sending another.", "error")
     else:
         from datetime import datetime, timezone
+        from .. import account_setup
         with db.transaction() as conn:
-            enqueue(conn, "ghl", "send_invite", key=f"ghl-invite-{reg['id']}-{int(datetime.now(timezone.utc).timestamp())}",
-                    entity_type="registration", entity_id=reg["id"], payload={"registration_id": reg["id"]})
+            uid, _ = account_setup.ensure_account(conn, reg["attendee_email"], reg["attendee_first_name"], "")
+            account_setup.queue_message(conn, "booked_for_you", uid,
+                                        key=f"reg-{reg['id']}-{int(datetime.now(timezone.utc).timestamp())}",
+                                        registration_id=reg["id"])
         flash(f"We're sending {reg['attendee_first_name']}'s invite again to {reg['attendee_email']}.", "ok")
     return redirect(url_for("me.home") + "#people")
 
@@ -120,7 +123,8 @@ def booking(public_id: str):
     kits = virtual.kit_shipments(seat["id"]) if online else []
     return render_template("me/booking.html", r=seat, tabs=areas.tabs_for(user), can_change=can_change,
                            certificate=selfservice.certificate_state(seat), red_cross=support, extras=extras,
-                           online=online, join=join, kits=kits)
+                           online=online, join=join, kits=kits,
+                           trail=history.booking_trail(seat["id"], "student"))
 
 
 @bp.post("/my/bookings/<public_id>/addons")
@@ -296,6 +300,15 @@ def receipt(public_id: str):
     if order is None:
         abort(404)
     return render_template("me/receipt.html", o=order)
+
+
+@bp.get("/my/payments")
+@auth.login_required
+def payments():
+    """Receipts and payments (12/29): each order with its receipt, and every payment and refund."""
+    user = auth.current_user()
+    data = classes.order_list(user.id, user.email, user.email_verified)
+    return render_template("me/payments.html", tabs=areas.tabs_for(user), **data)
 
 
 def classes_is_uuid(value: str) -> bool:

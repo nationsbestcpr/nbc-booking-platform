@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 
-from .. import areas, attendance, audit, auth, bidding, db, instructor_portal as portal
+from .. import areas, attendance, audit, auth, bidding, db, history, instructor_portal as portal
 
 bp = Blueprint("teach", __name__, url_prefix="/teach")
 
@@ -121,7 +121,7 @@ def class_day(public_id: str):
     join = virtual.join_info(s["id"]) if s["delivery_mode"] == "virtual" else None
     day = attendance.checklist(s, students) if can["teaches"] else None
     return render_template("teach/class.html", s=s, can=can, students=students, marks=attendance.MARKS, join=join,
-                           day=day,
+                           day=day, trail=history.class_trail(s["id"], "instructor") if can["teaches"] else [],
                            mine=portal.assignment_for(s), window=portal.confirm_days(),
                            days_away=(s["local_date"] - portal.today_in(s["time_zone"])).days, team=team,
                            helper=class_changes.co_status(s["id"]),

@@ -143,4 +143,5 @@
   {% if s.status == 'completed' %}<p class="small">Finished. Thank you! Your pay record is under <a href="{{ url_for('teach.pay') }}">Pay</a>.</p>{% endif %}
 </section>
 {% endif %}
+{% if trail is defined %}{% set trail_title = "Class history" %}{% include "_trail.html" %}{% endif %}
 {% endblock %}

@@ -80,6 +80,8 @@ def test_booking_for_others_links_everyone_in_ghl_and_invites_them(fake, on_sale
     order = order_from(q, res.headers["Location"])
     done = text_of(client.get(res.headers["Location"]))
     assert "We're emailing Sam, Lee an invite" in done
+    fake.ghl_contact_fields += ["nbc_message_subject", "nbc_message_eyebrow", "nbc_message_heading",
+                                "nbc_message_body", "nbc_message_button", "nbc_message_link"]
     with app.app_context():
         from app.integrations import ghl
         ghl.load_custom_fields()
@@ -94,12 +96,15 @@ def test_booking_for_others_links_everyone_in_ghl_and_invites_them(fake, on_sale
     staff_contact = fake.ghl_contacts[staff1]
     tags = fake.ghl_tags[staff_contact]
     city = q("SELECT slug FROM metros WHERE id = :m", m=on_sale["metro_id"])[0]["slug"]
+    # 12/29: ONE email (GHL's Engine message): the booking and the way in, with a temporary password.
     assert {"nbc-student", "nbc-booked-by-someone-else", "nbc-course-first-aid-cpr-aed",
-            f"nbc-city-{city}", "nbc-send-invite"} <= set(tags)
+            f"nbc-city-{city}", "nbc-engine-message"} <= set(tags) and "nbc-send-invite" not in tags
     assert "nbc-booker" in fake.ghl_tags[fake.ghl_contacts[buyer]]
     values = fake.ghl_contact_values[staff_contact]
-    link = values["cf-contact-nbc_invite_link"]
-    assert values["cf-contact-nbc_booked_by"] == "Dana Buyer" and "/invite/" in link
+    body = values["cf-contact-nbc_message_body"]
+    assert "Dana Buyer booked you a seat" in body and "Temporary password" in body
+    import re as _re
+    temp = _re.search(r"NBC-[A-Z0-9]{4}-[A-Z0-9]{4}", body).group(0)
     assert q("SELECT count(*) AS n FROM notifications WHERE kind = 'attendee_invite' AND subject_id = :r",
              r=regs[0]["id"])[0]["n"] == 1
 
@@ -108,20 +113,18 @@ def test_booking_for_others_links_everyone_in_ghl_and_invites_them(fake, on_sale
     assert "People you've booked" in my and staff1 in my and staff2 in my and "Sent " in my
     assert "For Sam Person" in my
 
-    # Sam opens the invite, makes an account, and sees the class booked for them.
+    # Sam signs in with the temporary password, chooses their own, and sees the class booked for them.
     with client.session_transaction() as sess:
         sess.clear()
-    path = "/invite/" + link.rsplit("/invite/", 1)[1]
-    invite_page = text_of(client.get(path))
-    assert "Dana Buyer Booked You a Seat" in invite_page and staff1 in invite_page
-    res = client.post(path, data={"csrf_token": csrf_from(client, path), "first_name": "Sam",
-                                  "last_name": "Person", "password": "long-enough-1"})
-    assert res.status_code == 302 and res.headers["Location"] == "/my"
+    client.post("/sign-in", data={"csrf_token": csrf_from(client, "/sign-in"), "email": staff1, "password": temp})
+    assert "Choose Your" in text_of(client.get("/my"))
+    client.post("/account/choose-password", data={"csrf_token": csrf_from(client, "/my"), "password": "long-enough-1",
+                                                  "confirm_password": "long-enough-1", "next": "/my"})
     account = q("SELECT * FROM user_accounts WHERE email = :e", e=staff1)[0]
     assert account["email_verified_at"] is not None
     my = text_of(client.get("/my"))
-    assert "Booked for you by Dana Buyer" in my and "You're attending" in my
-
+    assert "Booked for you by Dana Buyer" in my and "You're attending" in my and "Choose Your" not in my
+    link = None
     # A resend goes out again, but not twice in a few minutes.
     signed_in_as(client, buyer)
     with app.app_context(), db.transaction() as conn:          # the first invite went out a while ago
@@ -131,8 +134,8 @@ def test_booking_for_others_links_everyone_in_ghl_and_invites_them(fake, on_sale
                       data={"csrf_token": csrf_from(client, "/my")})
     assert res.status_code == 302 and "We're sending Lee's invite again" in text_of(client.get("/my"))
     run_ghl(app)
-    assert [t for c, t in fake.ghl_tag_events if c == fake.ghl_contacts[staff2] and t == "nbc-send-invite"] == \
-        ["nbc-send-invite", "nbc-send-invite"]
+    assert [t for c, t in fake.ghl_tag_events if c == fake.ghl_contacts[staff2] and t == "nbc-engine-message"] == \
+        ["nbc-engine-message", "nbc-engine-message"]
     client.post(f"/my/invites/{regs[1]['public_id']}/resend", data={"csrf_token": csrf_from(client, "/my")})
     assert "in the last few minutes" in text_of(client.get("/my"))
     # Someone else can't resend (or see) this booking's invites.
@@ -149,8 +152,17 @@ def test_an_invite_for_an_existing_account_or_the_wrong_account(fake, on_sale, c
     res = booking_form(client, on_sale, seats=1, attends="no", others=[("Kim", friend)])
     reg = q("SELECT r.* FROM registrations r JOIN orders o ON o.id = r.order_id "
             "WHERE o.public_id = CAST(:p AS uuid)", p=res.headers["Location"].split("order=")[1])[0]
-    run_ghl(app)
-    link = fake.ghl_contact_values[fake.ghl_contacts[friend]]["cf-contact-nbc_invite_link"]
+    # 12/29: their one email says to sign in as usual (no temporary password: they have their own already).
+    job = q("""SELECT payload FROM outbox_jobs WHERE operation = 'account_message'
+                AND payload->>'registration_id' = :r""", r=str(reg["id"]))[0]
+    with app.app_context():
+        from app.integrations import ghl
+        body = ghl.account_message_content({"payload": job["payload"]})["body"]
+    assert "Temporary password" not in body and "your usual password" in body
+    # Invite links sent before 12/29 still work.
+    with app.app_context(), db.transaction() as conn:
+        from app import invites
+        link = invites.new_link(conn, reg["id"])
     path = "/invite/" + link.rsplit("/invite/", 1)[1]
     assert "This invite is for someone else" in text_of(client.get(path))       # still signed in as the buyer
     with client.session_transaction() as sess:

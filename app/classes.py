@@ -284,7 +284,7 @@ def order_receipt(user_id: int, email: str, email_verified: bool, order_public_i
                o.buyer_company, o.po_number, o.subtotal_cents, o.discount_cents, o.tax_cents, o.total_cents,
                o.amount_paid_cents, o.amount_refunded_cents, o.promotion_code, o.created_at, o.paid_at,
                o.invoice_due_on
-          FROM orders o JOIN registrations r ON r.order_id = o.id
+          FROM orders o LEFT JOIN registrations r ON r.order_id = o.id
          WHERE {mine} AND o.public_id = CAST(:p AS uuid) AND o.status NOT IN ('open', 'expired')
     """, p=order_public_id, **params)
     if not order:
@@ -311,3 +311,44 @@ def order_receipt(user_id: int, email: str, email_verified: bool, order_public_i
     order["balance_cents"] = max(order["total_cents"] - order["amount_paid_cents"], 0) \
         if order["status"] == "awaiting_payment" else 0
     return order
+
+
+def order_list(user_id: int, email: str, email_verified: bool) -> dict:
+    """Receipts and payments (12/29): every order this account can see, newest first, and every payment and refund
+    on them as one list of transactions."""
+    mine, params = _mine(user_id, email, email_verified)
+    orders = db.fetch_all(f"""
+        SELECT o.id, o.public_id, o.status, o.channel, o.created_at, o.paid_at, o.total_cents, o.amount_paid_cents,
+               o.amount_refunded_cents, o.parent_order_id IS NOT NULL AS follow_up,
+               coalesce(
+                 (SELECT string_agg(DISTINCT p.name, ', ') FROM registrations r2 JOIN products p ON p.id = r2.product_id
+                   WHERE r2.order_id = o.id AND r2.status NOT IN ('pending', 'expired')),
+                 (SELECT string_agg(oa.name, ', ' ORDER BY oa.id) FROM order_addons oa WHERE oa.order_id = o.id),
+                 'Payment') AS what,
+               (SELECT count(*) FROM registrations r3 WHERE r3.order_id = o.id
+                  AND r3.status NOT IN ('pending', 'expired')) AS seats,
+               (SELECT min(s.starts_at) FROM registrations r4 JOIN sessions s ON s.id = r4.session_id
+                 WHERE r4.order_id = o.id) AS class_at,
+               (SELECT min(s.time_zone) FROM registrations r5 JOIN sessions s ON s.id = r5.session_id
+                 WHERE r5.order_id = o.id) AS time_zone
+          FROM orders o
+         WHERE o.id IN (SELECT DISTINCT o.id FROM orders o LEFT JOIN registrations r ON r.order_id = o.id
+                         WHERE {mine})
+           AND o.status NOT IN ('open', 'expired') AND o.total_cents > 0
+         ORDER BY o.created_at DESC
+    """, **params)
+    ids = [o["id"] for o in orders] or [0]
+    moves = db.fetch_all("""
+        SELECT 'payment' AS kind, p.order_id, p.amount_cents, p.method, p.status, coalesce(p.received_at, p.created_at) AS at
+          FROM payments p WHERE p.order_id = ANY(:ids) AND p.status IN ('succeeded', 'disputed')
+        UNION ALL
+        SELECT 'refund', f.order_id, f.amount_cents, NULL, f.status, coalesce(f.processed_at, f.created_at)
+          FROM refunds f WHERE f.order_id = ANY(:ids) AND f.status IN ('succeeded', 'processing', 'approved', 'requested')
+         ORDER BY at DESC
+    """, ids=ids)
+    by_id = {o["id"]: o for o in orders}
+    for m in moves:
+        m["order"] = by_id.get(m["order_id"])
+    return {"orders": orders, "transactions": moves,
+            "paid_cents": sum(m["amount_cents"] for m in moves if m["kind"] == "payment"),
+            "refunded_cents": sum(m["amount_cents"] for m in moves if m["kind"] == "refund" and m["status"] == "succeeded")}

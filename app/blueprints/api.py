@@ -35,6 +35,7 @@ from .. import (alerts, apikeys, attendance, audit, auth, bidding, certified_hel
                desk_actions,
                enrollware_history, instructor_portal, instructor_writeback, refunds, selfservice, waitlist)
 from . import console
+from .. import history as trails
 
 bp = Blueprint("api", __name__, url_prefix="/api/v1")
 
@@ -266,6 +267,11 @@ def class_detail(public_id: str):
                  AS notice_hours
           FROM assignments a JOIN instructors i ON i.id = a.instructor_id JOIN sessions se ON se.id = a.session_id
          WHERE a.session_id = :s ORDER BY a.awarded_at""", s=s["id"])
+    from ..integrations import checkout as _co
+    bookable = _co.bookable_session(public_id)            # 12/29: the course options, for the hub's phone booking
+    out["offers"] = [{k: o.get(k) for k in ("id", "name", "short_name", "price_cents")}
+                     for o in (bookable or {}).get("offers", [])]
+    out["on_sale"] = bool(bookable and bookable.get("on_sale"))
     return ok({**out, "students": students, "waiting_list": waiting,
                "can": {"mark_attendance": can["can_mark"], "finish": can["can_finish"], "export": can["can_export"],
                        "move_everyone": s["status"] == "cancelled" and user.can("booking.transfer_bulk",
@@ -329,6 +335,22 @@ def class_change_list(public_id: str):
     """The class's changes (as the old or the new class) with each student's answer: waiting, accepted, declined."""
     class_or_404(public_id)
     return ok(class_changes.changes_for(auth.current_user(), public_id))
+
+
+@bp.get("/classes/<public_id>/history")
+@needs("class.view")
+def class_history(public_id: str):
+    """The class's history trail, newest first: changes, instructors, students booked, moved and cancelled (12/29)."""
+    s = class_or_404(public_id)
+    return ok([{k: e[k] for k in ("when", "text", "who")} | {"at": e["at"].isoformat()}
+               for e in trails.class_trail(s["id"], "staff")])
+
+
+@bp.get("/courses")
+@needs("class.view", "corporate.manage")
+def course_list():
+    """The courses, for pick lists (a company code's courses): [{code, name}] (12/29)."""
+    return ok(db.fetch_all("SELECT code, name FROM course_families ORDER BY name"))
 
 
 @bp.get("/classes/<public_id>/class-list.csv")
@@ -445,7 +467,20 @@ def class_book(public_id: str):
     order_id = made["order_id"]
     with db.transaction() as conn:
         audit.record(conn, f"booking.create_{how}", "order", order_id, after={"seats": len(attendees)})
-        if how == "phone" and not made["testing"]:
+        setup = how == "phone" and b.get("setup_account") is True
+        if setup:
+            # 12/29: the hub's "Book for a caller" form: the caller gets an account (a temporary password if it's
+            # new) and one email with the seat, the way in and the payment link.
+            from .. import account_setup
+            uid, _made = account_setup.ensure_account(conn, buyer.email, buyer.first_name, buyer.last_name)
+            reg_id = conn.execute(text("""SELECT id FROM registrations WHERE order_id = :o
+                                           ORDER BY (lower(attendee_email) = :e) DESC, id LIMIT 1"""),
+                                  {"o": order_id, "e": buyer.email}).scalar()
+            account_setup.queue_message(conn, "phone_booking", uid, key=f"order-{order_id}", registration_id=reg_id,
+                                        payment_url=made["url"])
+            audit.record(conn, "user.account_for_caller", "user_account", uid, after={"order_id": order_id,
+                                                                                      "made_now": _made})
+        elif how == "phone" and not made["testing"]:
             from ..integrations.outbox import enqueue
             total = conn.execute(text("SELECT total_cents FROM orders WHERE id = :o"), {"o": order_id}).scalar()
             enqueue(conn, "ghl", "send_payment_link", key=f"ghl-payment-link-{order_id}-first", entity_type="order",
@@ -493,6 +528,8 @@ def booking(public_id: str):
     pay = p["pay"]
     return ok({"seat": seat, "seats_on_order": p["seats"], "payments": p["payments"], "refunds": p["refunds"],
                "transfers": p["transfers"], "notes": p["notes"], "history": p["history"],
+               "trail": [{k: e[k] for k in ("when", "text", "who")} | {"at": e["at"].isoformat()}
+                         for e in trails.booking_trail(r["id"], "staff")],
                "open_payment_link": pay["link"], "invoice": pay["invoice"],
                "price_differences": [{k: v for k, v in d.items() if k != "id"} | {"order": d["id"]}
                                      for d in pay["differences"]],

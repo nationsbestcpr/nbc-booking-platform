@@ -181,7 +181,8 @@ class SignUpError(ValueError):
         self.message = message
 
 
-def create_account(*, first_name: str, last_name: str, email: str, password: str, intent: str) -> int:
+def create_account(*, first_name: str, last_name: str, email: str, password: str, intent: str,
+                   welcome: bool = True) -> int:
     first_name, last_name, email = first_name.strip(), last_name.strip(), email.strip().lower()
     if not first_name:
         raise SignUpError("first_name", "Enter your first name.")
@@ -209,6 +210,9 @@ def create_account(*, first_name: str, last_name: str, email: str, password: str
             if intent == "student":
                 conn.execute(text("INSERT INTO user_roles (user_account_id, role_code) VALUES (:uid, 'student')"),
                              {"uid": uid})
+            if welcome:                     # 12/29: a welcome email (GHL, app/account_setup.py)
+                from . import account_setup
+                account_setup.queue_message(conn, "welcome", uid, key=str(uid))
     except IntegrityError as exc:
         if "user_accounts_email_key" in str(exc.orig) or "user_identities_provider_subject_key" in str(exc.orig):
             raise SignUpError("email", "There's already an account with this email. Sign in instead.") from None

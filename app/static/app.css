@@ -628,3 +628,18 @@ details.group-fold[open] > summary { margin-bottom: 12px; }
 .day-step.done .day-num { background: #1d7a46; color: #fff; }
 .day-step p { margin: 2px 0 6px; }
 .finalize-form label.check { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0; }
+
+/* 0036: "Choose your password" window over every page (temporary password) */
+.pw-window { position: fixed; inset: 0; z-index: 1000; background: rgba(20, 22, 60, .72); display: flex;
+  align-items: center; justify-content: center; padding: 20px; }
+.pw-card { background: #fff; border-radius: 18px; padding: 32px; max-width: 440px; width: 100%;
+  display: flex; flex-direction: column; gap: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+.pw-card h2 { margin: 0; color: var(--navy); }
+.pw-card p { margin: 0; }
+
+/* History trail (app/history.py) */
+.trail { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.trail li { display: grid; grid-template-columns: 170px 1fr; gap: 12px; padding: 8px 0; border-bottom: 1px solid #e6e9f2; font-size: 14px; }
+.trail li:last-child { border-bottom: 0; }
+.trail-when { color: #5a6785; }
+@media (max-width: 600px) { .trail li { grid-template-columns: 1fr; gap: 2px; } }

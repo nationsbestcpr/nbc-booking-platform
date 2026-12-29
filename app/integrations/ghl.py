@@ -47,6 +47,8 @@ Incoming GHL webhooks (/webhooks/ghl) stay unbuilt.
 
 from __future__ import annotations
 
+import time
+
 import json
 import os
 
@@ -218,6 +220,13 @@ CONTACT_FIELD_KEYS = {
     "contact_change_link": "contact.nbc_change_link",
     # A team alert emailed to a staff member (0026): what happened, in a few lines.
     "contact_alert_text": "contact.nbc_alert_text",
+    # Account emails the engine writes (0036, app/account_setup.py): GHL's "Engine message" workflow sends them.
+    "contact_message_subject": "contact.nbc_message_subject",
+    "contact_message_eyebrow": "contact.nbc_message_eyebrow",
+    "contact_message_heading": "contact.nbc_message_heading",
+    "contact_message_body": "contact.nbc_message_body",
+    "contact_message_button": "contact.nbc_message_button",
+    "contact_message_link": "contact.nbc_message_link",
 }
 DEFAULT_TAGS = {"student": "nbc-student", "booked_self": "nbc-booked-self",
                 "booked_by_other": "nbc-booked-by-someone-else", "booker": "nbc-booker",
@@ -237,7 +246,8 @@ DEFAULT_TAGS = {"student": "nbc-student", "booked_self": "nbc-booked-self",
                 "google_review": "nbc-google-review", "password_reset": "nbc-password-reset",
                 "class_cancelled": "nbc-class-cancelled", "instructor_class_cancelled": "nbc-instructor-class-cancelled",
                 "class_change": "nbc-class-change", "instructor_class_change": "nbc-instructor-class-change",
-                "co_instructor_released": "nbc-helper-released", "team_alert": "nbc-team-alert"}
+                "co_instructor_released": "nbc-helper-released", "team_alert": "nbc-team-alert",
+                "engine_message": "nbc-engine-message"}
 
 
 def load_custom_fields() -> dict:
@@ -291,7 +301,13 @@ FIELD_NAMES = {
     "contact_confirm_class": "NBC Confirm Class", "contact_confirm_link": "NBC Confirm Link",
     "contact_receipt_link": "NBC Receipt Link", "contact_review_link": "NBC Review Link",
     "contact_change_link": "NBC Change Link", "contact_alert_text": "NBC Alert Text",
+    "contact_message_subject": "NBC Message Subject", "contact_message_eyebrow": "NBC Message Eyebrow",
+    "contact_message_heading": "NBC Message Heading", "contact_message_body": "NBC Message Body",
+    "contact_message_button": "NBC Message Button", "contact_message_link": "NBC Message Link",
 }
+
+
+LARGE_FIELDS = {"contact_message_body"}
 
 
 def create_missing_fields(*, dry_run: bool = False) -> dict:
@@ -335,7 +351,9 @@ def create_missing_fields(*, dry_run: bool = False) -> dict:
             continue
         try:
             made = _call("POST", f"/locations/{location_id()}/customFields",
-                         json_body={"name": label, "dataType": "TEXT", "model": model})
+                         json_body={"name": label, "model": model,
+                                    # the engine-written email body is long (0036): a large text field
+                                    "dataType": "LARGE_TEXT" if name in LARGE_FIELDS else "TEXT"})
         except IntegrationError as exc:
             if exc.status in (401, 403):
                 raise IntegrationError("GHL: the token can't create custom fields. In the Private Integration, add "
@@ -545,6 +563,12 @@ def sync_registration(job: dict) -> None:
                                         reg["last_name"] or reg["attendee_last_name"],
                                         reg["email"] or reg["attendee_email"],
                                         reg["phone_e164"] or reg["attendee_phone_e164"])
+    if not is_new and not reg["reg_type"]:
+        # 12/29: an account email (welcome, set-up) made the contact moments before: still a new customer.
+        is_new = bool(db.fetch_value("""
+            SELECT 1 FROM notifications WHERE kind = 'ghl_contact_by_account_email' AND recipient = lower(:e)
+               AND NOT EXISTS (SELECT 1 FROM registrations r2 WHERE lower(r2.attendee_email) = lower(:e)
+                                  AND r2.id <> :r AND r2.ghl_synced_at IS NOT NULL)""", e=email, r=reg_id))
     reg_type = reg["reg_type"] or ("new" if is_new else "existing")
     if not reg["reg_type"]:
         # Saved now: on a retry GHL would say the contact isn't new any more.
@@ -1246,3 +1270,146 @@ def instructor_class_notice(job: dict) -> None:
            "helper_released": "co_instructor_released"}[p["kind"]]
     add_tags(contact_id, [t["instructor"]])
     _retag(contact_id, t[tag])
+
+
+# --- Account emails the engine writes (0036) --------------------------------------------------
+
+def _p(*lines: str) -> str:
+    return "".join(f'<p style="margin:0 0 14px 0">{line}</p>' for line in lines if line)
+
+
+def _password_box(email: str, pw: str | None) -> str:
+    """How to sign in: the email and, for a new account, the temporary password."""
+    import html as _h
+    if not pw:
+        return _p(f"Sign in with <b>{_h.escape(email)}</b> and your usual password (or “Forgot your password?” on "
+                  "the sign-in page).")
+    return ('<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background:#f4f6fb;'
+            'border-radius:10px;margin:0 0 14px 0"><tr><td style="padding:14px 18px;font-size:15px;line-height:1.6">'
+            f'<b>Your sign-in</b><br>Email: {_h.escape(email)}<br>Temporary password: '
+            f'<span style="font-family:monospace;font-size:17px;letter-spacing:1px"><b>{_h.escape(pw)}</b></span>'
+            '<br><span style="color:#5a6785;font-size:13px">You\'ll choose your own password right after you sign '
+            'in.</span></td></tr></table>')
+
+
+def _details_box(text_: str) -> str:
+    import html as _h
+    return ('<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border:1px solid #dde3ef;'
+            'border-radius:10px;margin:0 0 14px 0"><tr><td style="padding:14px 18px;font-size:15px;line-height:1.6">'
+            + "<br>".join(_h.escape(x) for x in text_.splitlines()) + "</td></tr></table>")
+
+
+def account_message_content(job: dict) -> dict | None:
+    """The words of one account email -> {email, first, last, phone, subject, eyebrow, heading, body, button, link},
+    or None when there's nothing to send. Makes the temporary password (a new account), so call it once per send."""
+    import html as _h
+    from .. import account_setup
+    from ..waitlist import base_url
+    p = job["payload"]
+    kind, uid = p["kind"], p["user_id"]
+    with db.engine().connect() as conn:
+        acct = conn.execute(text("SELECT id, email, display_name, status FROM user_accounts WHERE id = :u"),
+                            {"u": uid}).mappings().first()
+    if acct is None or acct["status"] != "active":
+        return None
+    first, _, last = (acct["display_name"] or "").partition(" ")
+    out = {"email": acct["email"], "first": first, "last": last, "phone": None}
+    site = base_url()
+    sign_in = f"{site}/sign-in?email={acct['email']}"
+    pw = None
+    if kind != "welcome":
+        with db.transaction() as conn:
+            pw = account_setup.issue_temp_password(conn, uid)
+    hi = f"Hi {_h.escape(first or 'there')},"
+    if kind == "welcome":
+        out.update(subject="Welcome to Nation's Best CPR", eyebrow="Your account", heading="Welcome aboard",
+                   body=_p(hi, "Your Nation's Best CPR account is ready. Book a class, see your classes and find your "
+                           "certificates any time from your account.",
+                           f"You sign in with <b>{_h.escape(acct['email'])}</b> and the password you chose."),
+                   button="Find a class", link=f"{site}/")
+    elif kind in ("booked_for_you", "phone_booking"):
+        reg = _registration(p["registration_id"])
+        if reg is None or reg["status"] not in ("confirmed", "awaiting_payment"):
+            return None
+        out["phone"] = reg["attendee_phone_e164"]
+        details = class_details([reg], paid_cents=None)
+        if kind == "booked_for_you":
+            who = _h.escape(f"{reg['buyer_first_name']} {reg['buyer_last_name']}".strip())
+            out.update(subject=f"{reg['buyer_first_name']} booked you a CPR class",
+                       eyebrow="You're booked", heading="A seat is waiting for you",
+                       body=_p(hi, f"{who} booked you a seat with Nation's Best CPR."
+                               + (" It's paid for, so there's nothing to buy." if reg["status"] == "confirmed"
+                                  else "")) + _details_box(details) + _password_box(acct["email"], pw)
+                       + _p("Your account shows the class, directions, what to bring and, afterwards, your "
+                            "certificate."),
+                       button="Sign in to see my class", link=sign_in)
+        else:
+            pay = p.get("payment_url") or f"{site}/my/bookings/{reg['public_id']}"
+            out.update(subject="Your Nation's Best CPR booking: set up and pay", eyebrow="Almost booked",
+                       heading="Your seat is held",
+                       body=_p(hi, "Thanks for calling Nation's Best CPR. We're holding this seat for you:")
+                       + _details_box(details) + _password_box(acct["email"], pw)
+                       + _p("Two quick steps: sign in to set up your account, then pay for your seat with the "
+                            "button below. Your seat is confirmed once it's paid."),
+                       button="Pay for my seat", link=pay)
+    elif kind == "company_contact":
+        code = p.get("code", "")
+        out.update(subject="Your Nation's Best CPR company code", eyebrow="Company account",
+                   heading="Your company code is ready",
+                   body=_p(hi, f"Your company code for <b>{_h.escape(p.get('company', ''))}</b> is ready: "
+                           f'<span style="font-family:monospace;font-size:17px"><b>{_h.escape(code)}</b></span> '
+                           f"({int(p.get('seats') or 0)} seats).",
+                           "Your staff enter the code when they book, and nothing is charged for those seats. Your "
+                           "account shows who has used it and their certificates.")
+                   + _password_box(acct["email"], pw),
+                   button="Sign in to my company page", link=f"{site}/sign-in?email={acct['email']}&next=/my/company")
+    else:
+        return None
+    return out
+
+
+@handler("ghl", "account_message")
+def account_message(job: dict) -> None:
+    """One account email: its words on the contact's NBC Message fields, then the nbc-engine-message tag (GHL's
+    "Engine message" workflow sends them in the branded layout)."""
+    email = db.fetch_value("SELECT email FROM user_accounts WHERE id = :u", u=job["payload"]["user_id"])
+    if email and is_practice_address(email):
+        raise NotSent(f"{email} is a made-up test address; GHL is never sent one.")
+    for key, label in (("contact_message_subject", "NBC Message Subject"), ("contact_message_body", "NBC Message Body"),
+                       ("contact_message_link", "NBC Message Link")):
+        _need_field(key, label)
+    m = account_message_content(job)
+    if m is None:
+        return
+    contact_id, made = upsert_contact(m["first"] or None, m["last"] or None, m["email"], m["phone"])
+    if made:
+        # This email made the GHL contact: their first booking still counts as a new customer (sync_registration).
+        with db.transaction() as conn:
+            conn.execute(text("""
+                INSERT INTO notifications (kind, audience, channel, provider, recipient, dedupe_key, status, sent_at)
+                VALUES ('ghl_contact_by_account_email', 'customer', 'email', 'ghl', :to, :d, 'sent', now())
+                ON CONFLICT (dedupe_key) DO NOTHING
+            """), {"to": m["email"].lower(), "d": f"contact-made:{m['email'].lower()}"})
+    body = m["body"]
+    if len(body) > 2900:                       # GHL's text fields hold about 3,000 characters
+        body = body[:2900]
+    set_contact_fields(contact_id, {"contact_message_subject": m["subject"], "contact_message_eyebrow": m["eyebrow"],
+                                    "contact_message_heading": m["heading"], "contact_message_body": body,
+                                    "contact_message_button": m["button"], "contact_message_link": m["link"]})
+    _retag(contact_id, tags()["engine_message"])
+    with db.transaction() as conn:
+        if job["payload"].get("registration_id") and job["payload"]["kind"] == "booked_for_you":
+            conn.execute(text("""
+                INSERT INTO notifications (kind, audience, channel, provider, recipient, subject_type, subject_id,
+                                           dedupe_key, status, sent_at)
+                VALUES ('attendee_invite', 'customer', 'email', 'ghl', :to, 'registration', :r, :d, 'sent', now())
+                ON CONFLICT (dedupe_key) DO NOTHING
+            """), {"to": m["email"], "r": job["payload"]["registration_id"],
+                   "d": f"invite:{job['payload']['registration_id']}:{int(time.time())}"})
+        conn.execute(text("""
+            INSERT INTO notifications (kind, audience, channel, provider, recipient, subject_type, subject_id,
+                                       dedupe_key, status, sent_at)
+            VALUES (:k, 'customer', 'email', 'ghl', :to, 'user_account', :u, :d, 'sent', now())
+            ON CONFLICT (dedupe_key) DO NOTHING
+        """), {"k": f"account_{job['payload']['kind']}", "to": m["email"], "u": job["payload"]["user_id"],
+               "d": f"acct-msg:{job['id'] if 'id' in job else job['payload']['user_id']}:{int(time.time())}"})

@@ -1390,5 +1390,10 @@ SELECT pg_temp.check((SELECT count(*) FROM addons WHERE code LIKE 'virtual-%-kit
 SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'sessions_finalize_complete'),
   'a class is finalized only with every grade, signature and review box');
 
+-- 0036: temporary passwords
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'user_identities'
+                                                                   AND column_name = 'must_change'),
+  'a temporary password is marked, so its owner chooses their own first');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

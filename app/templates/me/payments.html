@@ -1,0 +1,39 @@
+{% extends "dash/layout.html" %}
+{% block title %}Receipts and payments{% endblock %}
+{% block heading %}Receipts and <span class="accent">Payments</span>{% endblock %}
+{% block panel %}
+<section class="panel" aria-labelledby="rc-title">
+  <h2 id="rc-title">Your receipts</h2>
+  {% if orders %}
+  <div class="scroll-x"><table class="table">
+    <thead><tr><th>Booked</th><th>What</th><th class="num">Total</th><th class="num">Paid</th><th>Receipt</th></tr></thead>
+    <tbody>{% for o in orders %}
+      <tr>
+        <td class="num">{{ o.created_at|office_time }}</td>
+        <td>{{ o.what }}{% if o.seats > 1 %} · {{ o.seats }} seats{% endif %}{% if o.class_at %}<br><span class="muted small">Class {{ class_date(o.class_at, o.time_zone) }}</span>{% endif %}
+          {% if o.status == 'awaiting_payment' %}<br><span class="status wait">Still to pay</span>{% elif o.amount_refunded_cents %}<br><span class="muted small">{{ o.amount_refunded_cents|money }} refunded</span>{% endif %}</td>
+        <td class="num">{{ o.total_cents|money }}</td>
+        <td class="num">{{ o.amount_paid_cents|money }}</td>
+        <td><a class="btn-small" href="{{ url_for('me.receipt', public_id=o.public_id) }}">Open</a></td>
+      </tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted">No payments yet. Your receipts show here after you book.</p>{% endif %}
+</section>
+{% if transactions %}
+<section class="panel" aria-labelledby="tx-title">
+  <h2 id="tx-title">Transaction history</h2>
+  <p class="muted small">{{ paid_cents|money }} paid{% if refunded_cents %} · {{ refunded_cents|money }} refunded{% endif %}</p>
+  <div class="scroll-x"><table class="table">
+    <thead><tr><th>Date</th><th>Transaction</th><th>For</th><th class="num">Amount</th></tr></thead>
+    <tbody>{% for t in transactions %}
+      <tr>
+        <td class="num">{{ t.at|office_time }}</td>
+        <td>{% if t.kind == 'payment' %}Payment{{ {'card': ' by card', 'invoice': ' (invoice)', 'manual': ''}.get(t.method, '') }}{% if t.status == 'disputed' %} · <span class="status wait">disputed</span>{% endif %}
+            {% else %}Refund{% if t.status != 'succeeded' %} · <span class="muted">{{ {'requested': 'waiting for approval', 'approved': 'approved', 'processing': 'on its way'}.get(t.status, t.status) }}</span>{% endif %}{% endif %}</td>
+        <td>{% if t.order %}<a href="{{ url_for('me.receipt', public_id=t.order.public_id) }}">{{ t.order.what }}</a>{% endif %}</td>
+        <td class="num">{% if t.kind == 'refund' %}−{% endif %}{{ t.amount_cents|money }}</td>
+      </tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+{% endblock %}

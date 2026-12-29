@@ -104,6 +104,8 @@ CREATE TABLE user_identities (
   first_used_at     timestamptz,
   last_used_at      timestamptz,
   created_at        timestamptz NOT NULL DEFAULT now(),
+  -- A temporary password the engine emailed (0036): they choose their own before doing anything else.
+  must_change       boolean NOT NULL DEFAULT false,
   UNIQUE (provider, subject),
   UNIQUE (user_account_id, provider),
   CHECK (provider <> 'microsoft' OR tenant_id IS NOT NULL),
@@ -111,6 +113,7 @@ CREATE TABLE user_identities (
   CHECK (provider = 'microsoft' OR subject = lower(subject))
 );
 COMMENT ON TABLE user_identities IS '[OWNED / REF: Entra ID] Sign-in methods bound to an account. Passwords only as salted hashes.';
+COMMENT ON COLUMN user_identities.must_change IS 'A temporary password the engine emailed: the person must choose their own before doing anything else (0036).';
 
 CREATE TABLE roles (
   code              text PRIMARY KEY CHECK (code ~ '^[a-z][a-z_]*$'),

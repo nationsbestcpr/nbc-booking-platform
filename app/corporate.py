@@ -1,8 +1,8 @@
 """Corporate codes (Build checklist e13): seats a company bought, used at checkout by anyone with the code.
 
     create(...)          Customer service (Mark, corporate.manage) makes a code: company, seats, until when, courses.
-                         The company's point of contact gets a student account (if they have none) and a link to
-                         choose their password (GHL emails it, nbc-password-reset).
+                         The company's point of contact gets a student account (if they have none) and one email
+                         with the code and a temporary password (app/account_setup.py, 12/29).
     for_checkout(...)    At checkout the code covers whole seats of an allowed course (never add-ons), up to the
                          seats left; the database checks the seats, the date and the courses again.
     add_seats(...)       More seats bought (and, if given, a later date); void(...) stops a code.
@@ -33,7 +33,7 @@ def _live() -> bool:
 def create(*, company: str, poc_email: str, poc_first_name: str, poc_last_name: str, seats: int, expires_on: date,
            course_codes: list[str] | None = None, note: str = "") -> dict:
     """Returns {code, public_id, poc_account_created}."""
-    from . import desk_actions, selfservice
+    from . import selfservice
     user = auth.current_user()
     company, email = (company or "").strip(), (poc_email or "").strip().lower()
     if not company:
@@ -83,8 +83,12 @@ def create(*, company: str, poc_email: str, poc_first_name: str, poc_last_name: 
             raise
     else:
         raise CorporateError("Couldn't make a unique code. Try again.")
-    if created:
-        desk_actions.password_reset(email, by_staff=True)
+    # 12/29: the point of contact gets one email with the code and the way in (a temporary password if their account
+    # has no way in yet, whether it was made now or earlier).
+    from . import account_setup
+    with db.transaction() as conn:
+        account_setup.queue_message(conn, "company_contact", poc, key=f"code-{row['id']}", code=code,
+                                    company=company[:200], seats=seats)
     return {"code": code, "public_id": row["public_id"], "poc_account_created": created}
 
 

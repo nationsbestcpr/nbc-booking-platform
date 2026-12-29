@@ -1,0 +1,10 @@
+{# History trail (app/history.py): events newest first. trail = [{when, text, who}], trail_title. #}
+<section class="panel" aria-labelledby="trail-title">
+  <h2 id="trail-title">{{ trail_title or 'History' }}</h2>
+  {% if trail %}
+  <ol class="trail">{% for e in trail[:30] %}
+    <li><span class="trail-when num">{{ e.when }}</span><span class="trail-text">{{ e.text }}{% if e.who %} <span class="muted">· {{ e.who }}</span>{% endif %}</span></li>{% endfor %}
+  </ol>
+  {% if trail|length > 30 %}<p class="muted small">Showing the latest 30 of {{ trail|length }}.</p>{% endif %}
+  {% else %}<p class="muted small">Nothing has changed yet.</p>{% endif %}
+</section>
