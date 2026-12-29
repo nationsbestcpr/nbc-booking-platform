@@ -32,7 +32,7 @@
       {% endfor %}
       </tbody>
     </table></div>
-    <p class="muted small">Staff and instructors are added here and sign in with Microsoft or Google using that email. New customer accounts start as User; a paid seat makes them a Student.</p>
+    <p class="muted small">Staff and instructors are added here and sign in {% if sign_in_ways %}with {{ sign_in_ways|join(' or ') }} using that email{% else %}with that email and a password (Microsoft and Google sign-in aren't set up here){% endif %}. New customer accounts start as User; a paid seat makes them a Student.</p>
   </section>
 
   <section class="panel" aria-labelledby="log-title">

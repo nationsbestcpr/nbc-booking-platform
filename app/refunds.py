@@ -84,7 +84,8 @@ def preview(registration_id: int) -> dict:
 
 
 def approvers() -> list[int]:
-    """The members of the Refund approvers staff group (empty: anyone with refund.approve_large approves)."""
+    """The members of the Refund approvers staff group (empty: anyone with refund.approve_large approves). A Superadmin
+    approves either way."""
     return [r["user_account_id"] for r in db.fetch_all(
         "SELECT user_account_id FROM staff_group_members WHERE group_code = 'refund_approvers'")]
 
@@ -92,7 +93,8 @@ def approvers() -> list[int]:
 def can_approve(metro_id: int) -> bool:
     user = auth.current_user()
     group = approvers()
-    return user.can("refund.approve_large", metro_id) and (not group or user.id in group)
+    # A Superadmin approves as well as the Refund approvers group (0029, 12/29).
+    return user.can("refund.approve_large", metro_id) and (not group or user.id in group or user.is_admin)
 
 
 def needs_manager(amount: int, metro_id: int) -> bool:

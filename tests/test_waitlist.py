@@ -407,3 +407,34 @@ def test_a_place_without_a_card_still_gets_the_pay_link(app, client, sign_in, ru
     assert q("SELECT status FROM waitlist_entries WHERE id = :e", e=ids[1])[0]["status"] == "removed"
     lists = text_of(client.get("/admin/waitlists"))
     assert "No card: gets a pay link" in lists or "Offer expired" in lists
+
+
+def test_a_place_moves_to_another_date_without_typing_anything_again(app, client, run, q, full_class):
+    """12/29 (Bre): "See other dates" works like a transfer - same details and card, off the old list."""
+    s = full_class
+    w = joined(client, s, s["pid"])
+    e = entry_of(q, w["email"])
+    near = starts_of(q, s)
+    other_full = co_class(run, starts_at=near + timedelta(days=2, minutes=7))
+    paid_seat(run, q, other_full["id"]), paid_seat(run, q, other_full["id"])
+    open_class = new_class(run, seats=3, starts_at=near + timedelta(days=4, minutes=11))
+    page = f"/waitlist/place/{e['public_id']}"
+    assert f"{page}/other-dates" in text_of(client.get(page))
+    listing = text_of(client.get(f"{page}/other-dates"))
+    assert "Full: join its waiting list" in listing and "Seats available: book now" in listing
+    # A full date: the place moves to that class's list with the same card; the old place leaves its list
+    res = post(client, f"{page}/other-dates", f"{page}/other-dates", {"to": other_full["public_id"]})
+    assert res.status_code == 302
+    moved = q("SELECT * FROM waitlist_entries WHERE email = :e AND session_id = :s", e=w["email"], s=other_full["id"])[0]
+    assert moved["status"] == "waiting" and moved["saved_card_last4"] == e["saved_card_last4"]
+    assert moved["card_saved_at"] is not None and moved["phone_e164"] == e["phone_e164"]
+    assert q("SELECT status FROM waitlist_entries WHERE id = :e", e=e["id"])[0]["status"] == "left"
+    assert q("SELECT count(*) AS n FROM waitlist_entry_people WHERE waitlist_entry_id = :e", e=moved["id"])[0]["n"] == 1
+    # A date with seats: the saved card is charged and the seat booked straight away
+    page2 = f"/waitlist/place/{moved['public_id']}"
+    res = post(client, f"{page2}/other-dates", f"{page2}/other-dates", {"to": open_class["public_id"]})
+    assert res.status_code == 302
+    reg = q("SELECT status, session_id, waitlist_entry_id FROM registrations WHERE attendee_email = :e", e=w["email"])[0]
+    assert (reg["status"], reg["session_id"], reg["waitlist_entry_id"]) == ("confirmed", open_class["id"], moved["id"])
+    assert q("SELECT status FROM waitlist_entries WHERE id = :e", e=moved["id"])[0]["status"] == "converted"
+    assert "booked the new date" in text_of(client.get(page2))

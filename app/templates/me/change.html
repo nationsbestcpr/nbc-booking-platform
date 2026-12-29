@@ -10,7 +10,7 @@
   <h2 id="move-title">{% if moves.displaced %}Pick a new class{% else %}Move to another date{% endif %}</h2>
   {% if moves.allowed %}
     <p class="small muted">{% if moves.displaced %}We cancelled your class, so moving is free.{% else %}Free, once per seat, up to {{ moves.cfg.cutoff_hours }} hours before class.{% endif %}
-      These are {{ r.course_name }} classes within {{ moves.cfg.miles }} miles over the next {{ moves.cfg.days }} days, at the same price.</p>
+      These are {{ r.course_name }} classes within {{ moves.cfg.miles }} miles, from now until {{ moves.cfg.days }} days after your class, at the same price.</p>
     {% if moves.classes %}
     <form method="post" action="{{ url_for('me.move', public_id=r.public_id) }}">
       {{ csrf_input() }}

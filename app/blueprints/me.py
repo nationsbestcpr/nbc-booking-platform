@@ -186,6 +186,26 @@ def change(public_id: str):
     return _change_page(seat, user)
 
 
+@bp.get("/my/bookings/<public_id>/class-change")
+@auth.login_required
+def class_change_answer(public_id: str):
+    """The class was moved and this seat hasn't answered: open the Accept page (a fresh link, like the emailed one)."""
+    user = auth.current_user()
+    seat = classes.seat(user.id, user.email, user.email_verified, public_id)
+    if seat is None:
+        abort(404)
+    from .. import class_changes
+    with db.transaction() as conn:
+        row = conn.execute(text("""SELECT class_change_id FROM class_change_seats WHERE registration_id = :r
+                                    AND status = 'waiting' ORDER BY class_change_id DESC LIMIT 1"""),
+                           {"r": seat["id"]}).first()
+        if row is None:
+            flash("There's no new date waiting for an answer on this booking.", "warn")
+            return redirect(url_for("me.home"))
+        link = class_changes.new_link(conn, row[0], seat["id"])
+    return redirect(url_for("account.class_change", token=link.rsplit("/change/", 1)[-1]))
+
+
 @bp.post("/my/bookings/<public_id>/move")
 @auth.login_required
 def move(public_id: str):

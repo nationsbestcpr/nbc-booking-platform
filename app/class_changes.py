@@ -6,7 +6,8 @@ class (sessions.cancel_notified_at), for classes cancelled in the last two days:
   * each paid seat becomes 'displaced' (it stays booked: no automatic credit or refund) and its student is told
     through GHL (nbc-class-cancelled) with a link to their booking page, where moving is free;
   * the class's released instructors are told (nbc-instructor-class-cancelled);
-  * customer service gets a team alert to email the location (class_cancelled_location; handled = emailed).
+  * the location is told by the Ops Hub (its Cancellation Desk), so no team alert is raised here any more (12/29;
+    the class_cancelled_location alert kind stays for old alerts).
 
 Changed: staff replace a class with another one (replace(): POST /api/v1/classes/<old>/replace). Each student gets an
 Accept link (nbc-class-change, /change/<token>): accepting moves them to the new class; until then they stay in the
@@ -46,8 +47,6 @@ def _hash(raw: str) -> bytes:
 
 def notify_cancelled(limit: int = 50) -> int:
     """Tell students and instructors about classes cancelled in the last two days, once each."""
-    from . import alerts
-    from .filters import class_date, class_time
     from .integrations.outbox import enqueue
     done = 0
     with db.transaction() as conn:
@@ -74,17 +73,6 @@ def notify_cancelled(limit: int = 50) -> int:
             for aid in released:
                 enqueue(conn, "ghl", "instructor_class_notice", key=f"ghl-instr-cancelled-{aid}",
                         entity_type="assignment", entity_id=aid, payload={"assignment_id": aid, "kind": "cancelled"})
-            poc = conn.execute(text("""SELECT poc_name, poc_email, poc_phone FROM site_private_details
-                                        WHERE site_id = :s"""), {"s": c["site_id"]}).mappings().first() or {}
-            contact = " · ".join(x for x in (poc.get("poc_name"), poc.get("poc_email"), poc.get("poc_phone")) if x)
-            alerts.raise_alert(
-                conn, "class_cancelled_location", f"class_cancelled_location:{c['id']}",
-                f"Tell {c['site_name']}: {c['course_name']} is cancelled",
-                detail=f"{class_date(c['starts_at'], c['time_zone'])} "
-                       f"{class_time(c['starts_at'], c['ends_at'], c['time_zone'])}. "
-                       f"{len(seats)} student{'s' if len(seats) != 1 else ''} told; they keep their seat until they "
-                       f"pick another date. Location contact: {contact or 'none on file'}.",
-                metro_id=c["metro_id"], session_id=c["id"])
             conn.execute(text("UPDATE sessions SET cancel_notified_at = now() WHERE id = :s"), {"s": c["id"]})
             done += 1
     return done

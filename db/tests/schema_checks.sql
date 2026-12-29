@@ -1336,5 +1336,11 @@ SELECT pg_temp.check(NOT EXISTS (SELECT 1 FROM instructors i JOIN user_accounts 
                                   WHERE NOT i.portal_eligible AND a.status = 'active' AND is_instructor_only_account(a.id)),
   'no instructor who is not active 1099 can sign in');
 
+-- 0029: a Superadmin approves refunds too; the helper instructor minimum is 13 / 10.
+SELECT pg_temp.check(position('grants_all' IN (SELECT prosrc FROM pg_proc WHERE proname = 'trg_refund_approver_group')) > 0,
+  'a Superadmin may approve a refund that needs approval');
+SELECT pg_temp.check((SELECT value FROM app_settings WHERE key = 'co_instructor_min_enrollment')
+                     = '{"BLS": 10, "FA_CPR_AED": 13}'::jsonb, 'helper instructor minimum is 13 / 10');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

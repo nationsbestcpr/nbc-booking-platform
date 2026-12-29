@@ -204,7 +204,9 @@ def booked(user_id: int, email: str, email_verified: bool) -> dict[str, list[dic
                si.name AS site_name, si.address_line1, si.city AS site_city, si.state_code AS site_state,
                si.postal_code, m.name AS city_name,
                (s.starts_at > now() AND ((s.status = 'scheduled' AND r.status IN ('awaiting_payment', 'confirmed'))
-                                         OR r.status = 'displaced')) AS is_upcoming    -- class cancelled: pick a new one
+                                         OR r.status = 'displaced')) AS is_upcoming,   -- class cancelled: pick a new one
+               EXISTS (SELECT 1 FROM class_change_seats cs WHERE cs.registration_id = r.id
+                          AND cs.status = 'waiting') AS change_waiting                -- a new date to accept or not
           FROM registrations r
           JOIN orders o ON o.id = r.order_id
           JOIN sessions s ON s.id = r.session_id

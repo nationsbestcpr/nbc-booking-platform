@@ -28,7 +28,9 @@
       <div class="bc-side">
         {% if r.status == 'awaiting_payment' %}<span class="status wait">Payment due</span>
         {% elif r.status == 'displaced' %}<span class="status bad">Class cancelled: pick a new date</span>
+        {% elif r.change_waiting %}<span class="status wait">New date offered: please answer</span>
         {% else %}<span class="status ok">Booked</span>{% endif %}
+        {% if r.change_waiting and r.status != 'displaced' %}<a class="small" href="{{ url_for('me.class_change_answer', public_id=r.public_id) }}">See the new date</a>{% endif %}
         <a class="small" href="{{ url_for('me.booking', public_id=r.public_id) }}">Details</a>
         {% if r.status in ('confirmed', 'displaced') %}<a class="small" href="{{ url_for('me.change', public_id=r.public_id) }}">{{ 'Pick a new class' if r.status == 'displaced' else 'Change date or get credit' }}</a>{% endif %}
         <a class="small" href="{{ url_for('me.booking_ics', public_id=r.public_id) }}">Add to calendar</a>

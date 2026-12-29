@@ -293,8 +293,8 @@ def test_a_cancelled_class_tells_its_students_instructors_and_the_location_desk(
     assert q("SELECT status FROM registrations WHERE id = :r", r=seat["id"])[0]["status"] == "displaced"
     assert len(jobs(q, "class_cancelled_notice", seat["id"])) == 1
     assert len(jobs(q, "instructor_class_notice", aid)) == 1
-    a = q("SELECT desk, title FROM team_alerts WHERE dedupe_key = :k", k=f"class_cancelled_location:{c['id']}")
-    assert a and a[0]["desk"] == "customer_service" and "is cancelled" in a[0]["title"]
+    # The Ops Hub tells the location now: no "email the location" alert (12/29)
+    assert not q("SELECT 1 FROM team_alerts WHERE dedupe_key = :k", k=f"class_cancelled_location:{c['id']}")
 
 
 def test_the_public_page_of_a_cancelled_class_shows_classes_nearby(client, run, q):

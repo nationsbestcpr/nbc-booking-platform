@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Pick another date{% endblock %}
+{% block content %}
+<div class="wrap">
+  <section class="panel book-result wl-place" aria-labelledby="m-title">
+    <span class="eyebrow">Waiting list</span>
+    <h1 id="m-title" class="title">Pick Another <span class="accent">Date</span></h1>
+    <p>We move you with the details and card you already gave us (card ending {{ e.saved_card_last4 or '…' }}), and take you
+      off your current waiting list. A date with seats is booked straight away and the card is charged; a full date puts you
+      on its waiting list instead, where nothing is charged until a seat opens.</p>
+    {% if error %}<p class="notice warn">{{ error }}</p>{% endif %}
+    {% if options %}
+    <form method="post">
+      {{ csrf_input() }}
+      <fieldset class="field">
+        <legend class="sr-only">New date</legend>
+        <div class="choice-list">
+          {% for c in options %}
+          <label class="tile wide"><input type="radio" name="to" value="{{ c.public_id }}" required {{ 'checked' if loop.first }}>
+            <strong class="num">{{ class_date(c.starts_at, c.time_zone) }} · {{ class_time(c.starts_at, c.ends_at, c.time_zone) }}</strong>
+            <span>{{ c.site_name }} · {{ c.address_line1 }}, {{ c.site_city }}, {{ c.site_state }}</span>
+            <span class="small">{% if c.how == 'book' %}Seats available: book now, <span class="num">{{ c.total_cents|money }}</span> on your saved card{% else %}Full: join its waiting list, nothing charged now{% endif %}</span></label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <button class="pill red" type="submit">Move me to this date <span class="arrow" aria-hidden="true">→</span></button>
+    </form>
+    {% else %}
+    <div class="empty">No other date in this city can take you right now. You can stay on your current list, or email
+      <a href="mailto:info@nationsbestcpr.com">info@nationsbestcpr.com</a> and we'll find you a date.</div>
+    {% endif %}
+    <p class="small"><a href="{{ url_for('waiting.place_page', public_id=e.public_id) }}">← Back to my place on the list</a></p>
+  </section>
+</div>
+{% endblock %}

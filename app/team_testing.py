@@ -328,6 +328,23 @@ def _changes(user_id: int, key: str, first: str, hashed: str, cancelled: dict | 
     uid, email = _account(key, "changes", first, "Changes", hashed)
     Tester = _filler_for(first, "Changes", email)
     made: list[str] = []
+    waiting = _has(email, """SELECT 1 FROM registrations r JOIN class_change_seats cs ON cs.registration_id = r.id
+                                JOIN class_changes cc ON cc.id = cs.class_change_id
+                               WHERE r.attendee_email = :e AND cc.note = :n AND cs.status = 'waiting'""", n=CHANGE_NOTE)
+    if change and not waiting and change[0]["course_family_id"] in _held(email):
+        # Used up: they accepted (or kept) the earlier test change, so that seat holds the course. Turn it into credit
+        # (on the test site, for this made-up address) so a new changed class can be booked.
+        from . import selfservice
+        for r in db.fetch_all("""
+                SELECT DISTINCT r.id FROM registrations r JOIN class_change_seats cs ON cs.registration_id = r.id
+                  JOIN class_changes cc ON cc.id = cs.class_change_id JOIN sessions s ON s.id = r.session_id
+                 WHERE r.attendee_email = :e AND cc.note = :n AND cs.status <> 'waiting'
+                   AND r.status = 'confirmed' AND s.course_family_id = :f""",
+                              e=email, n=CHANGE_NOTE, f=change[0]["course_family_id"]):
+            try:
+                selfservice.to_credit(r["id"], staff=True, note="Testing account: making room for a new changed class")
+            except selfservice.SelfServiceError:
+                pass
     if change and not _has(email, """SELECT 1 FROM registrations r JOIN class_change_seats cs ON cs.registration_id = r.id
                                      JOIN class_changes cc ON cc.id = cs.class_change_id
                                     WHERE r.attendee_email = :e AND cc.note = :n AND cs.status = 'waiting'""",

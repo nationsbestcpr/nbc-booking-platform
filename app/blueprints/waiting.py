@@ -100,6 +100,31 @@ def place_card(public_id: str):
         return redirect(url_for("waiting.place_page", public_id=public_id))
 
 
+@bp.route("/place/<public_id>/other-dates", methods=["GET", "POST"])
+def place_move(public_id: str):
+    """Move this place to another date without typing details or a card again (12/29)."""
+    e = _place_or_404(public_id)
+    error = None
+    if request.method == "POST":
+        try:
+            done = waitlist.move(str(e["public_id"]), request.form.get("to", ""))
+            if done["how"] == "wait":
+                flash("Done: you're on the waiting list for the new date, with the same card. "
+                      "You've left the old list.", "ok")
+                return redirect(url_for("waiting.place_page", public_id=done["public_id"]))
+            flash("Done: we charged your saved card and booked the new date. Your confirmation is on its way."
+                  if done["booked"] else "We couldn't book that date with your saved card. Your place on the "
+                  "original list is kept.", "ok" if done["booked"] else "error")
+            return redirect(url_for("waiting.place_page", public_id=public_id))
+        except waitlist.WaitlistError as exc:
+            error = str(exc)
+    try:
+        options = waitlist.move_options(str(e["public_id"]))
+    except waitlist.WaitlistError as exc:
+        options, error = [], error or str(exc)
+    return render_template("public/waitlist_move.html", e=e, options=options, error=error)
+
+
 @bp.post("/place/<public_id>/leave")
 def place_leave(public_id: str):
     e = _place_or_404(public_id)

@@ -137,7 +137,8 @@ def _targets(conn: Connection, r: dict, *, only: int | None = None) -> list[dict
            AND m.booking_system = 'engine' AND m.is_active
            AND (s.sales_close_at IS NULL OR s.sales_close_at > now())
            AND s.starts_at >= now() + make_interval(hours => :cut)
-           AND s.starts_at < now() + make_interval(days => :days)
+           -- up to :days days after the booked class (12/29: a class weeks away also gets later dates), at least :days from now
+           AND s.starts_at < greatest(now(), CAST(:from_at AS timestamptz)) + make_interval(days => :days)
            AND sp.price_cents = :price
            AND a.seats_left > 0
            AND NOT EXISTS (SELECT 1 FROM waitlist_entries w WHERE w.session_id = s.id AND w.status = 'waiting')
@@ -146,7 +147,7 @@ def _targets(conn: Connection, r: dict, *, only: int | None = None) -> list[dict
          ORDER BY s.starts_at, si.name
          LIMIT 30
     """), {"p": r["product_id"], "fam": r["course_family_id"], "from_s": r["session_id"], "cut": cfg["cutoff_hours"],
-           "days": cfg["days"], "price": r["unit_price_cents"], "lat": r["latitude"], "lng": r["longitude"],
+           "days": cfg["days"], "from_at": r["starts_at"], "price": r["unit_price_cents"], "lat": r["latitude"], "lng": r["longitude"],
            "miles": cfg["miles"], "metro": r["metro_id"], "only": only}).mappings()]
 
 

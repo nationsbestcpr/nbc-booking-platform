@@ -3456,13 +3456,16 @@ CREATE TABLE alert_routes (
 COMMENT ON TABLE alert_routes IS '[OWNED] Who gets each kind of team alert, and whether it is urgent (Teams) or emailed (0026).';
 
 
--- While Refund approvers has members, only they approve a refund that needs approval.
+-- While Refund approvers has members, only they (and a Superadmin, 0029) approve a refund that needs approval.
 CREATE FUNCTION trg_refund_approver_group() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.approved_by_user_id IS NOT NULL
      AND EXISTS (SELECT 1 FROM staff_group_members WHERE group_code = 'refund_approvers')
      AND NOT EXISTS (SELECT 1 FROM staff_group_members
-                      WHERE group_code = 'refund_approvers' AND user_account_id = NEW.approved_by_user_id) THEN
+                      WHERE group_code = 'refund_approvers' AND user_account_id = NEW.approved_by_user_id)
+     AND NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles ro ON ro.code = ur.role_code
+                      WHERE ur.user_account_id = NEW.approved_by_user_id AND ur.revoked_at IS NULL
+                        AND ro.grants_all) THEN
     RAISE EXCEPTION 'user % is not a refund approver', NEW.approved_by_user_id
       USING ERRCODE = 'insufficient_privilege', HINT = 'nbc_refund_approver';
   END IF;

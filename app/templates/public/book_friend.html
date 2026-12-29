@@ -11,7 +11,7 @@
         <li><span><strong class="num">{{ class_date(s.starts_at, s.time_zone) }}</strong><br><span class="num">{{ class_time(s.starts_at, s.ends_at, s.time_zone) }}</span></span></li>
         <li><span><strong>{{ s.site_name }}</strong><br>{{ s.address_line1 }}{% if s.address_line2 %}, {{ s.address_line2 }}{% endif %}<br>{{ s.site_city }}, {{ s.site_state }} {{ s.postal_code }}</span></li>
       </ul>
-      <p class="num" style="color:#d9d9ee">{% if s.on_sale and s.seats_left > 0 %}{{ s.seats_left }} seat{{ 's' if s.seats_left != 1 }} left{% else %}This class is full.{% endif %}</p>
+      <p class="num" style="color:#d9d9ee">{% if s.on_sale and s.seats_left > 0 %}Seats available{% else %}This class is full.{% endif %}</p>
     </aside>
     <div class="auth-form">
       {% if not open %}

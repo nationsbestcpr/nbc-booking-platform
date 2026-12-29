@@ -3,7 +3,7 @@
 {% block content %}
 {% set live = e.status in ('card_pending', 'waiting', 'offered', 'offer_expired', 'card_declined') %}
 {% set needs_card = e.status in ('card_pending', 'card_declined') %}
-{% set other_dates = url_for('public.home') ~ '#classes' %}
+{% set other_dates = url_for('waiting.place_move', public_id=e.public_id) if e.status in ('waiting', 'card_declined') and e.card_saved_at else url_for('public.home') ~ '#classes' %}
 <div class="wrap">
   <section class="panel book-result wl-place" aria-labelledby="w-title">
     <span class="eyebrow">Waiting list</span>
@@ -68,7 +68,7 @@
       {% endif %}
     </div>
     {% if live %}
-    <p class="small muted">Prefer a date that's open now? Book it, then leave this list.</p>
+    <p class="small muted">Another date works too? Pick it and we move you, with the same details and card: booked straight away if it has seats, or onto its waiting list.</p>
     <div class="wl-small-actions">
       {% if e.status == 'waiting' %}
       <form method="post" action="{{ url_for('waiting.place_card', public_id=e.public_id) }}">{{ csrf_input() }}

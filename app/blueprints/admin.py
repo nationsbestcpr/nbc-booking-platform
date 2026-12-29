@@ -161,7 +161,9 @@ def home():
         SELECT (SELECT value FROM app_settings WHERE key = 'enrollware_retired') AS retired,
                (SELECT count(*) FROM metros WHERE is_active AND booking_system <> 'engine') AS on_enrollware
     """) if user.has_permission("system.cutover") else None
+    from .. import oauth
     return render_template("admin/home.html", by_role=by_role, stats=stats, recent=recent, fallback=fallback,
+                           sign_in_ways=[p["name"] for p in oauth.available()],
                            waiting_instructors=waiting_instructors, cutover=cutover, tabs=areas.tabs_for(user))
 
 

@@ -1046,7 +1046,7 @@ INSERT INTO app_settings (key, value, description) VALUES
    'Alerts: an instructor dropping a class outside these hours (class''s time zone; 1 = Monday) goes to Class processing.'),
   ('co_instructor_cutoff_hours', '36',
    'Helper instructors: hours before class when a helper slot is released if enrollment is below the course''s minimum.'),
-  ('co_instructor_min_enrollment', '{"BLS": 9, "FA_CPR_AED": 12}',
+  ('co_instructor_min_enrollment', '{"BLS": 10, "FA_CPR_AED": 13}',
    'Helper instructors: students needed (by course code) to keep a helper instructor at the cutoff.'),
   ('co_instructor_no_add_hours', '24',
    'Helper instructors: no helper instructor is added inside this many hours of class.'),
@@ -1122,13 +1122,16 @@ ALTER TABLE team_alerts DROP CONSTRAINT IF EXISTS team_alerts_desk_check;
 ALTER TABLE team_alerts ADD CONSTRAINT team_alerts_desk_check CHECK (desk IN (
   'vendor_relations', 'customer_service', 'va_manager', 'class_processing'));
 
--- While Refund approvers has members, only they approve a refund that needs approval.
+-- While Refund approvers has members, only they (and a Superadmin, 0029) approve a refund that needs approval.
 CREATE OR REPLACE FUNCTION trg_refund_approver_group() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.approved_by_user_id IS NOT NULL
      AND EXISTS (SELECT 1 FROM staff_group_members WHERE group_code = 'refund_approvers')
      AND NOT EXISTS (SELECT 1 FROM staff_group_members
-                      WHERE group_code = 'refund_approvers' AND user_account_id = NEW.approved_by_user_id) THEN
+                      WHERE group_code = 'refund_approvers' AND user_account_id = NEW.approved_by_user_id)
+     AND NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles ro ON ro.code = ur.role_code
+                      WHERE ur.user_account_id = NEW.approved_by_user_id AND ur.revoked_at IS NULL
+                        AND ro.grants_all) THEN
     RAISE EXCEPTION 'user % is not a refund approver', NEW.approved_by_user_id
       USING ERRCODE = 'insufficient_privilege', HINT = 'nbc_refund_approver';
   END IF;

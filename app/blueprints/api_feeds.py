@@ -56,7 +56,11 @@ def feed_classes():
                (SELECT json_agg(json_build_object(
                          'name', coalesce(ai.full_name, ai.first_name || ' ' || ai.last_name),
                          'role', CASE a.role WHEN 'co' THEN 'helper' ELSE a.role END,
-                         'confirmed_at', a.confirmed_at) ORDER BY a.role DESC)
+                         'confirmed_at', a.confirmed_at,
+                         -- an open "I can't teach it" from the portal (the reason), for the hub's Confirmations desk
+                         'cant_teach', (SELECT coalesce(nullif(ir.reason, ''), 'no reason given') FROM instructor_requests ir
+                                         WHERE ir.assignment_id = a.id AND ir.kind = 'cant_teach' AND ir.status = 'open'
+                                         ORDER BY ir.id DESC LIMIT 1)) ORDER BY a.role DESC)
                   FROM assignments a JOIN instructors ai ON ai.id = a.instructor_id
                  WHERE a.session_id = s.id AND a.status IN ('assigned', 'completed')) AS instructors,
                (SELECT json_agg(json_build_object(

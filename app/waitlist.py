@@ -354,6 +354,114 @@ def leave(public_id: str) -> None:
     offer_free_seats(e["session_id"])
 
 
+
+# --- Moving a place to another date (12/29, Bre: "works like a transfer") ------------------------------------
+
+MOVABLE = ("waiting", "card_declined")
+
+
+def _movable_entry(conn: Connection, public_id: str, *, lock: bool = False) -> dict:
+    e = conn.execute(text("""
+        SELECT w.*, s.course_family_id, s.metro_id, s.public_id AS session_public_id
+          FROM waitlist_entries w JOIN sessions s ON s.id = w.session_id
+         WHERE w.public_id = CAST(:p AS uuid)""" + (" FOR NO KEY UPDATE OF w" if lock else "")),
+                     {"p": public_id}).mappings().first()
+    if e is None or e["status"] not in MOVABLE:
+        raise WaitlistError("This place can't be moved: it isn't waiting on the list any more.")
+    if not e["card_saved_at"]:
+        raise WaitlistError("Save a card first, then you can move to another date.")
+    return dict(e)
+
+
+def move_options(public_id: str) -> list[dict]:
+    """Other classes of the same course in the same city the place could move to (the 15 nearest the original date,
+    in date order), each with how:
+    'book' (seats are free: the saved card is charged and the seats booked now) or 'wait' (full: the place moves to
+    that class's waiting list)."""
+    with db.engine().connect() as conn:
+        e = _movable_entry(conn, public_id)
+        cfg = _settings(conn)
+        now = _now(conn)
+        rows = conn.execute(text("""
+            SELECT s.id, s.public_id, s.starts_at, s.ends_at, s.time_zone, s.location_type, s.waitlist_limit,
+                   si.name AS site_name, si.address_line1, si.city AS site_city, si.state_code AS site_state,
+                   sp.price_cents, session_seats_available(s.id) AS free,
+                   (SELECT coalesce(sum(w.party_size), 0) FROM waitlist_entries w WHERE w.session_id = s.id
+                       AND w.status IN ('card_pending', 'waiting', 'offered')) AS waiting
+              FROM sessions s JOIN sites si ON si.id = s.site_id JOIN metros m ON m.id = s.metro_id
+              JOIN session_products sp ON sp.session_id = s.id AND sp.product_id = :p AND sp.is_offered
+             WHERE s.course_family_id = :fam AND s.metro_id = :metro AND s.id <> :from_s
+               AND s.status = 'scheduled' AND s.is_published AND m.booking_system = 'engine'
+               AND (s.sales_close_at IS NULL OR s.sales_close_at > now())
+               AND s.starts_at > now()
+             ORDER BY abs(extract(epoch FROM s.starts_at - (SELECT starts_at FROM sessions WHERE id = :from_s)))
+             LIMIT 40                                                   -- the dates nearest the one they wanted
+        """), {"p": e["preferred_product_id"], "fam": e["course_family_id"], "metro": e["metro_id"],
+               "from_s": e["session_id"]}).mappings().all()
+    out = []
+    for r in rows:
+        if now >= cutoff(r["starts_at"], r["time_zone"], r["location_type"], cfg):
+            continue
+        if r["free"] >= e["party_size"]:
+            how = "book"
+        elif r["waitlist_limit"] - r["waiting"] >= e["party_size"]:
+            how = "wait"
+        else:
+            continue
+        out.append({**dict(r), "how": how, "total_cents": r["price_cents"] * e["party_size"]})
+    return sorted(out[:15], key=lambda o: o["starts_at"])
+
+
+def move(public_id: str, to_public_id: str) -> dict:
+    """Move the place to another class without the student typing anything again. Free seats there: the saved card
+    is charged and the seats booked now ({how: 'book', booked}). Full: the place joins that class's waiting list
+    ({how: 'wait', public_id} of the new place). Either way the original place leaves its list."""
+    option = next((o for o in move_options(public_id) if str(o["public_id"]) == to_public_id), None)
+    if option is None:
+        raise WaitlistError("That class can't be picked any more. Choose another date.")
+    try:
+        with db.transaction() as conn:
+            e = _movable_entry(conn, public_id, lock=True)
+            if option["how"] == "book":
+                s = {"id": option["id"], "starts_at": option["starts_at"], "time_zone": option["time_zone"],
+                     "location_type": option["location_type"]}
+                conn.execute(text("SELECT 1 FROM sessions WHERE id = :s FOR NO KEY UPDATE"), {"s": s["id"]})
+                if conn.execute(text("SELECT session_seats_available(:s)"), {"s": s["id"]}).scalar() < e["party_size"]:
+                    raise WaitlistError("Those seats were just taken. Choose another date.")
+                offer_id = _make_offer(conn, s, e, _settings(conn), _now(conn), trigger="second_session", auto=True)
+            else:
+                new = conn.execute(text("""
+                    INSERT INTO waitlist_entries (session_id, preferred_product_id, first_name, last_name, email,
+                                                  phone_e164, party_size, terms_version_id, status, buyer_user_id,
+                                                  sms_consent_id, stripe_customer_id, saved_payment_method_id,
+                                                  saved_card_brand, saved_card_last4, card_saved_at, card_livemode)
+                    SELECT :s, preferred_product_id, first_name, last_name, email, phone_e164, party_size,
+                           terms_version_id, 'waiting', buyer_user_id, sms_consent_id, stripe_customer_id,
+                           saved_payment_method_id, saved_card_brand, saved_card_last4, card_saved_at, card_livemode
+                      FROM waitlist_entries WHERE id = :e
+                    RETURNING id, public_id"""), {"s": option["id"], "e": e["id"]}).mappings().one()
+                conn.execute(text("""
+                    INSERT INTO waitlist_entry_people (waitlist_entry_id, position, first_name, last_name, email,
+                                                       phone_e164)
+                    SELECT :n, position, first_name, last_name, email, phone_e164 FROM waitlist_entry_people
+                     WHERE waitlist_entry_id = :e"""), {"n": new["id"], "e": e["id"]})
+                conn.execute(text("UPDATE waitlist_entries SET status = 'left', status_changed_at = now() WHERE id = :e"),
+                             {"e": e["id"]})
+    except DBAPIError as exc:
+        if isinstance(exc, IntegrityError) and "waitlist_entries_one_live" in str(exc.orig):
+            raise WaitlistError("You're already on that class's waiting list.") from exc
+        if "same course within" in str(exc.orig):
+            raise WaitlistError(same_course_message(str(exc.orig))) from exc
+        if "waitlist" in str(exc.orig) and "is full" in str(exc.orig):
+            raise WaitlistError("That class's waiting list just filled up. Choose another date.") from exc
+        raise
+    if option["how"] == "book":
+        booked = _auto_enroll(offer_id)
+        offer_free_seats(e["session_id"])
+        return {"how": "book", "booked": bool(booked), "entry_public_id": public_id}
+    offer_free_seats(e["session_id"])
+    return {"how": "wait", "public_id": str(new["public_id"])}
+
 # --- Offers --------------------------------------------------------------------------------
 
 def _open_sessions(conn: Connection, session_id: int | None) -> list[dict]:
