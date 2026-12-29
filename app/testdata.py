@@ -62,7 +62,8 @@ KINDS = {k.key: k for k in (
     Kind("open-later", "Open, a later date to move to",
          "Pick this class when moving a seat, or when moving everyone from the cancelled class."),
     Kind("today", "Running today",
-         "Attendance: check in, mark Complete or No show, finish the class, download the Red Cross list."),
+         "The demo instructor's class today: sign in as them (or View as) and open it for the class-day "
+         "checklist: signatures, Verify roster, class over, grades, notes, review, Finalize the Class."),
     Kind("cancelled", "Cancelled, students still to move",
          "Move everyone to another date in one go (the open later class has room)."),
 )}
@@ -300,6 +301,12 @@ class _Maker:
     def _assign_me(self, session_id: int) -> None:
         inst = self.conn.execute(text("SELECT id FROM instructors WHERE user_account_id = :u"),
                                  {"u": self.user_id}).scalar()
+        if not inst:
+            # 12/29: a Superadmin loaded the set: the demo instructor teaches it, so the class-day checklist and
+            # Finalize the Class can be shown by signing in as (or viewing as) them.
+            from .demo import _lead_instructor
+            lead = _lead_instructor()
+            inst = lead["id"] if lead else None
         if not inst:
             return
         try:
