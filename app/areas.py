@@ -67,6 +67,9 @@ AREAS: dict[str, tuple[str, str, list[tuple[str, list[Item]]]]] = {
             ("admin.alert_settings_page", "Alert settings", ("alerts.settings",)),
             ("admin.reports_page", "Reports", ("reports.view",)),
         ]),
+        ("Payments", [
+            ("admin.promo_codes_page", "Promo codes", ("promo_code.manage",)),     # 0040: SC-, BC-, DC-
+        ]),
         _RECRUITING,
         ("Schedule and instructors", [                                 # read from Airtable
             ("admin.classes", "Classes", (SUPERADMIN,)),

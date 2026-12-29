@@ -36,7 +36,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from . import audit, auth, db
 
 CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"         # no 0/O, 1/I: read out over the phone
-CODE_RE = re.compile(r"^NBC-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$")
+CODE_RE = re.compile(r"^(NBC|SC)-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$")   # SC- since 0040; NBC- before
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 NO_SELF_SERVICE_COURSES = ("IT",)                          # instructor training: customer service only
 
@@ -278,17 +278,24 @@ def credit_options(registration_id: int, *, staff: bool = False) -> dict:
             "valid_days": r["cfg"]["credit_days"]}
 
 
-def new_code() -> str:
+def new_code(prefix: str = "SC") -> str:
+    """A new code: SC- student credit, BC- business seats (0040). Older codes start NBC-."""
     pick = lambda: "".join(secrets.choice(CODE_LETTERS) for _ in range(4))  # noqa: E731
-    return f"NBC-{pick()}-{pick()}"
+    return f"{prefix}-{pick()}-{pick()}"
 
 
 def clean_code(raw: str | None) -> str:
-    """'nbc 7k2m-q9xp' -> 'NBC-7K2M-Q9XP' (spaces and dashes forgiven)."""
+    """'sc 7k2m-q9xp' -> 'SC-7K2M-Q9XP', 'nbc7k2mq9xp' -> 'NBC-7K2M-Q9XP', 'dc-redcross10' -> 'DC-REDCROSS10'
+    (spaces and dashes forgiven)."""
     s = re.sub(r"[^A-Za-z0-9]", "", raw or "").upper()
-    if s.startswith("NBC"):
-        s = s[3:]
-    return f"NBC-{s[:4]}-{s[4:8]}" if len(s) == 8 else (raw or "").strip().upper()
+    if s.startswith("DC") and len(s) > 2:
+        return f"DC-{s[2:]}"
+    for prefix in ("NBC", "SC", "BC"):
+        if s.startswith(prefix) and len(s) == len(prefix) + 8:
+            return f"{prefix}-{s[len(prefix):len(prefix) + 4]}-{s[len(prefix) + 4:]}"
+    if len(s) == 8:
+        return f"NBC-{s[:4]}-{s[4:8]}"
+    return (raw or "").strip().upper()
 
 
 def to_credit(registration_id: int, *, gift_email: str = "", staff: bool = False, note: str = "") -> dict:
@@ -405,7 +412,7 @@ def credit_for_checkout(raw_code: str, total_cents: int, *, livemode: bool) -> d
     """{credit_id, code, apply_cents, balance_cents} for a code typed at checkout, or SelfServiceError."""
     code = clean_code(raw_code)
     if not CODE_RE.match(code):
-        raise SelfServiceError("That credit code doesn't look right. It looks like NBC-XXXX-XXXX.")
+        raise SelfServiceError("That promo code doesn't look right. Check it and try again.")
     c = db.fetch_one("""SELECT id, code, status, balance_cents, livemode, expires_at > now() AS live
                           FROM credit_codes WHERE code = :c""", c=code)
     if c is None or c["status"] == "void":

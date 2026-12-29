@@ -1615,3 +1615,26 @@ DO $$ BEGIN
     ALTER TABLE orders ADD CONSTRAINT orders_business_named CHECK (booking_type <> 'business' OR business_name IS NOT NULL);
   END IF;
 END $$;
+
+-- 0040: SC- and BC- code prefixes, and a lapsed order gives a discount code's use back.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'credit_codes_code_check'
+                    AND pg_get_constraintdef(oid) LIKE '%(NBC|SC)%') THEN
+    ALTER TABLE credit_codes DROP CONSTRAINT IF EXISTS credit_codes_code_check;
+    ALTER TABLE credit_codes ADD CONSTRAINT credit_codes_code_check
+      CHECK (code ~ '^(NBC|SC)-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'corporate_codes_code_check'
+                    AND pg_get_constraintdef(oid) LIKE '%(NBC|BC)%') THEN
+    ALTER TABLE corporate_codes DROP CONSTRAINT IF EXISTS corporate_codes_code_check;
+    ALTER TABLE corporate_codes ADD CONSTRAINT corporate_codes_code_check
+      CHECK (code ~ '^(NBC|BC)-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$');
+  END IF;
+  IF to_regclass('discount_code_uses') IS NOT NULL
+     AND to_regprocedure('trg_order_releases_discount()') IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'orders_release_discount') THEN
+    CREATE TRIGGER orders_release_discount AFTER UPDATE OF status ON orders
+      FOR EACH ROW WHEN (NEW.status IN ('expired', 'cancelled') AND OLD.status IN ('open', 'awaiting_payment'))
+      EXECUTE FUNCTION trg_order_releases_discount();
+  END IF;
+END $$;

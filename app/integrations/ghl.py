@@ -184,6 +184,7 @@ FIELD_KEYS = {
     "booked_by_email": "opportunity.booked_by_email",
     "booking_type": "opportunity.booking_type",
     "addons": "opportunity.addons",
+    "online_learning": "opportunity.online_learning",      # 0039: the course's online learning link (Airtable)
 }
 # Contact custom fields (the invitation email reads them).
 CONTACT_FIELD_KEYS = {
@@ -289,6 +290,7 @@ FIELD_NAMES = {
     "hours": "Hours", "reg_type": "Reg Type", "class_price": "Class Price",
     "order_total": "Order Total", "delivery": "Delivery", "reg_date": "Reg Date", "booked_by": "Booked By",
     "booked_by_email": "Booked By Email", "booking_type": "Booking Type", "addons": "Addons",
+    "online_learning": "Online Learning",
     "contact_invite_link": "NBC Invite Link", "contact_booked_by": "NBC Booked By",
     "contact_payment_link": "NBC Payment Link", "contact_payment_amount": "NBC Payment Amount",
     "contact_offer_link": "NBC Offer Link", "contact_offer_expires": "NBC Offer Expires",
@@ -441,10 +443,17 @@ def _custom_fields(reg: dict, reg_type: str | None) -> list[dict]:
         "booked_by_email": reg["buyer_email"],
         "booking_type": booking_type(reg),
         "addons": ", ".join(a["name"] for a in reg.get("addons") or []) or None,
+        "online_learning": _online_link(reg),
         **{a["ghl_field_key"]: a["answer"] for a in reg.get("answers") or [] if a["ghl_field_key"]},
     }
     return [{"id": fid, "field_value": values[k]} for k, fid in (ids or {}).items()
             if fid and values.get(k) is not None]
+
+
+def _online_link(reg: dict) -> str | None:
+    from .. import online_learning
+    return online_learning.for_booking(reg.get("product_name") or "", reg.get("short_name"),
+                                       reg.get("delivery_mode") or "")
 
 
 def booking_type(reg: dict) -> str:

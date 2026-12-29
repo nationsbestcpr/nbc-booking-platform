@@ -1,6 +1,6 @@
 """Virtual classes (migration 0033, build checklist item 7, Bre's 12/29 email).
 
-A virtual class is held on Zoom. In the engine it sits on the built-in "Online (Zoom)" location, so instructor
+A virtual class is held on Zoom. In the engine it sits on the built-in "Virtual (Zoom)" location, so instructor
 assignment, pay, close-out, rosters and certificates work as for any class; students never see an address.
 
   Courses   one session sells up to three courses from the same seats: Adult & Pediatric, Adult, First Aid Only.

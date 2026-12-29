@@ -738,6 +738,76 @@ def corporate_void(code: str):
         return refuse(404, str(exc))
 
 
+@bp.get("/promo-codes")
+@needs("promo_code.manage")
+def promo_list():
+    """Every promo code, newest first (0040): `kind` (SC, BC or DC), `q` (code, name, email or company)."""
+    from .. import promo_codes
+    return ok(promo_codes.listing(request.args.get("q", ""), request.args.get("kind", "")))
+
+
+@bp.post("/promo-codes")
+@needs("promo_code.manage")
+def promo_create():
+    """A DC- discount code: {"name" (after DC-), "percent_off" or "amount_off_cents", "expires_on" (YYYY-MM-DD,
+    required), "max_uses", "courses" (course codes; empty = any), "reason", "red_cross_match", "proof" (required for a
+    Red Cross match)}. BC- codes are made with POST /corporate-codes and SC- with POST /bookings/<id>/credit."""
+    from .. import promo_codes
+    b = body()
+    try:
+        made = promo_codes.create_discount(
+            name=str(b.get("name", "")), percent_off=b.get("percent_off"), amount_off_cents=b.get("amount_off_cents"),
+            expires_on=_date_arg(b.get("expires_on")), max_uses=b.get("max_uses"), courses=b.get("courses") or [],
+            reason=str(b.get("reason", "")), red_cross_match=bool(b.get("red_cross_match")),
+            proof=str(b.get("proof", "") or ""))
+    except promo_codes.PromoError as exc:
+        return refuse(400, str(exc))
+    return ok(made, 201)
+
+
+@bp.get("/promo-codes/<code>")
+@needs("promo_code.manage")
+def promo_detail(code: str):
+    """One code of any kind, with its change history."""
+    from .. import promo_codes
+    found = promo_codes.detail(code)
+    return ok(found) if found else refuse(404, "No such code.")
+
+
+@bp.post("/promo-codes/<code>/end-date")
+@needs("promo_code.manage")
+def promo_end_date(code: str):
+    """{"expires_on": "YYYY-MM-DD"}: extend (or shorten, not into the past) any code."""
+    from .. import promo_codes
+    try:
+        return ok(promo_codes.extend(code, _date_arg(body().get("expires_on"))))
+    except promo_codes.PromoError as exc:
+        return refuse(400, str(exc))
+
+
+@bp.post("/promo-codes/<code>/stop")
+@needs("promo_code.manage")
+def promo_stop(code: str):
+    """{"why"}: stop any code. What it already paid for stays."""
+    from .. import promo_codes
+    try:
+        return ok(promo_codes.stop(code, str(body().get("why", ""))))
+    except promo_codes.PromoError as exc:
+        return refuse(400, str(exc))
+
+
+@bp.post("/promo-codes/<code>/seats")
+@needs("promo_code.manage")
+def promo_seats(code: str):
+    """{"add": n, "payment_ref": "..."}: paid seats on a BC- code (the payment is required)."""
+    from .. import promo_codes
+    b = body()
+    try:
+        return ok(promo_codes.add_business_seats(code, b.get("add"), str(b.get("payment_ref", ""))))
+    except promo_codes.PromoError as exc:
+        return refuse(400, str(exc))
+
+
 @bp.post("/students/password-reset")
 @needs("student.edit")
 def student_password_reset():

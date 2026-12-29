@@ -121,3 +121,16 @@ def test_enrollware_questions_come_over_once(app, client, sign_in, q):
     with app.app_context(), db.transaction() as conn:      # leave the shared test database as it was
         conn.execute(text("DELETE FROM booking_questions WHERE label = ANY(:l)"),
                      {"l": [x[0] for x in enrollware_questions.QUESTIONS]})
+
+
+def test_the_online_learning_link_fits_the_course(monkeypatch):
+    from app import online_learning
+    monkeypatch.setattr(online_learning, "_cache", {"at": 1e18, "links": [
+        {"name": "Blended Learning Adult and Pediatric First Aid/CPR/AED Online Session r.25", "url": "https://rc/ap"},
+        {"name": "Blended Learning Adult First Aid/CPR/AED Online Session r.25", "url": "https://rc/adult"},
+        {"name": "Blended Learning Basic Life Support Online Session r.25", "url": "https://rc/bls"}]})
+    monkeypatch.setattr(online_learning.time, "monotonic", lambda: 1e18)
+    assert online_learning.for_booking("Adult & Pediatric First Aid/CPR/AED", "A&P", "blended") == "https://rc/ap"
+    assert online_learning.for_booking("Adult First Aid/CPR/AED", "Adult", "blended") == "https://rc/adult"
+    assert online_learning.for_booking("Basic Life Support (BLS)", "BLS", "virtual") == "https://rc/bls"
+    assert online_learning.for_booking("Adult First Aid/CPR/AED", "Adult", "classroom") == online_learning.NOT_NEEDED

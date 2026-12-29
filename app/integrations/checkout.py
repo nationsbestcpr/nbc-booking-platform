@@ -262,16 +262,20 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
         + sum(order_addons_[aid]["price_cents"] for aid in booking_addon_ids or [])
     credit = None
     if (credit_code or "").strip():
-        from .. import corporate, selfservice
+        from .. import corporate, promo_codes, selfservice
         try:
-            if corporate.is_corporate(credit_code):
+            if selfservice.clean_code(credit_code).startswith("DC-"):
+                # A discount code (0040): percent or dollars off the whole order.
+                credit = promo_codes.discount_for_checkout(credit_code, subtotal_cents=subtotal,
+                                                           course_family_id=s["course_family_id"], livemode=livemode)
+            elif corporate.is_corporate(credit_code):
                 # A company code (0027): whole seats of an allowed course, never the friend's seat or add-ons.
                 credit = corporate.for_checkout(credit_code, course_family_id=s["course_family_id"],
                                                 seats=sum(1 for a in attendees if not a.is_friend),
                                                 price_cents=price, livemode=livemode)
             else:
                 credit = selfservice.credit_for_checkout(credit_code, subtotal, livemode=livemode)
-        except (selfservice.SelfServiceError, corporate.CorporateError) as exc:
+        except (selfservice.SelfServiceError, corporate.CorporateError, promo_codes.PromoError) as exc:
             raise BookingError(str(exc)) from exc
     try:
         with db.transaction() as conn:
@@ -340,6 +344,13 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
                 conn.execute(text("""UPDATE orders SET discount_cents = :a, total_cents = subtotal_cents - :a,
                                             promotion_code = :code WHERE id = :o"""),
                              {"a": credit["apply_cents"], "o": order["id"], "code": credit["code"]})
+            elif credit and credit.get("kind") == "discount" and credit["apply_cents"] > 0:
+                conn.execute(text("""INSERT INTO discount_code_uses (discount_code_id, order_id, amount_cents)
+                                      VALUES (:c, :o, :a)"""),
+                             {"c": credit["discount_id"], "o": order["id"], "a": credit["apply_cents"]})
+                conn.execute(text("""UPDATE orders SET discount_cents = :a, total_cents = subtotal_cents - :a,
+                                            promotion_code = :code WHERE id = :o"""),
+                             {"a": credit["apply_cents"], "o": order["id"], "code": credit["code"]})
             elif credit and credit["apply_cents"] > 0:
                 conn.execute(text("""INSERT INTO credit_redemptions (credit_code_id, order_id, amount_cents)
                                       VALUES (:c, :o, :a)"""),
@@ -349,6 +360,8 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
     except DBAPIError as exc:
         if "credit code" in str(exc.orig):
             raise BookingError("That credit code was just used or has run out. Check it and try again.") from exc
+        if "discount code" in str(exc.orig):
+            raise BookingError("That promo code was just used up or has ended. Check it and try again.") from exc
         if "corporate code" in str(exc.orig):
             raise BookingError("That company code just ran out of seats or doesn't cover this course.") from exc
         if "same course within" in str(exc.orig):
@@ -392,8 +405,9 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
             success_url=f"{base_url}/book/done?order={order['public_id']}",
             cancel_url=f"{base_url}/book/cancelled?order={order['public_id']}", save_card=replacing,
             credit_cents=credit_cents,
-            credit_label=(f"Company code {credit['code']}" if credit.get("kind") == "corporate"
-                          else f"Credit {credit['code']}") if credit else "")
+            credit_label=({"corporate": f"Company code {credit['code']}",
+                           "discount": f"Promo code {credit['code']}"}.get(credit.get("kind") or "",
+                                                                         f"Credit {credit['code']}")) if credit else "")
     except IntegrationError as exc:
         with db.transaction() as conn:
             _release(conn, order["id"], hold["id"], "checkout_error", "cancelled")

@@ -1412,5 +1412,16 @@ SELECT pg_temp.check(online_sales_close(timestamptz '2030-01-10 15:00Z', 'Americ
 SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'orders' AND column_name = 'booking_type'),
   'orders say whether a booking was made as an individual or a business');
 
+-- 0040: promo codes.
+SELECT pg_temp.check(to_regclass('discount_codes') IS NOT NULL AND to_regclass('discount_code_uses') IS NOT NULL,
+  'discount (DC-) promo codes and their uses are kept');
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'discount_codes_proof'),
+  'a Red Cross price-match code needs proof');
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'credit_codes_code_check'
+                               AND pg_get_constraintdef(oid) LIKE '%(NBC|SC)%'),
+  'student credit codes may start SC-');
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM permissions WHERE code = 'promo_code.manage'),
+  'there is a permission for managing promo codes');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

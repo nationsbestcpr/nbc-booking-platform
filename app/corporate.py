@@ -8,7 +8,7 @@
     add_seats(...)       More seats bought (and, if given, a later date); void(...) stops a code.
     for_contact(user)    The point of contact's page: each code, seats left, who used them, their certificates.
 
-The code uses the same generator and format as credit codes (NBC-XXXX-XXXX); a code is never both.
+The code uses the same generator as credit codes, with its own prefix: BC-XXXX-XXXX (NBC- before 0040).
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ def create(*, company: str, poc_email: str, poc_first_name: str, poc_last_name: 
         families = [r["id"] for r in rows]
     created = False
     for _attempt in range(5):
-        code = selfservice.new_code()
+        code = selfservice.new_code("BC")
         try:
             with db.transaction() as conn:
                 poc = conn.execute(text("SELECT id FROM user_accounts WHERE lower(email) = :e"), {"e": email}).scalar()

@@ -1,0 +1,51 @@
+{% extends "dash/layout.html" %}
+{% block title %}{{ c.code }}{% endblock %}
+{% block heading %}Promo code <span class="accent">{{ c.code }}</span>{% endblock %}
+{% block subhead %}<p><a href="{{ url_for('admin.promo_codes_page') }}">← All promo codes</a></p>{% endblock %}
+{% block panel %}
+<section class="panel">
+  <dl class="facts">
+    <dt>Kind</dt><dd>{{ c.kind_label }}{% if c.red_cross_match %} · Red Cross price match{% endif %}</dd>
+    <dt>For</dt><dd>{{ c.who }}</dd>
+    <dt>Worth</dt><dd>{{ c.value }}</dd>
+    <dt>Used</dt><dd>{{ c.used }}</dd>
+    <dt>Ends</dt><dd>{{ c.expires_at.strftime('%m/%d/%Y') if c.expires_at }}</dd>
+    <dt>Status</dt><dd>{{ 'Ended' if c.ended else {'active': 'Active', 'void': 'Stopped', 'used': 'Used'}.get(c.status, c.status) }}</dd>
+    {% if c.proof %}<dt>Proof</dt><dd>{% if c.proof.startswith('http') %}<a href="{{ c.proof }}" target="_blank" rel="noopener">{{ c.proof }}</a>{% else %}{{ c.proof }}{% endif %}</dd>{% endif %}
+    {% if c.note %}<dt>Note</dt><dd>{{ c.note }}</dd>{% endif %}
+  </dl>
+</section>
+{% if c.status == 'active' %}
+<section class="panel">
+  <div class="panel-head"><h2>Change it</h2></div>
+  <form method="post" action="{{ url_for('admin.promo_code_change', code=c.code, action='end-date') }}" class="inline-form">{{ csrf_input() }}
+    <label>New end date <input type="date" name="expires_on" required min="{{ today }}"></label>
+    <button class="btn-small" type="submit">Change end date</button></form>
+  {% if c.kind == 'BC' %}
+  <form method="post" action="{{ url_for('admin.promo_code_change', code=c.code, action='seats') }}" class="inline-form">{{ csrf_input() }}
+    <label>Seats paid for <input name="add" required inputmode="numeric" size="4"></label>
+    <label>Payment (invoice or receipt number) <input name="payment_ref" required></label>
+    <button class="btn-small" type="submit">Add seats</button></form>
+  {% endif %}
+  <form method="post" action="{{ url_for('admin.promo_code_change', code=c.code, action='stop') }}" class="inline-form">{{ csrf_input() }}
+    <label>Why <input name="why" required maxlength="300"></label>
+    <button class="btn-small danger" type="submit">Stop the code</button></form>
+</section>
+{% endif %}
+<section class="panel">
+  <div class="panel-head"><h2>Change history</h2></div>
+  {% if c.history %}
+  <table class="table"><thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead><tbody>
+  {% for h in c.history %}
+    <tr><td class="small">{{ h.occurred_at|office_time }}</td><td class="small">{{ h.by_name }}</td>
+      <td class="small">{{ {'promo.create': 'Made', 'promo.end_date': 'End date changed', 'promo.stop': 'Stopped',
+           'promo.seats_paid': 'Paid seats added', 'corporate.add_seats': 'Seats added', 'corporate.void': 'Stopped',
+           'corporate.create': 'Made'}.get(h.action, h.action) }}
+        {% if h.after and h.after.expires_on %} · ends {{ h.after.expires_on }}{% endif %}
+        {% if h.after and h.after.added %} · +{{ h.after.added }} seats{% endif %}
+        {% if h.after and h.after.payment %} · paid: {{ h.after.payment }}{% endif %}
+        {% if h.reason %} · {{ h.reason }}{% endif %}</td></tr>
+  {% endfor %}</tbody></table>
+  {% else %}<div class="empty">No changes recorded yet.</div>{% endif %}
+</section>
+{% endblock %}

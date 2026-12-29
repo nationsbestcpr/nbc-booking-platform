@@ -421,7 +421,7 @@ def test_sync_brings_in_virtual_classes_as_one_session_with_three_courses(fake, 
     s = session_for(q, rows[0])
     assert s["delivery_mode"] == "virtual" and s["capacity"] == 6 and s["waitlist_limit"] == 0
     site = q("SELECT * FROM sites WHERE id = :i", i=s["site_id"])[0]
-    assert site["is_virtual"] and site["name"] == "Online (Zoom)" and site["airtable_record_id"] == fake.virtual_loc
+    assert site["is_virtual"] and site["name"] == "Virtual (Zoom)" and site["airtable_record_id"] == fake.virtual_loc
     assert q("SELECT ends_at - starts_at AS d FROM sessions WHERE id = :i", i=s["id"])[0]["d"] == timedelta(minutes=120)
     offered = {r["short_name"]: (r["name"], r["price_cents"]) for r in q("""
         SELECT p.short_name, p.name, sp.price_cents FROM session_products sp JOIN products p ON p.id = sp.product_id

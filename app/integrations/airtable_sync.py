@@ -650,7 +650,7 @@ def _sync_locations(m: dict, run_id: int, stats: dict, needed: set[str] | None,
 
 
 def _online_site(record: dict, m: dict, v: dict) -> dict:
-    """Airtable's Virtual location is the engine's built-in "Online (Zoom)" location (0033): no address, no room."""
+    """Airtable's Virtual location is the engine's built-in "Virtual (Zoom)" location (0033): no address, no room."""
     with db.transaction() as conn:
         _register(conn, record, m["table"], v)
         row = conn.execute(text("""

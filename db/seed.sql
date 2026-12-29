@@ -445,6 +445,11 @@ INSERT INTO permissions (code, area, description, own_records_only) VALUES
   ('corporate.manage', 'Payments', 'Make corporate codes, add seats, see who used them', false);
 INSERT INTO role_permissions (role_code, permission_code) VALUES ('customer_service', 'corporate.manage');
 
+-- 0040: promo codes (SC-, BC-, DC-)
+INSERT INTO permissions (code, area, description, own_records_only) VALUES
+  ('promo_code.manage', 'Payments', 'Make promo codes (discount, student credit, business), extend or stop them', false);
+INSERT INTO role_permissions (role_code, permission_code) VALUES ('customer_service', 'promo_code.manage');
+
 
 -- Three roles people hold (0031): Superadmin, Instructor and Student. Customer service works in the NBC Ops Hub; its
 -- role becomes the Ops Hub's own service account (the hub vouches for the person it acts for and the name is logged).
