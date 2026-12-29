@@ -237,6 +237,12 @@ def _testing_card(email: str) -> bool:
     return checkout.test_checkout() or is_practice_address(email)
 
 
+def _practice_card(o: dict) -> bool:
+    """A test card the testing accounts were given (team_testing: pm_practice_…): never sent to Stripe, even when the
+    place is under a real inbox."""
+    return str(o.get("saved_payment_method_id") or "").startswith("pm_practice_")
+
+
 def start_card_setup(public_id: str, base: str) -> str:
     """Save (or replace) the card for a place: Stripe's page in setup mode (nothing is charged). Returns where to
     send the person. On the test site without Stripe, and for test addresses, a test card is saved at once."""
@@ -658,7 +664,7 @@ def _auto_enroll(offer_id: int, *, resume: bool = False) -> int:
                                       {"w": o["waitlist_entry_id"]}).mappings().all() or \
                     [{"first_name": o["first_name"], "last_name": o["last_name"], "email": o["email"],
                       "phone_e164": o["phone_e164"]}]
-                livemode = False if _testing_card(o["email"]) else stripe_api.is_live_key()
+                livemode = False if _testing_card(o["email"]) or _practice_card(o) else stripe_api.is_live_key()
                 o["order_id"] = conn.execute(text("""
                     INSERT INTO orders (channel, buyer_first_name, buyer_last_name, buyer_email, buyer_phone_e164,
                                         subtotal_cents, total_cents, livemode, buyer_user_id)
@@ -695,7 +701,7 @@ def _charge(o: dict, total: int) -> tuple[bool, str | None, str | None]:
     """(charged?, Stripe payment intent, what went wrong). Test site without Stripe and test addresses: no money."""
     from .integrations import stripe_api
     from .integrations.http import IntegrationError
-    if total <= 0 or _testing_card(o["email"]):
+    if total <= 0 or _testing_card(o["email"]) or _practice_card(o):
         return True, None, None
     if not (o["stripe_customer_id"] and o["saved_payment_method_id"]):
         return False, None, "No card was saved for this place."

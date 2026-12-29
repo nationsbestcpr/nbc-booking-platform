@@ -17,8 +17,11 @@ confirm within 5 days, one helper) and the demo student and staff, so each featu
 without "View as". Every one of these uses the SUPERADMIN_PASSWORD, like the team's own staff sign-ins.
 
 Addresses are @students.example.test (outbox.PRACTICE_DOMAINS), so nothing is ever emailed, texted or sent to
-GHL or Stripe for them. Classes are the real schedule from Airtable; "Remove the practice bookings" on Test data
-removes these bookings too (they use the practice address).
+GHL or Stripe for them, except Christopher's (12/29): his three accounts use his real inboxes (REAL_EMAILS), so
+each step he tries sends its email through GHL (the test site's GHL is Sandbox 2). Their bookings are still
+practice money: refunds and waiting-list charges on them never reach Stripe (checkout._practice_payment,
+waitlist's pm_practice_ cards). Classes are the real schedule from Airtable; "Remove the practice bookings" on Test
+data removes the practice-address bookings.
 """
 
 from __future__ import annotations
@@ -48,8 +51,15 @@ ACCOUNTS = [  # suffix, last name, what it holds (the same-course rule allows on
 ]
 
 
+# 12/29: real inboxes for a tester (Gmail delivers name+anything@gmail.com to name@gmail.com).
+REAL_EMAILS = {
+    "christopher": {"student": "cnmanganti21@gmail.com", "waitlist": "cvmstudioph@gmail.com",
+                    "changes": "cnmanganti21+changes@gmail.com"},
+}
+
+
 def email_for(key: str, suffix: str = "student") -> str:
-    return f"{key}.{suffix}@{DOMAIN}"
+    return REAL_EMAILS.get(key, {}).get(suffix) or f"{key}.{suffix}@{DOMAIN}"
 
 
 def _password() -> str:
@@ -257,6 +267,12 @@ def _account(key: str, suffix: str, first: str, last: str, hashed: str) -> tuple
     email = email_for(key, suffix)
     with db.transaction() as conn:
         uid = conn.execute(text("SELECT id FROM user_accounts WHERE email = :e"), {"e": email}).scalar()
+        if uid is not None and conn.execute(text("""
+                SELECT 1 FROM user_roles WHERE user_account_id = :u AND revoked_at IS NULL
+                   AND role_code <> 'student'"""), {"u": uid}).first():
+            # A real inbox (REAL_EMAILS) already used by an instructor or Superadmin account: never make it a student.
+            raise TestDataError(f"{email} is already an instructor or Superadmin account on this site. Use another "
+                                "address for this testing account.")
         if uid is None:
             uid = conn.execute(text("""INSERT INTO user_accounts (email, display_name, status, email_verified_at)
                                        VALUES (:e, :n, 'active', now()) RETURNING id"""),

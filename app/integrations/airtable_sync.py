@@ -1117,6 +1117,9 @@ def _apply_class(rows: list[ClassRow], m: dict) -> str:
                    "pub": published and new_status != "cancelled", "raw": statuses, "moved": moved, "one": one_max,
                    "roommax": room["max_student_count"], "cap": capacity, "keep": keep_capacity, "lead": lead, "co": co})
             result = "updated" if changed or moved else "unchanged"
+            relocated = session["site_id"] != site["site_id"]
+            if (moved or relocated) and new_status == "scheduled" and starts > datetime.now(timezone.utc):
+                _tell_class_moved(conn, session, sid, starts, site, moved)
             if new_status == "cancelled" and session["status"] != "cancelled":
                 sold = conn.execute(text("""SELECT count(*) FROM registrations WHERE session_id = :id
                                              AND status IN ('confirmed', 'awaiting_payment')"""), {"id": sid}).scalar()
@@ -1151,6 +1154,37 @@ def _apply_class(rows: list[ClassRow], m: dict) -> str:
         for r in rows:
             runs.resolve(conn, source=SOURCE, external_ref=r.record["id"])
     return result
+
+
+def _tell_class_moved(conn: Connection, before: dict, sid: int, starts: datetime, site: dict, moved: bool) -> None:
+    """12/29: the class's date, time or place changed in Airtable (the same row, not a replacement class). Each booked
+    student gets GHL's "Class changed" email with the new details and their booking page (where they can move to
+    another date); each assigned instructor gets "Class rescheduled" with what it was, and, when the time moved,
+    is asked to confirm the class again. Queued in this transaction (the worker delivers them)."""
+    from ..filters import local_dt
+    from .outbox import enqueue
+    old_site = conn.execute(text("SELECT name FROM sites WHERE id = :s"), {"s": before["site_id"]}).scalar()
+    old_when = local_dt(before["starts_at"], before["time_zone"]).strftime("%A, %B %-d, %Y %-I:%M %p")
+    stamp = f"{int(starts.timestamp())}-{site['site_id']}"
+    seats = conn.execute(text("""SELECT id FROM registrations WHERE session_id = :s
+                                  AND status IN ('confirmed', 'awaiting_payment')"""), {"s": sid}).scalars().all()
+    for rid in seats:
+        enqueue(conn, "ghl", "move_registration", key=f"ghl-airtable-moved-{sid}-{rid}-{stamp}",
+                entity_type="registration", entity_id=rid, payload={"registration_id": rid, "airtable_change": True})
+    if moved:
+        conn.execute(text("""UPDATE assignments SET confirmed_at = NULL
+                              WHERE session_id = :s AND status = 'assigned' AND role IN ('lead', 'co')"""), {"s": sid})
+    for aid in conn.execute(text("""SELECT id FROM assignments WHERE session_id = :s AND status = 'assigned'
+                                     AND role IN ('lead', 'co')"""), {"s": sid}).scalars():
+        enqueue(conn, "ghl", "instructor_class_notice", key=f"ghl-airtable-instr-moved-{aid}-{stamp}",
+                entity_type="assignment", entity_id=aid,
+                payload={"assignment_id": aid, "kind": "changed", "was": f"{old_when} at {old_site}"})
+    if seats:
+        runs.issue(conn, source=SOURCE, code="CLASS_MOVED_WITH_STUDENTS", severity="info",
+                   external_ref=f"moved:{sid}", entity_type="session", entity_id=sid,
+                   message=f"A class with {len(seats)} booked student{'s' if len(seats) != 1 else ''} changed "
+                           f"{'date or time' if moved else 'place'} in Airtable (it was {old_when} at {old_site}). "
+                           "They were emailed the new details and can move to another date from their booking page.")
 
 
 def _unpublish_record(record_id: str, why: str, run_id: int, stats: dict) -> None:

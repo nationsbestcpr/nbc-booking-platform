@@ -1273,3 +1273,40 @@ def test_waiting_list_people_get_a_waitlisted_opportunity_and_their_offer_tag(fa
     assert fake.ghl_contact_values[contact]["cf-contact-nbc_offer_expires"] == "2:15 PM on Sat, Jan 16"
     with app.app_context(), db.transaction() as conn:
         conn.execute(text("UPDATE waitlist_entries SET status = 'removed' WHERE id = :e"), {"e": entry})
+
+
+def test_a_class_moved_in_airtable_tells_its_students_and_instructors(fake, on_sale, run_sync, client, q, app):
+    """12/29: the same Airtable row gets a new start time: each booked student is queued GHL's "Class changed" email,
+    the assigned instructor "Class rescheduled" (with what it was) and asked to confirm again, once per change."""
+    s = on_sale
+    res = book(client, s, seats=2)
+    cs_id = res.headers["Location"].rsplit("/", 1)[1]
+    assert stripe_post(client, completed_event(cs_id, 21600)).status_code == 200
+    regs = [r["id"] for r in q("SELECT id FROM registrations WHERE session_id = :s AND status = 'confirmed'", s=s["id"])]
+    assert len(regs) == 2
+    with app.app_context(), db.transaction() as conn:
+        aid = conn.execute(text("""
+            WITH i AS (INSERT INTO instructors (first_name, last_name, full_name, email)
+                       VALUES ('Moved', 'Class', 'Moved Class', :e) RETURNING id)
+            INSERT INTO assignments (session_id, instructor_id, role, source, rate_cents, confirmed_at)
+            SELECT :s, i.id, 'lead', 'airtable', 9000, now() FROM i
+            RETURNING id"""), {"s": s["id"], "e": unique_email("instructor")}).scalar_one()
+    rid = q("SELECT airtable_record_id FROM session_airtable_records WHERE session_id = :s", s=s["id"])[0][
+        "airtable_record_id"]
+    jobs = (f"SELECT operation, idempotency_key, payload FROM outbox_jobs WHERE idempotency_key LIKE "
+            f"'ghl-airtable-moved-{s['id']}-%' OR idempotency_key LIKE 'ghl-airtable-instr-moved-{aid}-%'")
+    assert q(jobs) == []
+
+    fake.record(rid)["fields"]["Start Time"] = "11:30 AM"
+    run_sync()
+    queued = q(jobs)
+    moved = [j for j in queued if j["operation"] == "move_registration"]
+    assert sorted(j["payload"]["registration_id"] for j in moved) == sorted(regs)
+    assert q("""SELECT 1 FROM integration_issues WHERE code = 'CLASS_MOVED_WITH_STUDENTS' AND entity_id = :s
+                   AND resolved_at IS NULL""", s=s["id"])
+    told = [j for j in queued if j["operation"] == "instructor_class_notice"]
+    assert len(told) == 1 and told[0]["payload"]["kind"] == "changed" and " at " in told[0]["payload"]["was"]
+    assert q("SELECT confirmed_at FROM assignments WHERE id = :a", a=aid)[0]["confirmed_at"] is None
+
+    run_sync()                               # nothing changed since: nothing new is queued
+    assert len(q(jobs)) == len(queued)

@@ -1263,6 +1263,8 @@ def instructor_class_notice(job: dict) -> None:
     line = class_line(dict(a))
     if to is not None:
         line = f"{line}\nNow: {class_line({**dict(to), 'role': a['role']})}"
+    elif p.get("was"):                       # changed in Airtable (12/29): the class above is the new time and place
+        line = f"{line}\nWas: {p['was']}"
     set_contact_fields(contact_id, {"contact_awarded_class": line,
                                     "contact_portal_link": _portal_link().replace("/open-classes", "")})
     t = tags()

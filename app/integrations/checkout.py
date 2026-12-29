@@ -1071,6 +1071,18 @@ def record_payment(order_id: int, amount_cents: int, reference: str, user_id: in
                      after={"amount_cents": amount_cents, "reference": reference[:200]})
 
 
+def _practice_payment(p: dict) -> bool:
+    """A practice booking's payment (app/practice.py, team_testing): a test card payment that never went through
+    Stripe. On the test site that includes the testing accounts under real inboxes (team_testing.REAL_EMAILS)."""
+    if p["stripe_payment_intent_id"] or p["livemode"]:
+        return False
+    if outbox.is_practice_address(p["buyer_email"]):
+        return True
+    from ..team_testing import REAL_EMAILS
+    real = {e.lower() for inboxes in REAL_EMAILS.values() for e in inboxes.values()}
+    return (p["buyer_email"] or "").strip().lower() in real
+
+
 @handler("stripe", "refund")
 def _refund_job(job: dict) -> None:
     refund_id = job["payload"]["refund_id"]
@@ -1081,7 +1093,7 @@ def _refund_job(job: dict) -> None:
         """), {"id": refund_id}).mappings().first()
     if not r or r["status"] == "succeeded":
         return
-    if not r["stripe_payment_intent_id"] and not r["livemode"] and outbox.is_practice_address(r["buyer_email"]):
+    if _practice_payment(r):
         from .. import refunds          # a practice booking (app/practice.py): its money never went through Stripe
         with db.transaction() as conn:
             refunds.settle(conn, refund_id, stripe_refund_id=None)
