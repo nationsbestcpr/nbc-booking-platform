@@ -110,7 +110,7 @@ def test_move_and_cancel_pages_show_the_facts_and_change_nothing_until_sent(clie
     sign_in("admin@example.test")
     before = q("SELECT status, session_id FROM registrations WHERE id = :i", i=alder["id"])[0]
     move = text_of(client.get(f"/console/bookings/{alder['public_id']}/transfer"))
-    assert "Move the seat" in move and "What the rules look at" in move and "Not loaded yet" in move
+    assert "Move the seat" in move and "What the rules look at" in move and "Refund and transfer rules" in move
     cancel = text_of(client.get(f"/console/bookings/{alder['public_id']}/cancel"))
     assert "Cancel the booking" in cancel and "goes back on sale at once" in cancel
     assert client.get(f"/console/bookings/{alder['public_id']}/delete").status_code == 404
