@@ -80,6 +80,11 @@ class CurrentUser:
         return any(r.get("grants_all") for r in self.roles)
 
     @property
+    def is_service(self) -> bool:
+        """A connected tool's own account (the Ops Hub, 0031): never signs in; the tool vouches for its people."""
+        return bool(self.roles) and all(r.get("is_service") for r in self.roles)
+
+    @property
     def area(self) -> str:
         """Which dashboard area this account opens, decided by role data:
         'console' (the booking console) for customer service and managers,
@@ -103,7 +108,9 @@ class CurrentUser:
                                    uid=self.id, perm=permission, metro=metro_id))
 
 
-def load_user(user_id: int) -> CurrentUser | None:
+def load_user(user_id: int, *, service: bool = False) -> CurrentUser | None:
+    """The active account with its roles. A service account (roles.is_service, 0031) is only loaded for an API call
+    (service=True): nobody signs in with it."""
     account = db.fetch_one("""
         SELECT id, email, display_name, signup_intent, email_verified_at
           FROM user_accounts WHERE id = :id AND status = 'active'
@@ -111,11 +118,13 @@ def load_user(user_id: int) -> CurrentUser | None:
     if not account:
         return None
     roles = db.fetch_all("""
-        SELECT r.code, r.name, r.is_staff, r.grants_all, r.dashboard_key, ur.scope_metro_id
+        SELECT r.code, r.name, r.is_staff, r.grants_all, r.dashboard_key, r.is_service, ur.scope_metro_id
           FROM user_roles ur JOIN roles r ON r.code = ur.role_code
          WHERE ur.user_account_id = :id AND ur.revoked_at IS NULL
          ORDER BY r.sort_order
     """, id=user_id)
+    if roles and all(r["is_service"] for r in roles) and not service:
+        return None
     perms = {r["permission_code"] for r in db.fetch_all(
         "SELECT DISTINCT permission_code FROM user_effective_permissions WHERE user_account_id = :id", id=user_id)}
     return CurrentUser(id=account["id"], email=account["email"], display_name=account["display_name"],
@@ -136,7 +145,16 @@ def current_user() -> CurrentUser | None:
     return g.current_user
 
 
+SERVICE_ONLY_SQL = """
+    SELECT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_account_id = :id AND ur.revoked_at IS NULL)
+       AND NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.code = ur.role_code
+                        WHERE ur.user_account_id = :id AND ur.revoked_at IS NULL AND NOT r.is_service)"""
+
+
 def _start_session(user_id: int) -> None:
+    if db.fetch_value(SERVICE_ONLY_SQL, id=user_id):
+        # A connected tool's own account (the Ops Hub, 0031): nobody signs in with it.
+        raise SignInError("That email and password don't match. Check them and try again.")
     csrf = session.get("_csrf")
     session.clear()                      # new session id on sign-in
     session["user_id"] = user_id

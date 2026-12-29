@@ -284,7 +284,7 @@ def test_without_a_link_the_form_shows_a_placeholder_and_needs_no_watching(clien
 
 
 def test_admins_set_the_video_and_the_check_settings(client, dbq, sign_in):
-    sign_in("ops@example.test")
+    sign_in("marcus.hale@example.test")
     assert client.get("/vendor-applications/settings").status_code == 403
     sign_in("admin@example.test")
     path = "/vendor-applications/settings"

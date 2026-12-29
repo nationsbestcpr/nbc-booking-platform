@@ -61,9 +61,13 @@ def test_calls_need_a_live_key_and_a_staff_member(client, sign_in, api):
     me = api("GET", "/me", key).json["data"]
     assert me["acting_user"]["email"] == "cs@example.test" and "refund.issue" in me["key"]["permissions"]
     assert "refund.approve_large" not in me["acting_user"]["permissions"]             # customer service can't approve
-    assert api("GET", "/me", key, who=None).status_code == 403
-    assert api("GET", "/me", key, who="alder1@example.test").status_code == 403        # a customer, not staff
-    assert api("GET", "/me", key, who="nobody@example.test").status_code == 403
+    # 0031: anyone without a Superadmin account here (customer service works in the Ops Hub) is acted for by the
+    # Ops Hub's own service account, and the hub vouches for them: their name goes into the action log.
+    hub = api("GET", "/me", key, who="celine.hub@example.test").json["data"]
+    assert hub["acting_user"]["email"] == "opshub-service@nationsbestcpr.com"
+    assert hub["acting_for"] == {"email": "celine.hub@example.test", "name": "celine.hub@example.test"}
+    assert api("GET", "/me", key, who=None).json["data"]["acting_for"]["name"] == "Ops Hub"
+    assert api("GET", "/me", key, who="admin@example.test").json["data"]["acting_for"] is None
 
 
 def test_the_key_is_shown_once_and_can_be_switched_off(client, sign_in, api, q):
@@ -83,7 +87,7 @@ def test_the_key_is_shown_once_and_can_be_switched_off(client, sign_in, api, q):
 
 
 def test_only_the_superadmin_manages_keys(client, sign_in):
-    sign_in("manager@example.test")
+    sign_in("marcus.hale@example.test")
     assert client.get("/admin/api-keys").status_code == 403
 
 
@@ -225,17 +229,22 @@ def test_staff_are_sent_to_the_ops_hub_and_old_pages_are_superadmin_only(real_ap
 
 def test_the_superadmin_adds_a_person_with_their_role(client, sign_in, q):
     email = f"new.staff.{uuid.uuid4().hex[:6]}@example.test"
-    sign_in("cs@example.test")
+    sign_in("marcus.hale@example.test")
     assert client.get("/admin/users/new").status_code == 403
     sign_in("admin@example.test")
     page = "/admin/users/new"
+    form = text_of(client.get(page))
+    assert "Customer service" not in form.split("Role", 1)[1].split("City", 1)[0]     # 0031: given to nobody here
     res = client.post(page, data={"csrf_token": csrf_from(client, page), "first_name": "Nia", "last_name": "Staff",
                                   "email": email, "role_code": "customer_service", "city_id": ""})
+    assert res.status_code == 400
+    res = client.post(page, data={"csrf_token": csrf_from(client, page), "first_name": "Nia", "last_name": "Staff",
+                                  "email": email, "role_code": "instructor", "city_id": ""})
     assert res.status_code == 302
     roles = {r["role_code"]: r["granted_by"] for r in q("""
         SELECT ur.role_code, g.email AS granted_by FROM user_roles ur JOIN user_accounts a ON a.id = ur.user_account_id
           LEFT JOIN user_accounts g ON g.id = ur.granted_by_user_id WHERE a.email = :e""", e=email)}
-    assert roles == {"customer_service": "admin@example.test"}                      # one role, no extra 'user'
+    assert roles == {"instructor": "admin@example.test"}                            # one role, no extra 'user'
     res = client.post(page, data={"csrf_token": csrf_from(client, page), "first_name": "Nia", "last_name": "Staff",
                                   "email": email, "role_code": "admin"})
     assert res.status_code == 302 and "/admin/users/" in res.headers["Location"]       # already there: open them

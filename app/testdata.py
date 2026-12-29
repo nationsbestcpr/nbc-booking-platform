@@ -522,7 +522,7 @@ def _remove(conn: Connection) -> dict:
 # --- The team's sign-in on the test site ---------------------------------------------------------
 #
 # Staff accounts are added on Users with no password (the live site will use Microsoft sign-in, which the test site
-# doesn't have). Here every active Superadmin or Customer service account WITHOUT a password gets the one in the
+# doesn't have). Here every active Superadmin account WITHOUT a password gets the one in the
 # SUPERADMIN_PASSWORD secret, the same as the Ops Hub sandbox's test logins. A password someone already has is never
 # changed, so each person can change theirs afterwards (My account > Password). Test site only.
 
@@ -534,7 +534,7 @@ def team_without_password() -> list[dict]:
         SELECT a.id, a.email, a.display_name, string_agg(DISTINCT r.name, ', ') AS roles
           FROM user_accounts a
           JOIN user_roles ur ON ur.user_account_id = a.id AND ur.revoked_at IS NULL
-                            AND ur.role_code IN ('admin', 'customer_service')
+                            AND ur.role_code = 'admin'
           JOIN roles r ON r.code = ur.role_code
          WHERE a.status = 'active' AND a.email NOT LIKE :demo        -- demo sign-ins have their own
            AND NOT EXISTS (SELECT 1 FROM user_identities i WHERE i.user_account_id = a.id AND i.provider = 'password')
@@ -560,7 +560,7 @@ def team_passwords(user_id: int) -> dict:
               FROM user_accounts a
              WHERE a.status = 'active' AND a.email NOT LIKE :demo
                AND EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_account_id = a.id AND ur.revoked_at IS NULL
-                              AND ur.role_code IN ('admin', 'customer_service'))
+                              AND ur.role_code = 'admin')
                AND NOT EXISTS (SELECT 1 FROM user_identities i WHERE i.user_account_id = a.id
                                   AND i.provider = 'password')
             ON CONFLICT DO NOTHING

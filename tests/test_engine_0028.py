@@ -60,6 +60,6 @@ def test_staff_linked_to_an_instructor_record_keep_access(app):
                           "WHERE user_account_id = :u"), {"u": uid, "a": admin})
         conn.execute(text("UPDATE user_accounts SET status = 'active' WHERE id = :u"), {"u": uid})
         conn.execute(text("INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id) "
-                          "VALUES (:u, 'customer_service', :a)"), {"u": uid, "a": admin})
+                          "VALUES (:u, 'admin', :a)"), {"u": uid, "a": admin})
         conn.execute(text("UPDATE instructors SET status = 'inactive' WHERE user_account_id = :u"), {"u": uid})
         assert tuple(_status(conn, uid)) == ("active", None)

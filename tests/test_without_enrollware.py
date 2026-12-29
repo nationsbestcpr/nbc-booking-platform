@@ -212,7 +212,7 @@ def test_the_superadmin_gives_the_instructor_role_and_the_record_links(client, s
     assert q("""SELECT granted_by_user_id FROM user_roles WHERE user_account_id = :u AND role_code = 'instructor'
                  AND revoked_at IS NULL""", u=uid)[0]["granted_by_user_id"]
     assert "Linked" in text_of(client.get(f"/admin/users/{uid}"))
-    sign_in("ops@example.test")                                             # not a user manager
+    sign_in("marcus.hale@example.test")                                             # not a user manager
     assert client.get("/admin/instructor-accounts").status_code in (302, 403)
 
 
@@ -314,7 +314,7 @@ def test_enrollware_registrations_are_checked_then_imported_once(client, sign_in
 
 def test_enrollware_is_retired_and_every_city_books_here(client, sign_in, run, q, cutover_state):
     run("UPDATE metros SET booking_system = 'enrollware' WHERE id = (SELECT min(id) FROM metros WHERE slug <> 'richmond-va')")
-    sign_in("ops@example.test")
+    sign_in("marcus.hale@example.test")
     assert client.get("/admin/cutover").status_code in (302, 403)                  # Superadmin only
     sign_in("admin@example.test")
     assert "Still on Enrollware" in text_of(client.get("/admin/cutover"))

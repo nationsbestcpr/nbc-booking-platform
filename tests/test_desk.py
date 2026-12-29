@@ -136,7 +136,7 @@ def jobs(q, operation: str, entity_id: int) -> list[dict]:
 def test_move_to_another_class_in_one_step(client, sign_in, run, q):
     a, b = new_class(run, seats=3), new_class(run, seats=3)
     seat = paid_seat(run, q, a["id"])
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     page = text_of(client.get(f"/console/bookings/{seat['public_id']}/transfer"))
     assert "Move the seat" in page and f'value="{b["id"]}:' in page            # the new class is offered
     res = move(client, seat, b, product(q, b["id"], "Adult only"))
@@ -158,7 +158,7 @@ def test_move_to_another_class_in_one_step(client, sign_in, run, q):
 def test_a_dearer_course_and_a_fee_are_charged_and_a_cheaper_one_is_credited(client, sign_in, run, q):
     a, b = new_class(run, seats=3), new_class(run, seats=3)
     seat = paid_seat(run, q, a["id"], "Adult only")                                      # $88
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     res = move(client, seat, b, product(q, b["id"], "Adult & Pediatric"), fee="25")     # $108 + $25 fee
     assert "45.00 difference recorded as paid (test booking, no card)" in text_of(client.get(res.headers["Location"]))
     t = q("SELECT * FROM registration_transfers WHERE registration_id = :r", r=seat["id"])[0]
@@ -183,13 +183,10 @@ def test_a_full_class_needs_a_manager_to_add_a_seat(client, sign_in, run, q):
     paid_seat(run, q, full["id"])
     seat = paid_seat(run, q, a["id"])
     to = product(q, full["id"], "Adult only")
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     res = move(client, seat, full, to)
     assert res.status_code == 400 and "has no seat left" in text_of(res)
-    res = move(client, seat, full, to, extra="Customer's employer needs this date")
-    assert res.status_code == 400 and "Only a manager can add a seat" in text_of(res)
     assert q("SELECT session_id FROM registrations WHERE id = :r", r=seat["id"])[0]["session_id"] == a["id"]
-    sign_in("manager@example.test")
     assert "Extra seat over the limit" in text_of(client.get(f"/console/bookings/{seat['public_id']}/transfer"))
     res = move(client, seat, full, to, extra="Customer's employer needs this date")
     assert res.status_code == 302
@@ -204,7 +201,7 @@ def test_moves_are_refused_for_another_course_or_the_same_class(client, sign_in,
     bls = q("""SELECT s.id, sp.product_id AS pid FROM sessions s JOIN session_products sp ON sp.session_id = s.id
                 JOIN course_families cf ON cf.id = s.course_family_id JOIN metros m ON m.id = s.metro_id
                WHERE cf.code = 'BLS' AND m.slug = 'richmond-va' AND s.status = 'scheduled' LIMIT 1""")[0]
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     res = move(client, seat, {"id": bls["id"]}, {"id": bls["pid"]})
     assert res.status_code == 400 and "same course" in text_of(res)
     res = move(client, seat, a, product(q, a["id"], "Adult only"))
@@ -218,7 +215,7 @@ def test_moves_are_refused_for_another_course_or_the_same_class(client, sign_in,
 def test_cancel_with_a_refund_frees_the_seat(client, sign_in, run, q):
     a = new_class(run, seats=2)
     seat = paid_seat(run, q, a["id"])
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     booking = f"/console/bookings/{seat['public_id']}"
     res = post(client, f"{booking}/cancel", f"{booking}/cancel", {"reason": "customer_request", "refund": "40",
                                                                  "note": ""})
@@ -227,7 +224,7 @@ def test_cancel_with_a_refund_frees_the_seat(client, sign_in, run, q):
                                                                  "note": "", "confirm": "yes"})
     assert res.status_code == 302
     done = text_of(client.get(res.headers["Location"]))
-    assert "Cancelled. The seat is free again" in done and "sent to a manager to approve" in done
+    assert "Cancelled. The seat is free again" in done
     reg = q("SELECT status, cancel_reason_code FROM registrations WHERE id = :r", r=seat["id"])[0]
     assert reg == {"status": "cancelled", "cancel_reason_code": "customer_request"}
     assert q("SELECT seats_left FROM session_availability WHERE session_id = :s", s=a["id"])[0]["seats_left"] == 2
@@ -240,7 +237,7 @@ def test_cancel_with_a_refund_frees_the_seat(client, sign_in, run, q):
 def test_late_notice_is_forfeited_and_a_refund_cant_exceed_what_was_paid(client, sign_in, run, q):
     a = new_class(run, seats=2)
     seat = paid_seat(run, q, a["id"])
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     page = f"/console/bookings/{seat['public_id']}/cancel"
     res = post(client, page, page, {"reason": "late_notice", "refund": "500", "confirm": "yes"})
     assert res.status_code == 400 and "At most $88.00" in text_of(res)
@@ -252,7 +249,7 @@ def test_late_notice_is_forfeited_and_a_refund_cant_exceed_what_was_paid(client,
 def test_a_cancelled_class_moves_together(client, sign_in, run, q):
     a, b = new_class(run, seats=3), new_class(run, seats=3)
     seats = [paid_seat(run, q, a["id"]), paid_seat(run, q, a["id"], "Adult & Pediatric")]
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     page = f"/console/classes/{a['public_id']}"
     post(client, page, f"{page}/move-all", {"to": b["id"]})
     assert "Only a cancelled class" in text_of(client.get(page))
@@ -278,7 +275,7 @@ def booking_form(how: str, product_id: int, **extra) -> dict:
 
 def test_phone_booking_on_the_test_site_confirms_at_once(client, sign_in, run, q):
     a = new_class(run, seats=3)
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     page = f"/console/new/{a['public_id']}?seats=2"
     res = post(client, page, f"/console/new/{a['public_id']}",
                booking_form("phone", product(q, a["id"], "Adult only")["id"]))
@@ -292,7 +289,7 @@ def test_phone_booking_on_the_test_site_confirms_at_once(client, sign_in, run, q
 
 def test_invoice_booking_is_confirmed_now_and_paid_later(client, sign_in, run, q):
     a = new_class(run, seats=3)
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     page = f"/console/new/{a['public_id']}?seats=2"
     path = f"/console/new/{a['public_id']}"
     pid = product(q, a["id"], "Adult & Pediatric")["id"]
@@ -324,7 +321,7 @@ def test_invoice_booking_is_confirmed_now_and_paid_later(client, sign_in, run, q
 
 def test_phone_and_invoice_need_the_buyers_details(client, sign_in, run, q):
     a = new_class(run, seats=3)
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     page, path = f"/console/new/{a['public_id']}?seats=2", f"/console/new/{a['public_id']}"
     pid = product(q, a["id"], "Adult only")["id"]
     res = post(client, page, path, booking_form("phone", pid, buyer_phone=""))
@@ -389,7 +386,7 @@ def test_the_office_marks_any_class_and_others_cant(client, sign_in, today_class
     s, (one, _) = today_class, today_class["seats"]
     sign_in("marcus.hale@example.test")                                   # an instructor not on this class
     assert client.get(f"/teach/classes/{s['public_id']}").status_code == 404
-    sign_in("manager@example.test")
+    sign_in("admin@example.test")
     res = mark(client, s, one, "complete", base="/console/classes")
     assert res.status_code == 302
     m = q("SELECT marked_by_user_id, marked_by_assignment_id FROM attendance_marks WHERE registration_id = :r", r=one["id"])[0]
@@ -401,7 +398,7 @@ def test_the_office_marks_any_class_and_others_cant(client, sign_in, today_class
 def test_attendance_opens_on_class_day(client, sign_in, run, q):
     later = new_class(run, seats=2)
     seat = paid_seat(run, q, later["id"])
-    sign_in("manager@example.test")
+    sign_in("admin@example.test")
     page = f"/console/classes/{later['public_id']}"
     mark(client, later, seat, "complete", base="/console/classes")
     assert "Attendance opens on class day" in text_of(client.get(page))

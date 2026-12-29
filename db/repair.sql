@@ -1416,3 +1416,30 @@ INSERT INTO app_settings (key, value, description) VALUES
   ('bring_a_friend_courses', '["FA_CPR_AED", "BLS"]',
    'Bring a Friend: the courses (by code) it''s offered with. As on Enrollware: not Instructor Training.')
 ON CONFLICT (key) DO NOTHING;
+
+-- 0031: the Ops Hub's service role; Customer service staff switched off as ops_hub_staff
+ALTER TABLE roles ADD COLUMN IF NOT EXISTS is_service boolean NOT NULL DEFAULT false;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'user_accounts'::regclass
+                    AND conname = 'user_accounts_deactivated_reason_check'
+                    AND pg_get_constraintdef(oid) LIKE '%ops_hub_staff%') THEN
+    ALTER TABLE user_accounts DROP CONSTRAINT IF EXISTS user_accounts_deactivated_reason_check;
+    ALTER TABLE user_accounts ADD CONSTRAINT user_accounts_deactivated_reason_check
+      CHECK (deactivated_reason IN ('not_active_1099', 'ops_hub_staff'));
+  END IF;
+END $$;
+CREATE OR REPLACE FUNCTION trg_refund_approver_group() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF NEW.approved_by_user_id IS NOT NULL
+     AND EXISTS (SELECT 1 FROM staff_group_members WHERE group_code = 'refund_approvers')
+     AND NOT EXISTS (SELECT 1 FROM staff_group_members
+                      WHERE group_code = 'refund_approvers' AND user_account_id = NEW.approved_by_user_id)
+     AND NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles ro ON ro.code = ur.role_code
+                      WHERE ur.user_account_id = NEW.approved_by_user_id AND ur.revoked_at IS NULL
+                        AND (ro.grants_all OR ro.is_service)) THEN
+    RAISE EXCEPTION 'user % is not a refund approver', NEW.approved_by_user_id
+      USING ERRCODE = 'insufficient_privilege', HINT = 'nbc_refund_approver';
+  END IF;
+  RETURN NEW;
+END $fn$;

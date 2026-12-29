@@ -123,8 +123,11 @@ CREATE TABLE roles (
   grants_all        boolean NOT NULL DEFAULT false,   -- admin: every permission, including future ones
   is_scopable       boolean NOT NULL DEFAULT false,   -- may be limited to one city area
   sort_order        integer NOT NULL DEFAULT 0,
-  is_retired        boolean NOT NULL DEFAULT false    -- kept for history only: grants nothing, can't be given (0022)
+  is_retired        boolean NOT NULL DEFAULT false,   -- kept for history only: grants nothing, can't be given (0022)
+  is_service        boolean NOT NULL DEFAULT false    -- 0031: only a connected tool's own account (the Ops Hub)
 );
+COMMENT ON COLUMN roles.is_service IS
+  'Only a connected tool''s own account holds it (0031): never given to a person, never used to sign in.';
 COMMENT ON TABLE roles IS '[OWNED] The roles people can hold, each with its own dashboard.';
 
 CREATE TABLE permissions (
@@ -3460,7 +3463,8 @@ CREATE TABLE alert_routes (
 COMMENT ON TABLE alert_routes IS '[OWNED] Who gets each kind of team alert, and whether it is urgent (Teams) or emailed (0026).';
 
 
--- While Refund approvers has members, only they (and a Superadmin, 0029) approve a refund that needs approval.
+-- While Refund approvers has members, only they, a Superadmin (0029) or the Ops Hub (0031: the hub checks who
+-- approves) approve a refund that needs approval.
 CREATE FUNCTION trg_refund_approver_group() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.approved_by_user_id IS NOT NULL
@@ -3469,7 +3473,7 @@ BEGIN
                       WHERE group_code = 'refund_approvers' AND user_account_id = NEW.approved_by_user_id)
      AND NOT EXISTS (SELECT 1 FROM user_roles ur JOIN roles ro ON ro.code = ur.role_code
                       WHERE ur.user_account_id = NEW.approved_by_user_id AND ur.revoked_at IS NULL
-                        AND ro.grants_all) THEN
+                        AND (ro.grants_all OR ro.is_service)) THEN
     RAISE EXCEPTION 'user % is not a refund approver', NEW.approved_by_user_id
       USING ERRCODE = 'insufficient_privilege', HINT = 'nbc_refund_approver';
   END IF;
@@ -3662,9 +3666,11 @@ COMMENT ON COLUMN instructors.portal_eligible IS
   'Active in Airtable, Employment Type 1099, still in Airtable: may sign in to the instructor portal (0028).';
 
 ALTER TABLE user_accounts
-  ADD COLUMN deactivated_reason text CHECK (deactivated_reason IN ('not_active_1099'));
+  ADD COLUMN deactivated_reason text CONSTRAINT user_accounts_deactivated_reason_check
+    CHECK (deactivated_reason IN ('not_active_1099', 'ops_hub_staff'));
 COMMENT ON COLUMN user_accounts.deactivated_reason IS
-  'Why the database deactivated the account: not_active_1099 = an instructor who is not active 1099 in Airtable (0028).';
+  'Why the account is switched off by the system: not_active_1099 = an instructor who is not active 1099 in Airtable '
+  '(0028); ops_hub_staff = works in the Ops Hub, with no booking-app sign-in (0031).';
 
 -- Is this account an instructor-only account (no staff role)?
 CREATE FUNCTION is_instructor_only_account(p_user bigint) RETURNS boolean LANGUAGE sql STABLE AS $$

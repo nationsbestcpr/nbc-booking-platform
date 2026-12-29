@@ -146,7 +146,7 @@ def test_staff_move_an_associate_application_with_a_note_and_the_applicant_sees_
     send(client, data, files())
     a = dbq.fetch_one("SELECT id, reference, vendor_application_id FROM associate_applications WHERE email = :e",
                       e=data["email"])
-    sign_in("ops@example.test")
+    sign_in("admin@example.test")
     listing = client.get("/associate-applications").get_data(as_text=True)
     assert a["reference"] in listing and "Hale CPR LLC" in listing
     path = f"/associate-applications/{a['id']}"

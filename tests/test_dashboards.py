@@ -66,10 +66,6 @@ def as_admin(sign_in):
     ("riley.brooks@example.test", "/my"),
     ("alder1@example.test", "/my"),
     ("marcus.hale@example.test", "/teach"),
-    ("cs@example.test", "/console"),
-    ("manager@example.test", "/console"),
-    ("opslead@example.test", "/console"),          # manager + operations: the desk first
-    ("ops@example.test", "/console"),              # staff who don't manage people: where the desk went
     ("admin@example.test", "/admin"),
 ])
 def test_dashboard_opens_the_area_for_the_account(client, sign_in, email, area):
@@ -88,13 +84,8 @@ def test_signed_out_people_are_sent_to_sign_in(client):
     ("alder1@example.test", ["/my", "/account/profile", "/account/settings"],
      ["/teach", "/admin", "/admin/users", "/admin/roles", "/admin/integrations"]),
     ("marcus.hale@example.test", ["/teach", "/my"], ["/admin", "/admin/users", "/admin/integrations"]),
-    ("cs@example.test", ["/console"], ["/admin/users", "/admin/roles", "/admin/integrations", "/admin/api-keys",
-                                       "/teach"]),
-    ("manager@example.test", ["/console", "/console/approvals"], ["/admin/integrations", "/admin/users"]),
-    ("ops@example.test", ["/console"], ["/admin/integrations", "/admin/users/new"]),
-    ("viewer@example.test", ["/console"], ["/admin/integrations", "/admin/api-keys"]),
     ("admin@example.test", ["/admin", "/admin/users", "/admin/users/new", "/admin/roles", "/admin/roles/customer_service",
-                            "/admin/api-keys", "/admin/integrations"], []),
+                            "/admin/api-keys", "/admin/integrations", "/console", "/console/approvals"], []),
 ])
 def test_each_page_needs_its_permission(client, sign_in, email, allowed, refused):
     sign_in(email)
@@ -105,9 +96,8 @@ def test_each_page_needs_its_permission(client, sign_in, email, allowed, refused
 
 
 def test_tabs_follow_permissions(client, sign_in):
-    sign_in("cs@example.test")
-    page = client.get("/admin").get_data(as_text=True)
-    assert ">Integrations</a>" not in page and ">Users</a>" not in page and ">Roles &amp; permissions</a>" not in page
+    sign_in("marcus.hale@example.test")
+    assert client.get("/admin").status_code == 403
     sign_in("admin@example.test")
     page = client.get("/admin").get_data(as_text=True)
     assert ">Users</a>" in page and ">Roles &amp; permissions</a>" in page and ">Integrations</a>" in page
@@ -334,12 +324,6 @@ def sidebar(page: str) -> str:
 
 
 def test_sidebar_sections_follow_permissions(client, sign_in):
-    sign_in("cs@example.test")              # the desk is in the NBC Ops Hub: nothing of it in the sidebar
-    nav = sidebar(client.get("/console").get_data(as_text=True))
-    assert ">Where your desk is</a>" in nav and ">Password</a>" in nav
-    for hidden in (">Find a student</a>", ">Refunds</a>", ">Classes</a>", ">Integrations</a>", ">Users</a>",
-                   ">Action log</a>", ">Business settings</a>"):
-        assert hidden not in nav
     sign_in("admin@example.test")           # the Superadmin: people, recruiting, what Airtable sends, the system (12/15)
     page = client.get("/admin").get_data(as_text=True)
     nav = sidebar(page)
@@ -371,7 +355,7 @@ def test_current_page_is_marked_in_the_sidebar(client, sign_in, query):
 
 
 def test_classes_list_and_detail_come_from_the_schedule(client, sign_in, query):
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     page = text_of(client.get("/admin/classes"))
     assert "Henrico (Three Chopt)" in page and "Dana Whitfield" in page and "Full" in page
     assert "Galleria" not in text_of(client.get("/admin/classes?city=richmond-va"))
@@ -380,7 +364,6 @@ def test_classes_list_and_detail_come_from_the_schedule(client, sign_in, query):
     page = text_of(client.get(f"/admin/classes/{sid}"))
     assert "Student Alder 1" in page and "alder1@example.test" in page     # class list with contact (student.view)
     assert "Jordan Waiter" in page                                         # waiting list (waitlist.view)
-    assert "Private class details" not in page                             # needs class.packet_view
 
 
 def test_private_class_details_need_their_permission(app, client, sign_in, query):
@@ -391,9 +374,10 @@ def test_private_class_details_need_their_permission(app, client, sign_in, query
         """))
     try:
         sid = query("SELECT id FROM sessions WHERE slug = '2027-01-16-henrico' ORDER BY id LIMIT 1")[0]["id"]
-        sign_in("cs@example.test")
-        assert "DOOR-7731" not in text_of(client.get(f"/admin/classes/{sid}"))
-        sign_in("manager@example.test")
+        assert "DOOR-7731" not in text_of(client.get(f"/classes/{sid}"))          # never on public pages
+        sign_in("marcus.hale@example.test")
+        assert client.get(f"/admin/classes/{sid}").status_code in (302, 403)
+        sign_in("admin@example.test")
         assert "DOOR-7731" in text_of(client.get(f"/admin/classes/{sid}"))
     finally:
         with app.app_context(), db.transaction() as conn:
@@ -508,7 +492,7 @@ def test_bad_setting_values_are_refused(sign_in, post_form, query):
 
 
 def test_business_settings_need_their_permission(client, sign_in):
-    sign_in("manager@example.test")
+    sign_in("marcus.hale@example.test")
     assert client.get("/admin/settings").status_code == 403
 
 

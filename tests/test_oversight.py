@@ -72,7 +72,7 @@ def test_customer_service_sees_alerts_and_marks_them_handled(app, client, sign_i
         alerts.raise_alert(conn, "certificate_late", key, "No certificate link for Test Person",
                            detail="Check RCLC.", metro_id=q("SELECT metro_id FROM sessions WHERE id = :s", s=c["id"])[0]["metro_id"], session_id=c["id"])
         assert alerts.raise_alert(conn, "certificate_late", key, "Again") is None          # raised once
-    sign_in("manager@example.test")                                                    # customer service
+    sign_in("admin@example.test")                                                    # customer service
     assert "Team alerts" in text_of(client.get("/console"))                              # in their sidebar
     page = text_of(client.get("/admin/alerts?desk=class_processing"))            # 0026: Class processing gets it
     assert "No certificate link for Test Person" in page and "Handled" in page
@@ -157,7 +157,7 @@ def test_reports_for_the_superadmin_with_csv_downloads(client, sign_in, run, q):
     assert "Seats sold" in page and "By city" in page and "How seats were booked" in page and "<svg" in page
     res = client.get("/admin/reports?from=2026-01-01&to=2031-12-31&export=city")
     assert res.status_code == 200 and res.mimetype == "text/csv" and "City,Classes,Seats sold" in res.get_data(as_text=True)
-    sign_in("manager@example.test")
+    sign_in("marcus.hale@example.test")
     assert client.get("/admin/reports").status_code == 403
 
 

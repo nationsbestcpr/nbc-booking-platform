@@ -442,3 +442,18 @@ INSERT INTO permissions (code, area, description, own_records_only) VALUES
   ('corporate.manage', 'Payments', 'Make corporate codes, add seats, see who used them', false);
 INSERT INTO role_permissions (role_code, permission_code) VALUES ('customer_service', 'corporate.manage');
 
+
+-- Three roles people hold (0031): Superadmin, Instructor and Student. Customer service works in the NBC Ops Hub; its
+-- role becomes the Ops Hub's own service account (the hub vouches for the person it acts for and the name is logged).
+UPDATE roles SET name = 'NBC Ops Hub (service account)',
+       description = 'The Ops Hub''s own account in the booking app: what the hub may do for its staff. Nobody is '
+                     'given this role or signs in with it; customer service works in the Ops Hub.',
+       is_service = true, is_self_service = true
+ WHERE code = 'customer_service';
+INSERT INTO user_accounts (email, display_name, status, email_verified_at)
+VALUES ('opshub-service@nationsbestcpr.com', 'NBC Ops Hub', 'active', now())
+ON CONFLICT (email) DO NOTHING;
+INSERT INTO user_roles (user_account_id, role_code)
+SELECT a.id, 'customer_service' FROM user_accounts a
+ WHERE a.email = 'opshub-service@nationsbestcpr.com'
+   AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_account_id = a.id AND ur.revoked_at IS NULL);

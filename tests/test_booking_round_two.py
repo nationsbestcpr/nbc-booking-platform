@@ -286,7 +286,7 @@ def test_questions_and_add_ons_from_the_admin_screens_reach_stripe_and_ghl(fake,
 
 
 def test_only_admins_set_up_questions_and_add_ons(client, sign_in):
-    sign_in("cs@example.test")
+    sign_in("marcus.hale@example.test")
     assert client.get("/admin/booking-questions").status_code == 403
     assert client.get("/admin/addons").status_code == 403
     sign_in("admin@example.test")
@@ -458,7 +458,7 @@ def test_db_label_auto_only_fixes_an_unlabelled_test_database(app, setting, q):
 
 def test_only_student_accounts_book(fake, on_sale, client, sign_in):
     path = f"/book/{on_sale['public_id']}"
-    for email in ("marcus.hale@example.test", "ops@example.test", "admin@example.test", "jamie.ortiz@example.test"):
+    for email in ("marcus.hale@example.test", "admin@example.test", "jamie.ortiz@example.test"):
         sign_in(email)
         res = client.get(path)
         assert res.status_code == 403 and "Use a student account to book" in text_of(res), email

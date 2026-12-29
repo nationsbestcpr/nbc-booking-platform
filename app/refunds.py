@@ -94,11 +94,17 @@ def can_approve(metro_id: int) -> bool:
     user = auth.current_user()
     group = approvers()
     # A Superadmin approves as well as the Refund approvers group (0029, 12/29).
-    return user.can("refund.approve_large", metro_id) and (not group or user.id in group or user.is_admin)
+    # The Ops Hub (its service account, 0031) checks who may approve before it asks.
+    return user.can("refund.approve_large", metro_id) and (not group or user.id in group or user.is_admin
+                                                            or user.is_service)
 
 
 def needs_manager(amount: int, metro_id: int) -> bool:
     user = auth.current_user()
+    if user.is_service:
+        # The Ops Hub asks (0031): the usual rules apply, and the hub's approval is its own call afterwards.
+        limit = threshold_cents()
+        return bool(approvers()) or limit is None or amount > limit
     if approvers():
         return not can_approve(metro_id)
     if user.can("refund.approve_large", metro_id):

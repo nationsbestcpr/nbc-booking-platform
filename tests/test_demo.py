@@ -54,8 +54,10 @@ def test_the_demo_student_has_bookings_and_the_student_role(demo_loaded, q):
 
 
 def test_demo_staff_sign_in_with_the_test_password(demo_loaded, client, sign_in):
-    res = sign_in(f"demo.cs@{demo.STAFF_DOMAIN}", PASSWORD)
+    res = sign_in(f"demo.admin@{demo.STAFF_DOMAIN}", PASSWORD)
     assert res.status_code == 302, res.get_data(as_text=True)[:500]
+    # 0031: no demo customer service sign-in (customer service works in the Ops Hub)
+    assert sign_in(f"demo.cs@{demo.STAFF_DOMAIN}", PASSWORD).status_code == 400
 
 
 def test_finished_practice_classes_have_pay_lines(demo_loaded, q):
@@ -79,7 +81,8 @@ def test_missing_pay_lines_are_added_later(app, demo_loaded, q):
 def test_the_test_data_page_lists_the_demo_sign_ins(demo_loaded, client, sign_in):
     sign_in("admin@example.test")
     page = client.get("/admin/test-data").get_data(as_text=True)
-    assert "Demo sign-ins" in page and f"demo.cs@{demo.STAFF_DOMAIN}" in page and demo.STUDENT in page
+    assert "Demo sign-ins" in page and f"demo.admin@{demo.STAFF_DOMAIN}" in page and demo.STUDENT in page
+    assert f"demo.cs@{demo.STAFF_DOMAIN}" not in page
 
 
 def test_instructors_have_requests_for_the_ops_hub(demo_loaded, q, client, app):

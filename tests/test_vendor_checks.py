@@ -481,7 +481,7 @@ def test_staff_change_the_status_with_a_note_and_decide_documents(client, app, d
     a, docs, _, _ = apply_and_check(client, app, dbq, claude, {
         "Background check": {**GOOD["Background check"], "result": "findings", "other_findings": True}})
     assert a["status"] == "manual_review"
-    sign_in("ops@example.test")
+    sign_in("admin@example.test")
     page = client.get(f"/vendor-applications/{a['id']}").get_data(as_text=True)
     assert "What Claude read" in page and "Change status" in page
 
@@ -514,7 +514,7 @@ def _page_csrf(client, path):
 
 
 def test_admins_add_custom_statuses_and_the_checks_leave_them_alone(client, app, dbq, claude, sign_in):
-    sign_in("ops@example.test")
+    sign_in("marcus.hale@example.test")
     assert client.get("/vendor-applications/statuses").status_code == 403
     sign_in("admin@example.test")
     path = "/vendor-applications/statuses"
@@ -673,7 +673,7 @@ def test_the_tracker_and_the_ai_report_show_what_happened(client, app, dbq, clau
                        "AND doc_type = 'background_check'", a=a["id"])["check_details"]
     assert bg["result"] == "in_review" and bg["duration_ms"] >= 0 and bg["threshold"] == 0.8 and bg["result_reason"]
 
-    sign_in("ops@example.test")
+    sign_in("admin@example.test")
     board = client.get("/vendor-applications/tracker").get_data(as_text=True)
     assert f"{a['first_name']} {a['last_name']}" in board and "With Vendor Relations" in board and "Needs a look" in board
 
@@ -692,7 +692,7 @@ def test_the_tracker_and_the_ai_report_show_what_happened(client, app, dbq, clau
 def test_staff_overrides_and_queue_retries_show_in_the_report(client, app, dbq, claude, sign_in, monkeypatch):
     a, docs, _, _ = apply_and_check(client, app, dbq, claude, {"W-9": {**GOOD["W-9"], "signed": False}})
     w9 = next(d for d in docs if d["doc_type"] == "w9")
-    sign_in("ops@example.test")
+    sign_in("admin@example.test")
     path = f"/vendor-applications/{a['id']}"
     csrf = re.search(r'name="csrf_token" value="([^"]+)"', client.get(path).get_data(as_text=True)).group(1)
     client.post(f"{path}/documents/{w9['id']}/decide", data={"decision": "passed", "note": "Signed on page 2.",
@@ -716,7 +716,7 @@ def test_staff_overrides_and_queue_retries_show_in_the_report(client, app, dbq, 
 
 
 def test_customer_service_cant_see_the_recruiting_pages(client, sign_in):
-    sign_in("cs@example.test")
+    sign_in("marcus.hale@example.test")
     assert client.get("/vendor-applications/tracker").status_code == 403
     assert client.get("/vendor-applications/ai-checks").status_code == 403
 
@@ -763,7 +763,7 @@ def test_each_reading_has_a_one_line_summary():
 
 def test_staff_see_each_documents_result_and_reading_without_opening_it(client, app, dbq, claude, sign_in):
     a, docs, _, _ = apply_and_check(client, app, dbq, claude, {"W-9": reading(is_irs_w9=True, name_filled=True, tin_filled=False, signed=True)})
-    sign_in("ops@example.test")
+    sign_in("admin@example.test")
     page = client.get(f"/vendor-applications/{a['id']}").get_data(as_text=True)
     assert 'class="table check-table"' in page and "Read:</strong> Morgan Hale" in page
     assert "missing your SSN or EIN" in page

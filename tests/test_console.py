@@ -1,7 +1,7 @@
 """The booking console (/console): who gets it, finding a booking, its page, notes, city limits.
 
-Demo accounts (password demo-password): cs@ (customer service), manager@,
-admin@, and the student booking "Student Alder 1" in Richmond.
+Demo accounts (password demo-password): admin@ (the console is the Superadmin's fallback desk; customer service
+works in the Ops Hub, 0031), and the student booking "Student Alder 1" in Richmond.
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ from sqlalchemy import text
 
 from app import db
 from tests.conftest import csrf_from
+from tests.test_api import api, make_key  # noqa: F401  (fixture)
+from tests.test_desk import run  # noqa: F401  (fixture)
 
 
 def text_of(res) -> str:
@@ -34,14 +36,22 @@ def alder(q):
              "ORDER BY id LIMIT 1")[0]
 
 
-def test_customer_service_and_managers_land_on_the_desk(client, sign_in):
-    for email in ("cs@example.test", "manager@example.test"):
-        sign_in(email)
-        assert client.get("/dashboard").headers["Location"].endswith("/console")
-        page = text_of(client.get("/console"))
-        assert "Today at the Desk" in page and "Find a student or booking" in page
-        assert "Booking console" in page
-
+def test_the_superadmin_has_the_desk_and_customer_service_has_no_sign_in(app, client, sign_in):
+    """0031: customer service works in the Ops Hub; the booking console here is the Superadmin's fallback desk."""
+    from werkzeug.security import generate_password_hash
+    email = f"hub-{uuid.uuid4().hex[:8]}@example.test"
+    with app.app_context(), db.transaction() as conn:
+        uid = conn.execute(text("INSERT INTO user_accounts (email, display_name, status) VALUES (:e, 'Hub', 'active') "
+                                "RETURNING id"), {"e": email}).scalar_one()
+        conn.execute(text("INSERT INTO user_roles (user_account_id, role_code) VALUES (:u, 'customer_service')"),
+                     {"u": uid})
+        conn.execute(text("INSERT INTO user_identities (user_account_id, provider, subject, password_hash) "
+                          "VALUES (:u, 'password', :e, :h)"), {"u": uid, "e": email, "h": generate_password_hash("pw-12345678")})
+    assert sign_in(email, "pw-12345678").status_code == 400                    # the Ops Hub's role: no sign-in
+    assert "/sign-in" in client.get("/console").headers.get("Location", "")
+    sign_in("admin@example.test")
+    page = text_of(client.get("/console"))
+    assert "Find a student or booking" in page
 
 def test_admins_keep_their_dashboard_and_get_a_link_to_the_desk(client, sign_in):
     sign_in("admin@example.test")
@@ -58,14 +68,14 @@ def test_customers_and_instructors_cant_open_the_desk(client, sign_in, email):
 
 
 def test_find_lists_students_of_the_next_classes(client, sign_in, alder):
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     page = text_of(client.get("/console/find"))
     assert "Student Alder 1" in page and "First Aid / CPR / AED" in page and "Henrico (Three Chopt)" in page
     assert page.index("Sat, Jan 16, 2027") < page.index("Student Alder 1")       # grouped under its class
 
 
 def test_find_by_name_email_or_booking_number(client, sign_in, alder):
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     for term in ("Alder 1", "alder1@example", str(alder["public_id"])[:8]):
         page = text_of(client.get(f"/console/find?q={term}"))
         assert "Student Alder 1" in page and f"/console/bookings/{alder['public_id']}" in page, term
@@ -83,12 +93,12 @@ def test_find_by_name_email_or_booking_number(client, sign_in, alder):
     ("from=2027-01-17", False),
 ])
 def test_find_filters(client, sign_in, filters, shown):
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     assert ("Student Alder 1" in text_of(client.get(f"/console/find?{filters}"))) is shown, filters
 
 
 def test_booking_page_shows_the_whole_picture(client, sign_in, alder):
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     page = text_of(client.get(f"/console/bookings/{alder['public_id']}"))
     for part in ("Student Alder 1", "alder1@example.test", "Henrico (Three Chopt)", "Booked",
                  "Payments", "Refunds", "Notes", "GHL and history", "Move to another class",
@@ -97,7 +107,7 @@ def test_booking_page_shows_the_whole_picture(client, sign_in, alder):
 
 
 def test_move_and_cancel_pages_show_the_facts_and_change_nothing_until_sent(client, sign_in, alder, q):
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     before = q("SELECT status, session_id FROM registrations WHERE id = :i", i=alder["id"])[0]
     move = text_of(client.get(f"/console/bookings/{alder['public_id']}/transfer"))
     assert "Move the seat" in move and "What the rules look at" in move and "Not loaded yet" in move
@@ -108,7 +118,7 @@ def test_move_and_cancel_pages_show_the_facts_and_change_nothing_until_sent(clie
 
 
 def test_notes_are_saved_and_logged(client, sign_in, alder, q):
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     path = f"/console/bookings/{alder['public_id']}"
     body = f"Asked about parking {uuid.uuid4().hex[:6]}"
     res = client.post(f"{path}/notes", data={"csrf_token": csrf_from(client, path), "body": body})
@@ -120,33 +130,15 @@ def test_notes_are_saved_and_logged(client, sign_in, alder, q):
     assert client.post(f"{path}/notes", data={"body": "no token"}).status_code == 400   # CSRF
 
 
-def test_desk_only_sees_its_own_cities(app, client, sign_in, post_form, alder, q):
-    email = f"cs-houston-{uuid.uuid4().hex[:8]}@example.test"
-    post_form("/create-account", {"first_name": "Hou", "last_name": "Desk", "email": email,
-                                  "password": "long-enough-1", "intent": "student"})
-    with app.app_context(), db.transaction() as conn:
-        conn.execute(text("""
-            INSERT INTO user_roles (user_account_id, role_code, scope_metro_id, granted_by_user_id)
-            SELECT a.id, 'customer_service', m.id, (SELECT id FROM user_accounts WHERE email = 'admin@example.test')
-              FROM user_accounts a, metros m WHERE a.email = :e AND m.slug = 'houston-tx'
-        """), {"e": email})
-    sign_in(email, "long-enough-1")
-    assert client.get("/dashboard").headers["Location"].endswith("/console")
-    assert "Student Alder 1" not in text_of(client.get("/console/find?q=alder1"))
-    assert client.get(f"/console/bookings/{alder['public_id']}").status_code == 404
-
-
-def test_refund_approvals_are_for_managers(client, sign_in):
-    sign_in("cs@example.test")
-    assert client.get("/console/approvals").status_code == 403
-    sign_in("manager@example.test")
-    page = text_of(client.get("/console/approvals"))
-    assert "need a manager" in page and "decided yet" in page
+def test_refund_approvals_are_for_the_superadmin(client, sign_in):
+    sign_in("marcus.hale@example.test")
+    assert client.get("/console/approvals").status_code in (302, 403)
+    sign_in("admin@example.test")
+    assert client.get("/console/approvals").status_code == 200
     assert 'href="/console/approvals"' in client.get("/console").get_data(as_text=True)
 
-
 def test_phone_booking_starts_from_the_class_search(client, sign_in, q):
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     page = text_of(client.get("/console/new"))
     assert "Pick the class" in page and "/console/new/" in page and "per page" in page
     sid = q("""SELECT s.public_id FROM sessions s JOIN session_availability a ON a.session_id = s.id
@@ -210,33 +202,34 @@ def ask_refund(client, seat, amount: str, reason: str = "customer_cancel", note:
                                    "note": note})
 
 
-def test_customer_service_refund_waits_for_a_manager_then_goes_through(client, sign_in, seat, q):
-    sign_in("cs@example.test")
-    page = text_of(client.get(f"/console/bookings/{seat['public_id']}/refund"))
-    assert "goes to a manager to approve first" in page and "Ask for refund" in page
-    res = ask_refund(client, seat, "50")
-    assert res.status_code == 302
-    refund = q("SELECT * FROM refunds WHERE registration_id = :r", r=seat["id"])[0]
-    assert refund["status"] == "requested" and refund["requires_manager_approval"] and refund["amount_cents"] == 5000
-    assert "Waiting for a manager" in text_of(client.get("/console/refunds"))
-    # Customer service can't approve, even by posting directly.
-    assert client.post(f"/console/refunds/{refund['id']}/approve",
-                       data={"csrf_token": csrf_from(client, "/console")}).status_code == 403
-    sign_in("manager@example.test")
-    assert "Ref Und" in text_of(client.get("/console/approvals"))
-    res = client.post(f"/console/refunds/{refund['id']}/approve",
-                      data={"csrf_token": csrf_from(client, "/console/approvals"), "back": "/console/approvals"})
-    assert res.headers["Location"] == "/console/approvals"
-    done = q("SELECT status, approved_by_user_id FROM refunds WHERE id = :i", i=refund["id"])[0]
-    assert done["status"] == "succeeded" and done["approved_by_user_id"]          # test seat: no card to refund
-    assert q("SELECT amount_refunded_cents FROM registrations WHERE id = :r", r=seat["id"])[0]["amount_refunded_cents"] == 5000
-    actions = {a["action"] for a in q("SELECT action FROM audit_log WHERE entity_type = 'registration' "
-                                      "AND entity_id = :r", r=seat["id"])}
-    assert {"refund.request", "refund.approve"} <= actions
-
+def test_a_refund_the_ops_hub_asks_for_waits_for_approval_then_goes_through(client, sign_in, seat, q, api, run):
+    """0031: the Ops Hub asks for a refund for one of its staff (no booking-app account); while Refund approvers has
+    members it waits; the Superadmin approves it on the fallback desk. The log names the hub's person."""
+    k = make_key(client, sign_in, permissions=["alerts.settings", "refund.issue"])
+    assert api("PUT", "/alert-settings", k, who="admin@example.test",
+               json={"groups": {"refund_approvers": ["celine.hub@example.test"]}}).status_code == 200
+    try:
+        asked = api("POST", f"/bookings/{seat['public_id']}/refunds", k, who="ivy.hub@example.test",
+                    json={"amount_cents": 5000, "reason": "customer_cancel"})
+        assert asked.json["data"]["status"] == "requested", asked.json
+        refund = q("SELECT * FROM refunds WHERE registration_id = :r", r=seat["id"])[0]
+        assert refund["requires_manager_approval"] and refund["amount_cents"] == 5000
+        logged = q("SELECT after FROM audit_log WHERE action = 'refund.request' AND entity_id = :r", r=seat["id"])
+        assert logged[-1]["after"]["for"] == "ivy.hub@example.test"
+        sign_in("admin@example.test")
+        assert "Ref Und" in text_of(client.get("/console/approvals"))
+        res = client.post(f"/console/refunds/{refund['id']}/approve",
+                          data={"csrf_token": csrf_from(client, "/console/approvals"), "back": "/console/approvals"})
+        assert res.headers["Location"] == "/console/approvals"
+        done = q("SELECT status, approved_by_user_id FROM refunds WHERE id = :i", i=refund["id"])[0]
+        assert done["status"] == "succeeded" and done["approved_by_user_id"]          # test seat: no card to refund
+        assert q("SELECT amount_refunded_cents FROM registrations WHERE id = :r",
+                 r=seat["id"])[0]["amount_refunded_cents"] == 5000
+    finally:
+        run("DELETE FROM staff_group_members WHERE group_code = 'refund_approvers'")
 
 def test_a_seat_never_gets_back_more_than_it_paid(client, sign_in, seat, q):
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     ask_refund(client, seat, "60")
     paid = seat["amount_paid_cents"] / 100
     res = ask_refund(client, seat, f"{paid - 59:.2f}")                 # 1 dollar too much with the first one waiting
@@ -246,10 +239,16 @@ def test_a_seat_never_gets_back_more_than_it_paid(client, sign_in, seat, q):
     assert res.status_code == 400 and "Add a note" in text_of(res)
 
 
-def test_manager_refunds_straight_away_and_can_turn_down(client, sign_in, seat, q):
-    sign_in("cs@example.test")
-    ask_refund(client, seat, "10")
-    sign_in("manager@example.test")
+def test_the_superadmin_turns_a_refund_down_and_refunds_straight_away(client, sign_in, seat, q, api, run):
+    k = make_key(client, sign_in, permissions=["alerts.settings", "refund.issue"])
+    api("PUT", "/alert-settings", k, who="admin@example.test",
+        json={"groups": {"refund_approvers": ["celine.hub@example.test"]}})
+    try:
+        api("POST", f"/bookings/{seat['public_id']}/refunds", k, who="ivy.hub@example.test",
+            json={"amount_cents": 1000, "reason": "customer_cancel"})
+    finally:
+        run("DELETE FROM staff_group_members WHERE group_code = 'refund_approvers'")
+    sign_in("admin@example.test")
     waiting = q("SELECT id FROM refunds WHERE registration_id = :r AND status = 'requested'", r=seat["id"])[0]["id"]
     client.post(f"/console/refunds/{waiting}/turn-down",
                 data={"csrf_token": csrf_from(client, "/console/refunds"), "why": "Outside the 7-day window"})
@@ -261,24 +260,24 @@ def test_manager_refunds_straight_away_and_can_turn_down(client, sign_in, seat, 
              r=seat["id"])[0]
     assert mine["status"] == "succeeded"
 
-
-def test_threshold_lets_small_refunds_through_without_a_manager(app, client, sign_in, seat, q):
+def test_threshold_lets_small_refunds_through_without_approval(app, client, sign_in, seat, q, api):
+    """A refund the Ops Hub asks for at or under the threshold goes straight through; above it, it waits for the
+    hub's approval call."""
     with app.app_context(), db.transaction() as conn:
         conn.execute(text("UPDATE app_settings SET value = '2500' WHERE key = 'large_refund_threshold_cents'"))
     try:
-        sign_in("cs@example.test")
-        ask_refund(client, seat, "25")
-        ask_refund(client, seat, "25.01")
+        k = make_key(client, sign_in, permissions=["refund.issue"])
+        for cents in (2500, 2501):
+            api("POST", f"/bookings/{seat['public_id']}/refunds", k, who="ivy.hub@example.test",
+                json={"amount_cents": cents, "reason": "customer_cancel"})
         small, big = q("SELECT status FROM refunds WHERE registration_id = :r ORDER BY id", r=seat["id"])
         assert small["status"] == "succeeded" and big["status"] == "requested"
     finally:
         with app.app_context(), db.transaction() as conn:
             conn.execute(text("UPDATE app_settings SET value = 'null' WHERE key = 'large_refund_threshold_cents'"))
 
-
-
 def test_refund_can_be_started_from_refunds_and_from_find(client, sign_in, seat):
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     page = text_of(client.get(f"/console/refunds?who={seat['attendee_email']}"))
     assert "Start a refund" in page and f"/console/bookings/{seat['public_id']}/refund" in page
     assert "No paid seats match" in text_of(client.get("/console/refunds?who=nobody-at-all"))
@@ -293,7 +292,7 @@ def test_a_crash_shows_staff_the_error_on_the_test_site_only(app, client, sign_i
         raise RuntimeError("refund preview exploded")
     monkeypatch.setattr(console_bp, "_refund_page", boom)
     monkeypatch.setitem(app.config, "PROPAGATE_EXCEPTIONS", False)
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     with app.app_context():
         reg = db.connection().execute(text("SELECT public_id FROM registrations WHERE status = 'confirmed' "
                                            "AND amount_paid_cents > 0 LIMIT 1")).scalar_one()

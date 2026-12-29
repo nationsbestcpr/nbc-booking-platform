@@ -420,13 +420,18 @@ INSERT INTO user_accounts (email, display_name, status) VALUES
   ('admin2@example.test',  'Second Admin', 'active');
 SELECT pg_temp.expect_error(
   $q$INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
-     SELECT (SELECT id FROM user_accounts WHERE email = 'newhire@example.test'), 'customer_service',
+     SELECT (SELECT id FROM user_accounts WHERE email = 'newhire@example.test'), 'instructor',
             (SELECT id FROM user_accounts WHERE email = 'teach@example.test')$q$,
   '42501', 'someone without user.manage cannot grant a role');
 INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
-SELECT (SELECT id FROM user_accounts WHERE email = 'newhire@example.test'), 'customer_service',
+SELECT (SELECT id FROM user_accounts WHERE email = 'newhire@example.test'), 'instructor',
        (SELECT id FROM user_accounts WHERE email = 'admin@example.test');
-SELECT pg_temp.check(true, 'an admin can grant a staff role');
+SELECT pg_temp.check(true, 'an admin can give a person a role');
+SELECT pg_temp.expect_error(
+  $q$INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
+     SELECT (SELECT id FROM user_accounts WHERE email = 'people@example.test'), 'customer_service',
+            (SELECT id FROM user_accounts WHERE email = 'admin@example.test')$q$,
+  '42501', 'nobody gives a person the Ops Hub''s service role (0031)');
 SELECT pg_temp.expect_error(
   $q$INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
      SELECT (SELECT id FROM user_accounts WHERE email = 'newhire@example.test'), 'student',
@@ -438,7 +443,7 @@ INSERT INTO role_permissions VALUES ('people_admin', 'user.manage');
 INSERT INTO user_roles (user_account_id, role_code)
 SELECT id, 'people_admin' FROM user_accounts WHERE email = 'people@example.test';
 INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
-SELECT (SELECT id FROM user_accounts WHERE email = 'newhire@example.test'), 'instructor',
+SELECT (SELECT id FROM user_accounts WHERE email = 'admin2@example.test'), 'instructor',
        (SELECT id FROM user_accounts WHERE email = 'people@example.test');
 SELECT pg_temp.check(true, 'anyone with user.manage can grant a role');
 SELECT pg_temp.expect_error(
@@ -1110,11 +1115,11 @@ SELECT pg_temp.expect_error($q$UPDATE class_offers o SET status = 'chosen', chos
                                   AND r.instructor_id = dee$q$,
   '23514', 'an instructor already chosen for another class at that time can''t be chosen (double booking)');
 
--- 0022: four roles, one per account.
+-- 0022: four roles, one per account (0031: Customer service is the Ops Hub's service role, given to nobody).
 SELECT pg_temp.check(
   (SELECT array_agg(code ORDER BY code) FROM roles WHERE NOT is_retired AND code NOT LIKE 'test\_%' AND code <> 'people_admin')
   = ARRAY['admin', 'customer_service', 'instructor', 'student'],
-  'only Superadmin, Customer service, Instructor and Student can be given');
+  'the live roles are Superadmin, Instructor, Student and the Ops Hub''s service role');
 SELECT pg_temp.check(NOT EXISTS (SELECT 1 FROM role_permissions rp JOIN roles r ON r.code = rp.role_code WHERE r.is_retired),
   'retired roles grant nothing');
 SELECT pg_temp.check(
@@ -1144,7 +1149,7 @@ SELECT pg_temp.check(
     WHERE user_account_id = (SELECT id FROM user_accounts WHERE email = 'onerole@example.test') AND revoked_at IS NULL),
   'an instructor never becomes a student too (they book with a separate account)');
 INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
-SELECT (SELECT id FROM user_accounts WHERE email = 'newstaff@example.test'), 'customer_service',
+SELECT (SELECT id FROM user_accounts WHERE email = 'newstaff@example.test'), 'instructor',
        (SELECT id FROM user_accounts WHERE email = 'admin2@example.test');
 INSERT INTO user_roles (user_account_id, role_code, granted_by_user_id)
 SELECT (SELECT id FROM user_accounts WHERE email = 'newstaff@example.test'), 'admin',
@@ -1153,7 +1158,7 @@ SELECT pg_temp.check(
   (SELECT array_agg(role_code) FROM user_roles
     WHERE user_account_id = (SELECT id FROM user_accounts WHERE email = 'newstaff@example.test') AND revoked_at IS NULL)
   = ARRAY['admin'],
-  'a staff member holds one role: Superadmin replaces Customer service');
+  'a person holds one role: Superadmin replaces Instructor');
 
 -- 0023: the waiting list with a saved card.
 SELECT pg_temp.expect_error(format(
@@ -1349,6 +1354,21 @@ SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE tabl
   'an add-on course row can be limited to blended or classroom classes');
 SELECT pg_temp.check((SELECT value FROM app_settings WHERE key = 'bring_a_friend_courses') = '["FA_CPR_AED", "BLS"]'::jsonb,
   'Bring a Friend is offered with First Aid/CPR/AED and BLS, not Instructor Training');
+
+-- 0031: three roles people hold; customer service works in the Ops Hub through its service account
+SELECT pg_temp.check((SELECT is_service AND is_self_service FROM roles WHERE code = 'customer_service'),
+  'Customer service is the Ops Hub''s service role: nobody is given it');
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM user_accounts a JOIN user_roles ur ON ur.user_account_id = a.id
+                              WHERE a.email = 'opshub-service@nationsbestcpr.com' AND ur.role_code = 'customer_service'
+                                AND ur.revoked_at IS NULL AND a.status = 'active'),
+  'the Ops Hub has its own active service account');
+SELECT pg_temp.check(position('is_service' IN (SELECT prosrc FROM pg_proc WHERE proname = 'trg_refund_approver_group')) > 0,
+  'a refund approval from the Ops Hub is accepted (the hub checks the approver)');
+SELECT pg_temp.check((SELECT array_agg(name ORDER BY sort_order) FROM roles
+                       WHERE NOT is_retired AND NOT is_service AND NOT (is_self_service AND code <> 'student')
+                         AND code NOT LIKE 'test\_%' AND code <> 'people_admin')
+                     = ARRAY['Superadmin', 'Instructor', 'Student'],
+  'people hold one of three roles: Superadmin, Instructor, Student');
 
 \echo 'All schema checks passed.'
 ROLLBACK;

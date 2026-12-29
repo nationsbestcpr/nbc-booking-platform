@@ -27,7 +27,7 @@
 <section class="panel" aria-labelledby="team-title">
   <h2 id="team-title">The team's sign-in</h2>
   <p class="muted small">Staff added on Users have no password, and the test site has no Microsoft sign-in. This gives
-    every Superadmin and Customer service account that has no password yet the one in the <code>{{ team_secret }}</code>
+    every Superadmin account that has no password yet the one in the <code>{{ team_secret }}</code>
     secret (the same idea as the Ops Hub sandbox's test logins). A password someone already has is never changed, and
     each person can change theirs under My account › Password.</p>
   {% if team_missing %}
@@ -37,7 +37,7 @@
     <button class="pill" type="submit">Give them the sign-in password</button></form>
   {% endif %}
   {% else %}
-  <p class="small">Every Superadmin and Customer service account has a password.</p>
+  <p class="small">Every Superadmin account has a password.</p>
   {% endif %}
 </section>
 {% endif %}

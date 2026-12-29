@@ -26,11 +26,10 @@ from .testdata import INSTRUCTOR_DOMAIN, TestDataError, _audit, instructor_passw
 STAFF_DOMAIN = "staff.example.test"
 STAFF = [  # role, email, name, what to show
     ("admin", f"demo.admin@{STAFF_DOMAIN}", "Demo Admin", "Everything: users, setup, refunds, test data"),
-    ("customer_service", f"demo.cs@{STAFF_DOMAIN}", "Demo Customer Service",
-     "All office work: bookings, moves, refunds, classes, instructors, applications, reports"),
 ]
-# Demo sign-ins for the roles retired on 12/17; "Remove" still switches them off.
-RETIRED_STAFF = [f"demo.{n}@{STAFF_DOMAIN}" for n in ("manager", "ops", "viewer", "recruiting", "locations")]
+# Demo sign-ins for roles people no longer hold (12/17; Customer service 12/29, it works in the Ops Hub);
+# "Remove" still switches them off.
+RETIRED_STAFF = [f"demo.{n}@{STAFF_DOMAIN}" for n in ("manager", "ops", "viewer", "recruiting", "locations", "cs")]
 STUDENT = f"demo.student@{DOMAIN}"
 
 

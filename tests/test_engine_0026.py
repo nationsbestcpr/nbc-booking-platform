@@ -149,33 +149,39 @@ def test_a_student_asks_for_their_confirmation_again_and_sees_how_to_fix_a_name(
 # --- Refund approvers (e15) and a dispute's evidence (e25) ---------------------------------------------------------
 
 def test_only_refund_approvers_approve_refunds(client, sign_in, api, app, run, q):
+    """0026 + 0031: while Refund approvers has members, a refund the Ops Hub asks for waits; the hub (which checks that
+    its person is an approver) or a Superadmin approves it; nobody else, and the database refuses anyone else too."""
     c = new_class(run, seats=3)
     seat = paid_seat(run, q, c["id"])
     k = make_key(client, sign_in, permissions=["alerts.settings", "refund.issue", "refund.approve_large"])
     res = api("PUT", "/alert-settings", k, who="admin@example.test",
-              json={"groups": {"refund_approvers": ["manager@example.test"]}})
-    assert res.status_code == 200
+              json={"groups": {"refund_approvers": ["celine.hub@example.test"]}})
+    assert res.status_code == 200, res.json
     group = next(g for g in res.json["data"]["groups"] if g["code"] == "refund_approvers")
-    assert [m["email"] for m in group["members"]] == ["manager@example.test"]
-    # Customer service (not an approver) asks: it waits, and they can't approve it themselves.
-    asked = api("POST", f"/bookings/{seat['public_id']}/refunds", k, who="ops@example.test",
-                json={"amount_cents": 1000, "reason": "customer_cancel"})
-    assert asked.status_code in (200, 201) and asked.json["data"]["status"] == "requested"
-    rid = asked.json["data"]["id"]
-    no = api("POST", f"/refunds/{rid}/approve", k, who="ops@example.test")
-    assert no.status_code == 400 and "refund approver" in no.json["error"]["message"]
-    # The database refuses it too.
-    ops = q("SELECT id FROM user_accounts WHERE email = 'ops@example.test'")[0]["id"]
-    with pytest.raises(Exception, match="refund approver"):
-        run("UPDATE refunds SET approved_by_user_id = :u, status = 'approved', approved_at = now() WHERE id = :r",
-            u=ops, r=rid)
-    yes = api("POST", f"/refunds/{rid}/approve", k, who="manager@example.test")
-    assert yes.status_code == 200 and yes.json["data"]["status"] in ("succeeded", "processing")
-    # Add-ons are never refunded: only the seat's own price can go back.
-    left = q("SELECT amount_paid_cents FROM registrations WHERE id = :r", r=seat["id"])[0]["amount_paid_cents"]
-    too_much = api("POST", f"/bookings/{seat['public_id']}/refunds", k, who="manager@example.test",
-                   json={"amount_cents": left, "reason": "customer_cancel"})
-    assert too_much.status_code == 400
+    assert [m["email"] for m in group["members"]] == ["celine.hub@example.test"]
+    assert q("SELECT status, deactivated_reason FROM user_accounts WHERE email = 'celine.hub@example.test'")[0] == \
+        {"status": "deactivated", "deactivated_reason": "ops_hub_staff"}          # Ops Hub staff: no sign-in here
+    try:
+        asked = api("POST", f"/bookings/{seat['public_id']}/refunds", k, who="ivy.hub@example.test",
+                    json={"amount_cents": 1000, "reason": "customer_cancel"})
+        assert asked.status_code in (200, 201) and asked.json["data"]["status"] == "requested"
+        rid = asked.json["data"]["id"]
+        # The database refuses an approver who is neither in the group nor a Superadmin nor the Ops Hub.
+        riley = q("SELECT id FROM user_accounts WHERE email = 'riley.brooks@example.test'")[0]["id"]
+        with pytest.raises(Exception, match="refund approver"):
+            run("UPDATE refunds SET approved_by_user_id = :u, status = 'approved', approved_at = now() WHERE id = :r",
+                u=riley, r=rid)
+        yes = api("POST", f"/refunds/{rid}/approve", k, who="celine.hub@example.test")
+        assert yes.status_code == 200 and yes.json["data"]["status"] in ("succeeded", "processing")
+        log = q("SELECT after FROM audit_log WHERE action = 'refund.approve' ORDER BY id DESC LIMIT 1")[0]["after"]
+        assert log["for"] == "Celine Hub"
+        # Add-ons are never refunded: only the seat's own price can go back.
+        left = q("SELECT amount_paid_cents FROM registrations WHERE id = :r", r=seat["id"])[0]["amount_paid_cents"]
+        too_much = api("POST", f"/bookings/{seat['public_id']}/refunds", k, who="admin@example.test",
+                       json={"amount_cents": left, "reason": "customer_cancel"})
+        assert too_much.status_code == 400
+    finally:
+        run("DELETE FROM staff_group_members WHERE group_code = 'refund_approvers'")
 
 
 def test_a_disputes_evidence_comes_in_one_call(client, sign_in, api, run, q):
@@ -204,10 +210,10 @@ def test_alerts_follow_their_route_to_teams_and_each_members_email(client, sign_
     k = make_key(client, sign_in, permissions=["alerts.settings", "alerts.view"])
     res = api("PUT", "/alert-settings", k, who="admin@example.test", json={
         "routes": [{"kind": "paid_without_seat", "group": "class_processing", "urgent": True, "email": True}],
-        "groups": {"class_processing": ["manager@example.test", "ops@example.test"]}})
+        "groups": {"class_processing": ["admin@example.test", "ella.hub@example.test"]}})
     assert res.status_code == 200, res.json
     bad = api("PUT", "/alert-settings", k, who="admin@example.test", json={"groups": {"class_processing": ["riley.brooks@example.test"]}})
-    assert bad.status_code == 400 and "isn't an active Superadmin or Customer service" in bad.json["error"]["message"]
+    assert bad.status_code == 400 and "student or instructor account" in bad.json["error"]["message"]
     c = new_class(run, seats=2)
     metro = q("SELECT metro_id FROM sessions WHERE id = :s", s=c["id"])[0]["metro_id"]
     key = f"route-{uuid.uuid4().hex[:8]}"
@@ -230,7 +236,7 @@ def test_alerts_follow_their_route_to_teams_and_each_members_email(client, sign_
     # The page for the same settings.
     sign_in("admin@example.test")
     page = text_of(client.get("/admin/alert-settings"))
-    assert "Class processing" in page and "Refund approvers" in page and "manager@example.test" in page
+    assert "Class processing" in page and "Refund approvers" in page and "ella.hub@example.test" in page
 
 
 def test_after_hours_drops_go_to_class_processing(client, sign_in, run, q, monkeypatch):

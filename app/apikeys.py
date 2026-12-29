@@ -4,10 +4,12 @@ A key looks like ``nbc_<8 letters/digits>_<secret>``. The first part (the
 prefix) is stored so a key can be named on screen; only a SHA-256 hash of the
 secret is kept, and the whole key is shown once, when a Superadmin makes it.
 
-Each key has a list of permissions it may use. Every call also names the staff
-member it is for (``X-Acting-User``, their booking-engine email): the call runs
-as that person, limited to the key's permissions, so the database's rules on
-cities, large refunds and extra seats hold exactly as they do for the person.
+Each key has a list of permissions it may use. Every call also names the person
+it is for (``X-Acting-User``, an email; ``X-Acting-Name`` optional). A Superadmin
+with a booking-app account: the call runs as them, limited to the key's
+permissions. Anyone else (customer service works only in the Ops Hub, 0031): the
+call runs as the Ops Hub's own service account (NBC Ops Hub), limited the same
+way; the hub vouches for the person and their name is written to the action log.
 """
 
 from __future__ import annotations
@@ -123,25 +125,43 @@ def verify(raw: str) -> Key | None:
 
 
 class ApiUser(auth.CurrentUser):
-    """The staff member a call is for, limited to what the key may do."""
+    """The staff member a call is for, limited to what the key may do. on_behalf_of: the person the Ops Hub vouches
+    for when the call runs as its service account ({email, name}), else None."""
 
     key: Key
+    on_behalf_of: dict | None = None
 
     def can(self, permission: str, metro_id: int | None = None) -> bool:
         return permission in self.key.permissions and super().can(permission, metro_id)
 
 
-def acting_user(key: Key, email: str) -> ApiUser | None:
-    """The active staff account named on the call, with the key's limits; None if there isn't one."""
-    uid = db.fetch_value("SELECT id FROM user_accounts WHERE email = :e AND status = 'active'",
-                         e=(email or "").strip().lower())
-    person = auth.load_user(uid) if uid else None
+SERVICE_ACCOUNT_SQL = """
+    SELECT a.id FROM user_accounts a
+      JOIN user_roles ur ON ur.user_account_id = a.id AND ur.revoked_at IS NULL
+      JOIN roles r ON r.code = ur.role_code AND r.is_service
+     WHERE a.status = 'active' ORDER BY a.id LIMIT 1"""
+
+
+def acting_user(key: Key, email: str, name: str = "") -> ApiUser | None:
+    """Who the call runs as, with the key's limits: the active staff account named on the call, or (0031) the Ops
+    Hub's service account acting for that person. None only if neither exists."""
+    email = (email or "").strip().lower()[:254]
+    uid = db.fetch_value("SELECT id FROM user_accounts WHERE email = :e AND status = 'active'", e=email)
+    person = auth.load_user(uid, service=True) if uid else None
+    on_behalf = None
     if person is None or not person.is_staff:
-        return None
+        known = db.fetch_one("SELECT display_name FROM user_accounts WHERE email = :e", e=email) if email else None
+        svc = db.fetch_value(SERVICE_ACCOUNT_SQL)
+        person = auth.load_user(svc, service=True) if svc else None
+        if person is None:
+            return None
+        who = (name or "").strip()[:120] or (known["display_name"] if known else "") or email or "Ops Hub"
+        on_behalf = {"email": email or None, "name": who}
     user = ApiUser(id=person.id, email=person.email, display_name=person.display_name,
                    signup_intent=person.signup_intent, email_verified=person.email_verified, roles=person.roles,
                    permissions=person.permissions & key.permissions)
     user.key = key
+    user.on_behalf_of = on_behalf
     return user
 
 

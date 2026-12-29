@@ -230,7 +230,7 @@ def test_test_instructor_accounts_reach_nobody_and_open_with_view_as(client, sig
         assert not q("""SELECT 1 FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
                          WHERE a.email LIKE :d""", d="%@" + INSTRUCTOR_DOMAIN)
         # Customer service can't make them.
-        sign_in("cs@example.test")
+        sign_in("marcus.hale@example.test")
         assert post(client, "/admin/test-data", "/admin/test-data", {"do": "instructors"}).status_code in (302, 403)
         assert not q("SELECT 1 FROM user_accounts WHERE email LIKE :d AND status = 'active'", d="%@" + INSTRUCTOR_DOMAIN)
     finally:
@@ -357,7 +357,7 @@ def test_the_team_gets_the_superadmin_password_once(client, sign_in, q, monkeypa
     email = f"new.staff.{uuid.uuid4().hex[:6]}@example.test"
     sign_in("admin@example.test")
     client.post("/admin/users/new", data={"csrf_token": csrf_from(client, "/admin/users/new"), "first_name": "New",
-                                          "last_name": "Staff", "email": email, "role_code": "customer_service", "city_id": ""})
+                                          "last_name": "Staff", "email": email, "role_code": "admin", "city_id": ""})
     page = html.unescape(client.get("/admin/test-data").get_data(as_text=True))
     assert "The team's sign-in" in page and email in page
     before = {r["subject"]: r["password_hash"] for r in q("SELECT subject, password_hash FROM user_identities "

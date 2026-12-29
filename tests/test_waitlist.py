@@ -178,7 +178,7 @@ def test_a_freed_seat_is_charged_to_the_saved_card_and_given_at_once(app, client
     w = joined(client, s, s["pid"])
     e = entry_of(q, w["email"])
     run("UPDATE waitlist_entries SET ghl_opportunity_id = :o WHERE id = :e", o=f"opp-{e['id']}", e=e["id"])
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     booking = f"/console/bookings/{s['seats'][0]['public_id']}"
     post(client, f"{booking}/cancel", f"{booking}/cancel", {"reason": "customer_request", "refund": "0",
                                                             "confirm": "yes"})
@@ -400,7 +400,7 @@ def test_a_place_without_a_card_still_gets_the_pay_link(app, client, sign_in, ru
     tick(app)
     assert q("SELECT status FROM waitlist_entries WHERE id = :e", e=ids[0])[0]["status"] == "offer_expired"
     assert q("SELECT status FROM waitlist_offers WHERE waitlist_entry_id = :e", e=ids[1])[0]["status"] == "sent"
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     page = f"/console/classes/{s['public_id']}"
     assert "Pat Link" in text_of(client.get(page))
     post(client, page, f"/console/waitlist/{ids[1]}/remove", {"why": "Booked another date"})

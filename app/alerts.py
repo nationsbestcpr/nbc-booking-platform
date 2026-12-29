@@ -28,6 +28,8 @@ Kinds (and the group each goes to by default):
 
 from __future__ import annotations
 
+import re
+
 import os
 from datetime import datetime, time as dtime
 from zoneinfo import ZoneInfo
@@ -86,8 +88,10 @@ def raise_alert(conn: Connection, kind: str, dedupe_key: str, title: str, *, det
     if route["email"]:
         members = conn.execute(text("""
             SELECT a.id FROM staff_group_members g JOIN user_accounts a ON a.id = g.user_account_id
-             WHERE g.group_code = :g AND a.status = 'active'
-               AND (CAST(:m AS bigint) IS NULL OR user_has_permission(a.id, 'alerts.view', CAST(:m AS bigint)))
+             WHERE g.group_code = :g
+               AND ((a.status = 'active'
+                     AND (CAST(:m AS bigint) IS NULL OR user_has_permission(a.id, 'alerts.view', CAST(:m AS bigint))))
+                    OR a.deactivated_reason = 'ops_hub_staff')     -- 0031: Ops Hub staff, set by the hub
         """), {"g": route["group_code"], "m": metro_id}).scalars().all()
         for uid in members:
             enqueue(conn, "ghl", "team_alert_email", key=f"alert-email-{alert_id}-{uid}", entity_type="team_alert",
@@ -235,7 +239,9 @@ def settings() -> dict:
 
 def save_settings(*, routes: list | None = None, groups: dict | None = None) -> dict:
     """routes: [{kind, group, urgent, email}]; groups: {code: [emails]} (the whole member list of each group named).
-    Members must be active staff accounts (Superadmin or Customer service). Raises AlertError."""
+    Members are active Superadmins or Ops Hub staff (0031: customer service has no booking-app sign-in; an email the
+    booking app doesn't know is recorded as Ops Hub staff, switched off, for the alert emails and the action log).
+    Raises AlertError."""
     user = auth.current_user()
     with db.transaction() as conn:
         codes = set(conn.execute(text("SELECT code FROM staff_groups")).scalars())
@@ -258,15 +264,26 @@ def save_settings(*, routes: list | None = None, groups: dict | None = None) -> 
                 raise AlertError(f"{code}: send a list of staff emails.")
             ids = []
             for e in emails:
-                uid = conn.execute(text("""
-                    SELECT a.id FROM user_accounts a
-                     WHERE lower(a.email) = lower(:e) AND a.status = 'active'
-                       AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles ro ON ro.code = ur.role_code
-                                    WHERE ur.user_account_id = a.id AND ur.revoked_at IS NULL
-                                      AND ro.code IN ('admin', 'customer_service'))
-                """), {"e": e.strip()}).scalar()
-                if uid is None:
-                    raise AlertError(f"{e} isn't an active Superadmin or Customer service account.")
+                e = e.strip().lower()
+                if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e):
+                    raise AlertError(f"{e!r} isn't an email address.")
+                row = conn.execute(text("""
+                    SELECT a.id, a.status, a.deactivated_reason,
+                           EXISTS (SELECT 1 FROM user_roles ur JOIN roles ro ON ro.code = ur.role_code
+                                    WHERE ur.user_account_id = a.id AND ur.revoked_at IS NULL AND ro.grants_all) AS admin,
+                           EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_account_id = a.id
+                                      AND ur.revoked_at IS NULL) AS has_role
+                      FROM user_accounts a WHERE lower(a.email) = :e"""), {"e": e}).mappings().first()
+                if row is None:
+                    uid = conn.execute(text("""
+                        INSERT INTO user_accounts (email, display_name, status, deactivated_reason)
+                        VALUES (:e, :n, 'deactivated', 'ops_hub_staff') RETURNING id"""),
+                                       {"e": e, "n": e.split("@")[0].replace(".", " ").title()}).scalar_one()
+                elif (row["admin"] and row["status"] == "active") or row["deactivated_reason"] == "ops_hub_staff":
+                    uid = row["id"]
+                else:
+                    raise AlertError(f"{e} is a student or instructor account: staff groups are Superadmins and "
+                                     "Ops Hub staff.")
                 ids.append(uid)
             conn.execute(text("DELETE FROM staff_group_members WHERE group_code = :g AND NOT (user_account_id = ANY(:ids))"),
                          {"g": code, "ids": ids})

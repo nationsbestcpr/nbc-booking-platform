@@ -774,7 +774,7 @@ def test_airtable_button_syncs_one_class(fake, run_sync, client, sign_in, q):
 
 
 def test_sync_buttons_need_their_permission(fake, client, sign_in):
-    sign_in("cs@example.test")         # customer service: no Integrations page, can't run the sync
+    sign_in("marcus.hale@example.test")         # customer service: no Integrations page, can't run the sync
     assert client.get("/admin/integrations").status_code == 403
     assert client.get(f"/admin/sync?record={rec_id()}").status_code == 403
     sign_in("admin@example.test")
@@ -940,7 +940,7 @@ def test_console_refund_goes_to_the_card_through_stripe(fake, on_sale, client, s
     stripe_post(client, completed_event(cs, 10800))
     reg = q("""SELECT r.id, r.public_id FROM registrations r JOIN checkout_sessions c ON c.order_id = r.order_id
                 WHERE c.stripe_checkout_session_id = :cs""", cs=cs)[0]
-    sign_in("manager@example.test")
+    sign_in("admin@example.test")
     page = f"/console/bookings/{reg['public_id']}/refund"
     res = client.post(page, data={"csrf_token": csrf_from(client, page), "amount": "40.00",
                                   "reason": "customer_cancel", "note": ""})
@@ -955,21 +955,26 @@ def test_console_refund_goes_to_the_card_through_stripe(fake, on_sale, client, s
     assert "Open in Stripe (test)" in text_of(client.get(f"/console/bookings/{reg['public_id']}"))
 
 
-def test_customer_service_asks_manager_approves_and_stripe_refunds_at_once(fake, on_sale, client, sign_in, q):
+def test_the_ops_hub_asks_the_superadmin_approves_and_stripe_refunds_at_once(fake, on_sale, client, sign_in, q):
     cs = book(client, on_sale, seats=1).headers["Location"].rsplit("/", 1)[1]
     stripe_post(client, completed_event(cs, 10800))
     reg = q("""SELECT r.id, r.public_id FROM registrations r JOIN checkout_sessions c ON c.order_id = r.order_id
                 WHERE c.stripe_checkout_session_id = :cs""", cs=cs)[0]
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     for path in ("/console", "/console/find", f"/console/find?q={reg['public_id']}", "/console/refunds?who=Dana",
                  f"/console/bookings/{reg['public_id']}", f"/console/bookings/{reg['public_id']}/refund"):
         assert client.get(path).status_code == 200, path                # pages for a card-paid seat
-    page = f"/console/bookings/{reg['public_id']}/refund"
-    client.post(page, data={"csrf_token": csrf_from(client, page), "amount": "108", "reason": "customer_cancel"})
+    # 0031: the Ops Hub asks (its staff have no sign-in here); it waits for approval (threshold not set)
+    from app import apikeys
+    from tests.test_api import make_key
+    key = make_key(client, sign_in, permissions=["refund.issue"])
+    res = client.post(f"/api/v1/bookings/{reg['public_id']}/refunds", json={"amount_cents": 10800, "reason": "customer_cancel"},
+                      headers={"Authorization": f"Bearer {key}", "X-Acting-User": "ivy.hub@example.test"})
+    assert res.status_code in (200, 201), res.get_json()
     refund = q("SELECT id, status FROM refunds WHERE registration_id = :r", r=reg["id"])[0]
     assert refund["status"] == "requested"
     before = len(fake.stripe_refunds)
-    sign_in("manager@example.test")
+    sign_in("admin@example.test")
     booking = f"/console/bookings/{reg['public_id']}"
     assert "Approve" in text_of(client.get(booking))                 # managers can decide from the booking too
     res = client.post(f"/console/refunds/{refund['id']}/approve",
@@ -1129,7 +1134,7 @@ def desk_booking(client, s, q, how: str, **extra):
 
 def test_phone_booking_sends_a_stripe_link_through_ghl(fake, on_sale, client, sign_in, q, app):
     fake.ghl_contact_fields += ["nbc_payment_link", "nbc_payment_amount"]
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     res = desk_booking(client, on_sale, q, "phone")
     assert res.status_code == 302 and res.headers["Location"].endswith("#money")
     cs_id, sent = list(fake.stripe_sessions.items())[-1]
@@ -1153,7 +1158,7 @@ def test_phone_booking_sends_a_stripe_link_through_ghl(fake, on_sale, client, si
 
 
 def test_invoice_booking_is_emailed_by_stripe_and_paid_by_webhook(fake, on_sale, client, sign_in, q, app):
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     res = desk_booking(client, on_sale, q, "invoice", company="Harbor Shipyard", po_number="PO-55",
                        due_on=(date.today() + timedelta(days=30)).isoformat())
     assert res.status_code == 302
@@ -1188,7 +1193,7 @@ def test_a_class_change_with_a_fee_is_paid_through_stripe(fake, on_sale, run_syn
     stripe_post(client, completed_event(cs, 10800))
     reg = q("""SELECT r.id, r.public_id, r.product_id FROM registrations r JOIN checkout_sessions c
                  ON c.order_id = r.order_id WHERE c.stripe_checkout_session_id = :cs""", cs=cs)[0]
-    sign_in("cs@example.test")
+    sign_in("admin@example.test")
     page = f"/console/bookings/{reg['public_id']}/transfer"
     res = client.post(page, data={"csrf_token": csrf_from(client, page), "target": f"{later['id']}:{reg['product_id']}",
                                   "reason": "customer_request", "fee": "20", "note": ""})

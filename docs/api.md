@@ -20,10 +20,14 @@ always current), and `GET /api/v1` answers without a key.
    the key. The key is shown **once**: put it in the Ops Hub's Replit Secrets
    as `BOOKING_ENGINE_API_KEY`. Never paste it in chat, email, Teams or a
    document. Only a hash is stored; **Switch off** stops it at once.
-2. Every staff member the Ops Hub acts for needs an account in the booking
-   engine with the right role: **Superadmin → Add a person** (they sign in
-   with Microsoft or Google using that email, if they ever sign in here at
-   all).
+2. Each call names the person it is for: `X-Acting-User: <email>` (and
+   optionally `X-Acting-Name: <name>`). A Superadmin with a booking-app
+   account acts as themselves. Anyone else (customer service works only in the
+   Ops Hub, 12/29) is acted for by the Ops Hub's own service account (NBC Ops
+   Hub, the `customer_service` role, no sign-in): the hub checks its own
+   logins and who may approve a refund, and the booking app writes the
+   person's name into the action log (`after.for`). `GET /api/v1/me` shows it
+   as `acting_for`.
 
 ### Reading straight from Postgres (12/18)
 

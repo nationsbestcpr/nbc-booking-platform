@@ -62,7 +62,8 @@ def test_admin_sees_the_app_as_a_student_and_comes_back(client, sign_in, uid, q)
 
 def test_viewing_as_acts_with_their_access_logged_as_the_admin(client, sign_in, uid, q):
     sign_in("admin@example.test")
-    admin, cs = uid("admin@example.test"), uid("ops@example.test")
+    # cs@ holds a test-only limited desk role (tests/conftest.py); customer service itself is the Ops Hub's (0031).
+    admin, cs = uid("admin@example.test"), uid("cs@example.test")
     view_as(client, cs)
     reg = q("SELECT id, public_id FROM registrations WHERE attendee_email = 'alder1@example.test' LIMIT 1")[0]
     path = f"/console/bookings/{reg['public_id']}"
@@ -73,7 +74,7 @@ def test_viewing_as_acts_with_their_access_logged_as_the_admin(client, sign_in, 
     assert note["author_user_id"] == cs
     log = q("SELECT user_account_id, acting_role, after FROM audit_log WHERE action = 'booking.note_add' "
             "ORDER BY id DESC LIMIT 1")[0]
-    assert log["user_account_id"] == admin and log["acting_role"] == "customer_service"   # who really did it
+    assert log["user_account_id"] == admin and log["acting_role"] == "test_desk_limited"   # who really did it
     assert log["after"]["viewing_as_user_id"] == cs
     stop(client)
 
@@ -110,7 +111,7 @@ def test_who_can_be_viewed_as(client, sign_in, uid):
     assert "Viewing as" not in text_of(client.get("/admin"))
 
 
-@pytest.mark.parametrize("email", ["cs@example.test", "manager@example.test", "alder1@example.test"])
+@pytest.mark.parametrize("email", ["marcus.hale@example.test", "alder1@example.test"])
 def test_only_admins_can_view_as(client, sign_in, uid, email):
     sign_in(email)
     target = uid("riley.brooks@example.test")
@@ -136,13 +137,13 @@ def test_admin_removes_a_role_and_sees_it_in_removed_roles(client, sign_in, post
     sign_in("admin@example.test")
     target = uid(email)
     page = f"/admin/users/{target}"
-    client.post(f"{page}/roles", data={"csrf_token": csrf_from(client, page), "role_code": "customer_service"})
-    grant = q("SELECT id FROM user_roles WHERE user_account_id = :u AND role_code = 'customer_service' "
+    client.post(f"{page}/roles", data={"csrf_token": csrf_from(client, page), "role_code": "instructor"})
+    grant = q("SELECT id FROM user_roles WHERE user_account_id = :u AND role_code = 'instructor' "
               "AND revoked_at IS NULL", u=target)[0]["id"]
     assert "Remove role" in text_of(client.get(page))
     client.post(f"{page}/roles/{grant}/revoke", data={"csrf_token": csrf_from(client, page)})
     after = text_of(client.get(page))
-    assert "Removed roles" in after and "Customer service" in after.split("Removed roles")[1]
+    assert "Removed roles" in after and "Instructor" in after.split("Removed roles")[1]
     assert not q("SELECT 1 FROM user_roles WHERE id = :g AND revoked_at IS NULL", g=grant)
 
 

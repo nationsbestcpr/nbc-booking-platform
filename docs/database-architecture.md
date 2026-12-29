@@ -111,13 +111,15 @@ roles marked `is_retired` can't be given and grant nothing). A helper
 | Role | Dashboard for | Signs in with | Can do |
 |---|---|---|---|
 | Superadmin (`admin`) | Owner / system admin | Microsoft | Everything, including people, roles, API keys, settings and pay approval |
-| Customer service | The office team | Microsoft | All office work: bookings, moves, cancellations, refunds of any size, extra seats, classes, instructors, bids, helpers, applications, pay, reports, page wording. Not people, roles, API keys, settings or system tools (Superadmin only) |
+| NBC Ops Hub (service account), code `customer_service` | The Ops Hub's own account (0031) | Nobody signs in | What the hub may do for its staff: bookings, moves, cancellations, refunds, extra seats, classes, instructors, bids, helpers, applications, pay, reports. Customer service works in the Ops Hub; the hub vouches for each person and the action log names them. Not people, roles, API keys or settings |
 | Instructor | Teachers (lead or helper) | Email + password | Own classes only: request and release classes, class list and private details, check-in and marks, export class list, availability, certifications, pay. Can't book: they use a separate student account |
 | Student | Customers | Email + password | Book classes; their bookings, receipts and certificates; manage their profile |
 
 Retired 12/17 (kept for history; their people moved to Customer service, or
 to Student for 'User'): Manager, Operations, Helper instructor recruiting,
-Second-class approver, Viewer, User.
+Second-class approver, Viewer, User. On 12/29 (0031) the people who held
+Customer service lost it: their accounts are switched off as `ops_hub_staff`
+(they work in the Ops Hub) and stay for the history and staff groups.
 
 The full permission list (50) and the role grants are in `db/seed.sql`, so
 changing who can do what is a data change, not a code change.

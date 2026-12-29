@@ -130,7 +130,6 @@ def test_short_password_is_explained(post_form):
     ("jamie.ortiz@example.test", "Account"),
     ("alder1@example.test", "Student"),
     ("marcus.hale@example.test", "Instructor"),
-    ("ops@example.test", "Customer service"),
     ("admin@example.test", "Superadmin"),
 ])
 def test_sign_in_detects_the_role(client, sign_in, email, role):
@@ -198,3 +197,10 @@ def test_class_finder_filters_and_pages(client):
     assert "Use my location" in client.get("/").get_data(as_text=True)
     # Unknown values are ignored instead of failing.
     assert client.get("/?city=nowhere&course=X&when=9&date=bad&per=7&page=99&lat=x&lng=999").status_code == 200
+
+
+def test_nobody_signs_in_with_the_ops_hub_service_role(client, sign_in):
+    """0031: customer service works in the Ops Hub; the role is the hub's own account and nobody signs in with it."""
+    res = sign_in("opshub-service@nationsbestcpr.com", "anything-at-all")
+    assert res.status_code == 400
+    assert "/sign-in" in client.get("/dashboard").headers["Location"]

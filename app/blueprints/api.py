@@ -93,10 +93,10 @@ def _authenticate():
     if key is None:
         return refuse(401, "Send a valid API key: Authorization: Bearer nbc_…")
     acting = request.headers.get("X-Acting-User", "")
-    user = apikeys.acting_user(key, acting)
+    user = apikeys.acting_user(key, acting, request.headers.get("X-Acting-Name", ""))
     if user is None:
-        return refuse(403, "X-Acting-User must be the email of an active staff account in the booking engine "
-                           "(a Superadmin adds people under Users).")
+        return refuse(403, "The booking app has no Ops Hub service account to act for this person "
+                           "(it is made by the 0031 migration).")
     g.current_user = user
     return None
 
@@ -161,7 +161,8 @@ def session_id_from(public_id: Any) -> int | None:
 def index():
     """No key needed: what this API is and where its access list is."""
     return ok({"name": "NBC booking engine API", "version": VERSION, "docs": "docs/api.md",
-               "auth": ["Authorization: Bearer nbc_<prefix>_<secret>", "X-Acting-User: <staff email>"]})
+               "auth": ["Authorization: Bearer nbc_<prefix>_<secret>", "X-Acting-User: <the person's email>",
+                        "X-Acting-Name: <their name> (optional)"]})
 
 
 @bp.get("/me")
@@ -173,7 +174,9 @@ def me():
                "acting_user": {"email": user.email, "name": user.display_name,
                                "roles": [{"code": r["code"], "name": r["name"], "city_id": r["scope_metro_id"]}
                                          for r in user.roles],
-                               "permissions": sorted(user.permissions)}})
+                               "permissions": sorted(user.permissions)},
+               # 0031: the Ops Hub's service account acting for someone without a booking-app account
+               "acting_for": user.on_behalf_of})
 
 
 # --- Classes -------------------------------------------------------------------------

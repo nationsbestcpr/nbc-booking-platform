@@ -47,6 +47,8 @@ def describe(entry: dict, role_names: dict[str, str], account_name: str | None =
     after = entry.get("after")
     if isinstance(after, dict) and after.get("viewing_as"):
         text_ += f" (while viewing as {after['viewing_as']})"
+    if isinstance(after, dict) and after.get("for"):
+        text_ += f" (in the Ops Hub, by {after['for']})"
     return text_
 
 

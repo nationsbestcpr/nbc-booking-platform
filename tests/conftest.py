@@ -31,10 +31,11 @@ def database_url() -> str:
     return url
 
 
-# Since 12/17 the only roles are Superadmin, Customer service, Instructor and Student, and Customer service has
-# all office work. So that the permission checks themselves keep being tested, cs@example.test holds a test-only
-# role with the desk's old, narrower permissions (in policy, no approvals) and viewer@example.test one that only
-# looks. The real Customer service role is held by manager@example.test, ops@example.test and the other demo staff.
+# People hold Superadmin, Instructor or Student (0031); customer service works in the Ops Hub, whose own account
+# holds the Customer service role (no sign-in). So that the permission checks themselves keep being tested,
+# cs@example.test holds a test-only role with the desk's old, narrower permissions (in policy, no approvals) and
+# viewer@example.test one that only looks. manager@, ops@ and the other demo staff keep the Ops Hub's role: they act
+# through the API as the hub would, and can't sign in.
 LIMITED_DESK = ["booking.cancel", "booking.create_invoice", "booking.create_phone", "booking.transfer",
                 "booking.transfer_bulk", "class.view", "payment.charge_saved_card", "payment.view", "refund.issue",
                 "shipping.manage", "student.edit", "student.note", "student.view", "waitlist.manage", "waitlist.view"]

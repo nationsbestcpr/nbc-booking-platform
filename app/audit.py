@@ -24,6 +24,9 @@ def record(conn: Connection, action: str, entity_type: str, entity_id: int | Non
     if key is not None:
         # A call to /api/v1 from another tool (the NBC Ops Hub), for this staff member.
         mark = {"via_api": key.name, "api_key": key.prefix}
+        if getattr(user, "on_behalf_of", None):
+            # The Ops Hub vouches for this person (customer service has no booking-app account, 0031).
+            mark |= {"for": user.on_behalf_of["name"], "for_email": user.on_behalf_of["email"]}
         after = {**after, **mark} if isinstance(after, dict) else ({**mark, "value": after} if after is not None
                                                                    else mark)
     viewing = auth.viewing_as() if key is None else None

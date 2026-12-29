@@ -43,14 +43,20 @@ and `docs/database-architecture.md` before changing data or integrations.
   as the change. Role grants from the app always set `granted_by_user_id` /
   `revoked_by_user_id`, so the database can check them.
 - Secrets come from environment variables only. Never commit keys; `.env` is ignored.
-- Roles are never chosen at sign-in. Four roles since 12/17: Superadmin
-  (`admin`), Customer service, Instructor, Student; one per account (the
-  database replaces the old one; retired roles can't be given). A customer
-  account is a `student` from the start (the database also makes a role-less
-  account a student when a seat is paid for); instructor and staff roles only
-  by an admin; an instructor or staff member books with a separate student
-  account. Helper / co-instructor is never an account role: it is per class
-  (`assignments.role`). `signup_intent` grants nothing.
+- Roles are never chosen at sign-in. People hold one of three roles since
+  12/29: Superadmin (`admin`), Instructor, Student; one per account (the
+  database replaces the old one; retired roles can't be given). Customer
+  service works only in the NBC Ops Hub: the role code `customer_service` is
+  the hub's own service account (`roles.is_service`, account
+  opshub-service@): nobody is given it or signs in with it. The hub vouches
+  for the person it acts for (`X-Acting-User`; the name goes in the action
+  log as `after.for`). Former CS accounts are switched off with
+  `deactivated_reason = 'ops_hub_staff'` and can still be staff-group members.
+  A customer account is a `student` from the start (the database also makes a
+  role-less account a student when a seat is paid for); instructor and
+  Superadmin roles only by an admin; an instructor or Superadmin books with a
+  separate student account. Helper / co-instructor is never an account role:
+  it is per class (`assignments.role`). `signup_intent` grants nothing.
 - Passwords: werkzeug scrypt hashes only, one generic error for any failed
   sign-in, lockout after repeated failures. Every POST form includes
   `{{ csrf_input() }}`.
