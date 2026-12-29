@@ -3835,3 +3835,20 @@ BEGIN
 END $$;
 CREATE TRIGGER sessions_finalize_complete BEFORE UPDATE OF finalized_at ON sessions
   FOR EACH ROW EXECUTE FUNCTION trg_session_finalize_complete();
+
+
+-- =============================================================================
+-- 0038. PRETEND AIRTABLE EDITS (test site only)
+-- =============================================================================
+CREATE TABLE airtable_practice_changes (
+  id                   bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  airtable_record_id   text NOT NULL UNIQUE,
+  session_id           bigint NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+  fields               jsonb NOT NULL CHECK (jsonb_typeof(fields) = 'object'),
+  made_by_user_id      bigint REFERENCES user_accounts (id),
+  created_at           timestamptz NOT NULL DEFAULT now(),
+  updated_at           timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX airtable_practice_changes_session ON airtable_practice_changes (session_id);
+COMMENT ON TABLE airtable_practice_changes IS
+  'Test site only: a pretend Airtable edit of a Class Schedule row (fields by the sync''s own names: status, date, start_time, location), applied on top of the real row by every sync. Never used on the live site.';

@@ -7,7 +7,7 @@
 <p class="notice warn" role="status">{{ refused }}</p>
 {% else %}
 <nav class="section-nav" aria-label="On this page">
-  <a href="#testers-title">Testing accounts</a><a href="#td-title">Test classes</a><a href="#team-title">Team sign-in</a>
+  <a href="#testers-title">Testing accounts</a><a href="#at-title">Airtable changes</a><a href="#td-title">Test classes</a><a href="#team-title">Team sign-in</a>
   <a href="#demo-title">Demo sign-ins</a><a href="#pr-title">Practice students</a><a href="#ti-title">Test instructors</a>
   <a href="#db-title">Double booking</a><a href="#wl-title">Waiting list</a>
 </nav>
@@ -40,6 +40,52 @@
     {% for who, email in tester_instructors %}{{ who }}: <code>{{ email }}</code>{{ '; ' if not loop.last }}{% endfor %}.</p>
   {% endif %}
 </section>
+
+{% if not refused %}
+<section class="panel" aria-labelledby="at-title">
+  <h2 id="at-title">Try an Airtable change</h2>
+  <details class="show-more"><summary>About this</summary><p class="muted small">Cancel a class, or move it to a new date, time
+    or place, as if someone did it in Airtable. The real Airtable base is never touched: the change is kept here, and every
+    sync on this test site lays it over the real row, so the engine reacts exactly as it would to a real edit. A cancelled
+    class: its students go to "Pick a new class" and are emailed on the worker's next pass, its instructors are released
+    and told. A moved class: its students keep their seats and get the "Class changed" email with the new details, its
+    instructors get "Class rescheduled" and are asked to confirm again. Classes your testing accounts are booked in are
+    listed first, so the emails reach your inbox. Undo puts the real Airtable values back (a moved class moves back, and
+    that is told too).</p></details>
+  {% if at_classes %}
+  <form method="post" action="{{ url_for('admin.test_data_post') }}" class="stack">{{ csrf_input() }}
+    <input type="hidden" name="do" value="airtable_change">
+    <label>Class<br><select name="class" required>
+      {% for c in at_classes %}<option value="{{ c.public_id }}">{{ local_dt(c.starts_at, c.time_zone).strftime('%a %b %-d, %-I:%M %p') }} · {{ c.course }} · {{ c.site }}, {{ c.city }} · {{ c.booked }} booked{% if c.mine %} ({{ c.mine }} yours){% endif %}{% if c.teaching %} · instructor assigned{% endif %}</option>{% endfor %}
+    </select></label>
+    <fieldset><legend class="small">Change</legend>
+      <label><input type="radio" name="kind" value="cancel" required> Cancel it</label><br>
+      <label><input type="radio" name="kind" value="time"> New date and/or start time:</label>
+        <input type="date" name="day" aria-label="New date"> <input type="time" name="time" aria-label="New start time"><br>
+      <label><input type="radio" name="kind" value="place"> New place in the same city:</label>
+        <select name="site" aria-label="New place"><option value="">Pick a place</option>
+        {% set seen = [] %}{% for c in at_classes %}{% if c.metro_id not in seen %}{% set _ = seen.append(c.metro_id) %}
+          {% if at_sites[c.metro_id] %}<optgroup label="{{ c.city }}">{% for p in at_sites[c.metro_id] %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</optgroup>{% endif %}
+        {% endif %}{% endfor %}
+        </select>
+    </fieldset>
+    <button class="pill red" type="submit">Make the change <span class="arrow" aria-hidden="true">→</span></button>
+  </form>
+  {% else %}<p class="muted small">No upcoming classes from Airtable to change.</p>{% endif %}
+  {% if at_changes %}
+  <h3>Changes in force</h3>
+  <div class="scroll-x"><table class="table"><thead><tr><th>Class now</th><th>Change</th><th>Booked</th><th></th></tr></thead><tbody>
+  {% for c in at_changes %}
+    <tr><td class="small">{{ local_dt(c.starts_at, c.time_zone).strftime('%a %b %-d, %-I:%M %p') }} · {{ c.course }} · {{ c.site }}, {{ c.city }}{% if c.status == 'cancelled' %} · <strong>cancelled</strong>{% endif %}</td>
+      <td class="small">{{ c.what }}</td><td class="small">{{ c.booked }}</td>
+      <td><form class="inline" method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}
+        <input type="hidden" name="do" value="airtable_undo"><input type="hidden" name="session" value="{{ c.session_id }}">
+        <button class="btn-small" type="submit">Undo</button></form></td></tr>
+  {% endfor %}
+  </tbody></table></div>
+  {% endif %}
+</section>
+{% endif %}
 
 <section class="panel" aria-labelledby="td-title">
   <h2 id="td-title">{{ 'The test classes' if classes else 'Load the test classes' }}</h2>

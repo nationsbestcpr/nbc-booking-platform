@@ -1310,3 +1310,49 @@ def test_a_class_moved_in_airtable_tells_its_students_and_instructors(fake, on_s
 
     run_sync()                               # nothing changed since: nothing new is queued
     assert len(q(jobs)) == len(queued)
+
+
+def test_pretend_airtable_changes_on_the_test_site_never_touch_the_base(fake, on_sale, run_sync, client, sign_in, q,
+                                                                         app, monkeypatch):
+    """12/29: Test data › Try an Airtable change: the class moves or is cancelled as if edited in Airtable, every sync
+    keeps the change, the fake base is never written, and Undo puts the real values back."""
+    monkeypatch.setitem(app.config, "APP_ENV", "staging")
+    s = on_sale
+    rid = q("SELECT airtable_record_id FROM session_airtable_records WHERE session_id = :s", s=s["id"])[0][
+        "airtable_record_id"]
+    real = json.dumps(fake.record(rid)["fields"], sort_keys=True)
+    before = q("SELECT starts_at FROM sessions WHERE id = :s", s=s["id"])[0]["starts_at"]
+    sign_in("admin@example.test")
+    assert "Try an Airtable change" in text_of(client.get("/admin/test-data"))
+
+    def post(**data):
+        return client.post("/admin/test-data", data={"csrf_token": csrf_from(client, "/admin/test-data"), **data})
+
+    res = post(do="airtable_change", kind="time", time="11:30", **{"class": str(s["public_id"])})
+    assert res.status_code == 302
+    moved = q("SELECT starts_at, previous_starts_at FROM sessions WHERE id = :s", s=s["id"])[0]
+    assert moved["starts_at"] != before and moved["previous_starts_at"] == before
+    assert json.dumps(fake.record(rid)["fields"], sort_keys=True) == real          # the base itself is untouched
+    assert q("SELECT 1 FROM airtable_practice_changes WHERE airtable_record_id = :r", r=rid)
+    run_sync()                                                                      # every sync keeps the change
+    assert q("SELECT starts_at FROM sessions WHERE id = :s", s=s["id"])[0]["starts_at"] == moved["starts_at"]
+    assert "moved to 11:30 AM" in text_of(client.get("/admin/test-data"))
+
+    post(do="airtable_change", kind="cancel", **{"class": str(s["public_id"])})
+    assert "isn't on any more" not in text_of(client.get("/admin/test-data"))
+    assert q("SELECT status FROM sessions WHERE id = :s", s=s["id"])[0]["status"] == "cancelled"
+
+    post(do="airtable_undo", session=str(s["id"]))
+    back = q("SELECT status, starts_at FROM sessions WHERE id = :s", s=s["id"])[0]
+    assert back["status"] == "scheduled" and back["starts_at"] == before
+    assert not q("SELECT 1 FROM airtable_practice_changes WHERE session_id = :s", s=s["id"])
+
+    # On the live site nothing is laid over the base, even if a row were left behind.
+    with app.app_context(), db.transaction() as conn:
+        conn.execute(text("""INSERT INTO airtable_practice_changes (airtable_record_id, session_id, fields)
+                             VALUES (:r, :s, '{"start_time": "3:00 PM"}')"""), {"r": rid, "s": s["id"]})
+    monkeypatch.setitem(app.config, "APP_ENV", "production")
+    run_sync()
+    assert q("SELECT starts_at FROM sessions WHERE id = :s", s=s["id"])[0]["starts_at"] == before
+    with app.app_context(), db.transaction() as conn:
+        conn.execute(text("DELETE FROM airtable_practice_changes WHERE session_id = :s"), {"s": s["id"]})

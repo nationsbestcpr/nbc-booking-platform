@@ -833,7 +833,17 @@ def test_data():
                            team_missing=testdata.team_without_password() if not testdata.refused() else [],
                            team_secret=testdata.TEAM_PASSWORD_SECRET,
                            testers=_testers() if not testdata.refused() else [],
-                           tester_instructors=_tester_instructors() if not testdata.refused() else [])
+                           tester_instructors=_tester_instructors() if not testdata.refused() else [],
+                           **_airtable_practice())
+
+
+def _airtable_practice() -> dict:
+    from .. import airtable_practice, testdata
+    if testdata.refused():
+        return {"at_classes": [], "at_sites": {}, "at_changes": []}
+    rows = airtable_practice.classes()
+    return {"at_classes": rows, "at_sites": airtable_practice.sites_by_city(rows),
+            "at_changes": airtable_practice.changes()}
 
 
 def _testers() -> list[dict]:
@@ -936,6 +946,27 @@ def test_data_post():
             flash(("Testing accounts ready. Added " + added + "." if added else "Testing accounts ready: nothing was "
                    "missing.") + f" {len(r['instructors'])} instructor and {r['demo_sign_ins']} demo sign-ins use the "
                   f"same password; {r['refunds_added']} more refunds are waiting for approval.", "ok")
+        elif do in ("airtable_change", "airtable_undo"):
+            from .. import airtable_practice
+            from ..filters import local_dt
+            if do == "airtable_change":
+                kind = request.form.get("kind", "")
+                r = airtable_practice.make(user.id, request.form.get("class", ""), kind,
+                                           day=request.form.get("day", ""), clock=request.form.get("time", ""),
+                                           site_id=request.form.get("site_" + request.form.get("class", ""), "")
+                                           or request.form.get("site", ""))
+                said = {"cancel": "Cancelled as if in Airtable: its students are moved to Pick a new class and "
+                                  "emailed on the worker's next pass (within a minute or two), its instructors told.",
+                        "time": "Moved as if in Airtable", "place": "Moved to the new place as if in Airtable"}[kind]
+                if kind != "cancel":
+                    said += (f" (now {local_dt(r['starts_at'], r['time_zone']):%a %b %-d, %-I:%M %p}): "
+                             f"{r['queued']} emails queued for its students and instructors.")
+            else:
+                r = airtable_practice.undo(user.id, int(request.form.get("session", "0") or 0))
+                said = "Undone: the class has its real Airtable values again."
+            problems = (r.get("stats") or {}).get("problems") or 0
+            flash(said + (f" The sync listed {problems} problem(s): see Integrations." if problems else ""),
+                  "error" if problems else "ok")
         elif do == "accept_link":
             from .. import team_testing
             raw = team_testing.accept_link(request.form.get("who", ""))

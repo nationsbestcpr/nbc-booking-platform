@@ -1402,5 +1402,9 @@ SELECT pg_temp.check(online_sales_close(timestamptz '2027-01-11 14:00+00', 'Amer
 SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'sessions_sales_close'),
   'every class''s sales close follows the setting');
 
+-- 0038: pretend Airtable edits (test site)
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'airtable_practice_changes'),
+  'the test site keeps pretend Airtable edits apart from the real base');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

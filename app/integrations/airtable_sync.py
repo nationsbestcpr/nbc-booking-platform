@@ -296,6 +296,9 @@ def _run(trigger: str, user_id: int | None, record_id: str | None) -> dict:
             return stats
         runs.progress(run_id, "Reading the class schedule from Airtable", force=True)
         schedule = _fetch_schedule(mapping["schedule"], record_id, run_id, stats)
+        if test_site():
+            from .. import airtable_practice      # 12/29: pretend Airtable edits made on Test data (test site only)
+            stats["practice_changes"] = airtable_practice.lay_over(schedule, mapping["schedule"])
         runs.progress(run_id, f"Reading courses ({len(schedule)} classes to check)", force=True)
         products = _sync_courses(mapping["courses"], run_id, stats)
         needed = _locations_in_use(schedule, mapping["schedule"])

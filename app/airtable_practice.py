@@ -1,0 +1,209 @@
+"""Pretend Airtable edits (test site only, 12/29): try what happens when a class is cancelled, or moved to a new date,
+time or place, in Airtable, without touching the real base.
+
+A change is kept in airtable_practice_changes against the class's Class Schedule row(s). Every Airtable sync on the
+test site reads the real row and then lays the change over it (airtable_sync._lay_practice_changes), so the engine
+reacts exactly as it does to a real edit: a cancelled class is cancelled, its students are moved to 'Pick a new
+class' and told, its instructors are released and told (class_changes.notify_cancelled, on the worker's next pass);
+a moved class keeps its seats and everyone booked or teaching is told (airtable_sync._tell_class_moved). "Undo"
+removes the change and syncs the row again, which puts the real Airtable values back (a moved class is moved back,
+and that is told too; a cancelled class comes back on, its seats stay as they are).
+
+The worker's sync runs every few minutes; making or undoing a change syncs that class at once.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, datetime
+
+from sqlalchemy import text
+
+from . import audit, db
+from .testdata import TestDataError, refused
+
+CANCEL_STATUS = "CANCELLED - Practice (test site)"
+
+
+def _guard() -> None:
+    why = refused()
+    if why:
+        raise TestDataError(why)
+
+
+def classes(limit: int = 60) -> list[dict]:
+    """Upcoming Airtable classes that can be changed, those with students (the testers' first) at the top."""
+    from .team_testing import REAL_EMAILS
+    real = [e for inboxes in REAL_EMAILS.values() for e in inboxes.values()]
+    return db.fetch_all("""
+        SELECT s.id, s.public_id, s.starts_at, s.time_zone, s.status, cf.name AS course, si.name AS site, m.name AS city,
+               s.metro_id, s.site_id,
+               (SELECT count(*) FROM registrations r WHERE r.session_id = s.id
+                   AND r.status IN ('confirmed', 'awaiting_payment')) AS booked,
+               (SELECT count(*) FROM registrations r WHERE r.session_id = s.id
+                   AND r.status IN ('confirmed', 'awaiting_payment') AND lower(r.attendee_email) = ANY(:real)) AS mine,
+               (SELECT count(*) FROM assignments a WHERE a.session_id = s.id AND a.status = 'assigned') AS teaching
+          FROM sessions s JOIN course_families cf ON cf.id = s.course_family_id JOIN sites si ON si.id = s.site_id
+          JOIN metros m ON m.id = s.metro_id
+         WHERE s.status = 'scheduled' AND s.starts_at > now() + interval '1 day'
+           AND s.starts_at < now() + interval '75 days' AND NOT si.is_virtual
+           AND EXISTS (SELECT 1 FROM session_airtable_records sar WHERE sar.session_id = s.id)
+           AND NOT EXISTS (SELECT 1 FROM airtable_practice_changes c WHERE c.session_id = s.id)
+         ORDER BY (SELECT count(*) FROM registrations r WHERE r.session_id = s.id
+                      AND lower(r.attendee_email) = ANY(:real)) > 0 DESC,
+                  (SELECT count(*) FROM registrations r WHERE r.session_id = s.id
+                      AND r.status IN ('confirmed', 'awaiting_payment')) > 0 DESC, s.starts_at
+         LIMIT :n""", real=[e.lower() for e in real], n=limit)
+
+
+def other_sites(metro_id: int, site_id: int) -> list[dict]:
+    """Places a class can move to: the city's other active (Airtable) locations."""
+    return db.fetch_all("""SELECT id, name FROM sites WHERE metro_id = :m AND id <> :s AND is_active
+                              AND airtable_record_id IS NOT NULL AND NOT is_virtual ORDER BY name""",
+                        m=metro_id, s=site_id)
+
+
+def sites_by_city(rows: list[dict]) -> dict[int, list[dict]]:
+    out: dict[int, list[dict]] = {}
+    for r in rows:
+        if r["metro_id"] not in out:
+            out[r["metro_id"]] = other_sites(r["metro_id"], r["site_id"])
+    return out
+
+
+def changes() -> list[dict]:
+    """Pretend edits in force, one line per class."""
+    rows = db.fetch_all("""
+        SELECT DISTINCT ON (c.session_id) c.session_id, c.fields, c.created_at, s.public_id, s.starts_at, s.time_zone,
+               s.status, s.previous_starts_at, cf.name AS course, si.name AS site, m.name AS city,
+               (SELECT count(*) FROM registrations r WHERE r.session_id = s.id
+                   AND r.status IN ('confirmed', 'awaiting_payment', 'displaced')) AS booked
+          FROM airtable_practice_changes c JOIN sessions s ON s.id = c.session_id
+          JOIN course_families cf ON cf.id = s.course_family_id JOIN sites si ON si.id = s.site_id
+          JOIN metros m ON m.id = s.metro_id
+         ORDER BY c.session_id, c.created_at""")
+    for r in rows:
+        f = r["fields"] or {}
+        said = []
+        if any(str(x).lower().startswith("cancelled") for x in f.get("status") or []):
+            said.append("cancelled")
+        if f.get("date") or f.get("start_time"):
+            said.append("moved to " + " ".join(x for x in (f.get("date"), f.get("start_time")) if x))
+        if f.get("location_name"):
+            said.append("moved to " + f["location_name"])
+        r["what"] = ", ".join(said) or "changed"
+    return rows
+
+
+def _records(conn, session_id: int) -> list[str]:
+    return list(conn.execute(text("SELECT airtable_record_id FROM session_airtable_records WHERE session_id = :s "
+                                  "ORDER BY airtable_record_id"), {"s": session_id}).scalars())
+
+
+def make(user_id: int, public_id: str, kind: str, *, day: str = "", clock: str = "", site_id: str = "") -> dict:
+    """kind: cancel, time (a new date and/or start time) or place (another location in the same city)."""
+    _guard()
+    from .integrations import airtable_sync
+    s = db.fetch_one("""SELECT s.id, s.status, s.metro_id, s.site_id, s.airtable_status, s.starts_at, s.time_zone
+                          FROM sessions s WHERE s.public_id = CAST(:p AS uuid)""", p=public_id) \
+        if re.fullmatch(r"[0-9a-fA-F-]{36}", public_id or "") else None
+    if s is None:
+        raise TestDataError("Pick a class.")
+    if s["status"] != "scheduled":
+        raise TestDataError("That class isn't on any more.")
+    fields: dict = {}
+    if kind == "cancel":
+        fields["status"] = [x for x in (s["airtable_status"] or []) if not x.lower().startswith("cancelled")] \
+            + [CANCEL_STATUS]
+    elif kind == "time":
+        d = day.strip()
+        t = clock.strip()
+        if not d and not t:
+            raise TestDataError("Give a new date, a new start time, or both.")
+        if d:
+            try:
+                when = date.fromisoformat(d)
+            except ValueError:
+                raise TestDataError("The date should look like 2027-01-20.") from None
+            if when <= date.today():
+                raise TestDataError("Pick a date after today.")
+            fields["date"] = when.isoformat()
+        if t:
+            try:
+                fields["start_time"] = datetime.strptime(t, "%H:%M").strftime("%-I:%M %p")
+            except ValueError:
+                raise TestDataError("The start time should look like 10:30.") from None
+    elif kind == "place":
+        site = db.fetch_one("""SELECT id, name, airtable_record_id FROM sites WHERE id = :i AND metro_id = :m
+                                 AND airtable_record_id IS NOT NULL""",
+                            i=int(site_id) if str(site_id).isdigit() else 0, m=s["metro_id"])
+        if site is None or site["id"] == s["site_id"]:
+            raise TestDataError("Pick another place in the same city (a class can't change city).")
+        fields["location"] = [site["airtable_record_id"]]
+        fields["location_name"] = site["name"]
+    else:
+        raise TestDataError("Pick what to change.")
+    with db.transaction() as conn:
+        records = _records(conn, s["id"])
+        if not records:
+            raise TestDataError("That class didn't come from Airtable.")
+        for rid in records:                    # every row of the class (A&P and Adult rows), so they agree
+            conn.execute(text("""
+                INSERT INTO airtable_practice_changes (airtable_record_id, session_id, fields, made_by_user_id)
+                VALUES (:r, :s, CAST(:f AS jsonb), :u)
+                ON CONFLICT (airtable_record_id) DO UPDATE
+                   SET fields = airtable_practice_changes.fields || EXCLUDED.fields, made_by_user_id = :u,
+                       updated_at = now()
+            """), {"r": rid, "s": s["id"], "f": json.dumps(fields), "u": user_id})
+        audit.record(conn, "test_data.airtable_practice_change", "session", s["id"],
+                     after={"kind": kind, "fields": fields, "records": records})
+    stats = airtable_sync.run("manual", user_id=user_id, record_id=records[0])
+    return {"kind": kind, "stats": stats, **_after(s["id"])}
+
+
+def undo(user_id: int, session_id: int) -> dict:
+    _guard()
+    from .integrations import airtable_sync
+    with db.transaction() as conn:
+        records = list(conn.execute(text("DELETE FROM airtable_practice_changes WHERE session_id = :s "
+                                         "RETURNING airtable_record_id"), {"s": session_id}).scalars())
+        if not records:
+            raise TestDataError("That change was already undone.")
+        audit.record(conn, "test_data.airtable_practice_undo", "session", session_id, after={"records": records})
+    stats = airtable_sync.run("manual", user_id=user_id, record_id=records[0])
+    return {"stats": stats, **_after(session_id)}
+
+
+def _after(session_id: int) -> dict:
+    """What the class looks like now and what was queued for it, for the message on the page."""
+    s = db.fetch_one("SELECT status, starts_at, time_zone, site_id FROM sessions WHERE id = :s", s=session_id) or {}
+    told = db.fetch_value("""
+        SELECT count(*) FROM outbox_jobs WHERE created_at > now() - interval '2 minutes'
+           AND (idempotency_key LIKE :a OR idempotency_key LIKE 'ghl-airtable-instr-moved-%')""",
+        a=f"ghl-airtable-moved-{session_id}-%") or 0
+    return {"status": s.get("status"), "starts_at": s.get("starts_at"), "time_zone": s.get("time_zone"),
+            "queued": int(told)}
+
+
+def lay_over(records: list[dict], m: dict) -> int:
+    """airtable_sync: lay the pretend edits over the rows just read from Airtable (test site only). Returns how many
+    rows were changed."""
+    ids = [r["id"] for r in records]
+    if not ids:
+        return 0
+    found = {row["airtable_record_id"]: row["fields"] for row in db.fetch_all(
+        "SELECT airtable_record_id, fields FROM airtable_practice_changes WHERE airtable_record_id = ANY(:ids)",
+        ids=ids)}
+    n = 0
+    for r in records:
+        f = found.get(r["id"])
+        if not f:
+            continue
+        r["fields"] = dict(r.get("fields") or {})
+        for logical, value in f.items():
+            actual = m["fields"].get(logical)
+            if actual:                          # location_name is only for the page
+                r["fields"][actual] = value
+        n += 1
+    return n
