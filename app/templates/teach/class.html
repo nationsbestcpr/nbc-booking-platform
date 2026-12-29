@@ -5,8 +5,13 @@
 {% block subhead %}<p><span class="num">{{ class_time(s.starts_at, s.ends_at, s.time_zone) }}</span> · {{ s.site_name }}, {{ s.address_line1 }}, {{ s.site_city }} ·
   <span class="status {{ 'ok' if can.assignment.role == 'lead' else 'wait' }}">{{ can.assignment.role|teaching_role }}</span>
   {% if s.status == 'completed' %} · <span class="status ok">Finished</span>{% endif %}</p>{% endblock %}
+{% block actions %}
+<a class="btn-small" href="{{ url_for('teach.home') }}">← My classes</a>
+{% if can.class_day and s.status != 'cancelled' and can.can_mark and students %}<a class="btn-small" href="{{ url_for('teach.class_sign_sheet', public_id=s.public_id) }}">Sign-in sheet</a>{% endif %}
+{% if can.teaches and can.can_finish and s.status != 'completed' %}<a class="btn-small" href="#fin-title">Finish the class</a>{% endif %}
+{% if can.can_export %}<a class="btn-small" href="{{ url_for('teach.class_export', public_id=s.public_id) }}">Red Cross list (CSV)</a>{% endif %}
+{% endblock %}
 {% block panel %}
-<p class="small"><a href="{{ url_for('teach.home') }}">← My classes</a></p>
 <div class="stats">
   <div class="stat"><strong class="num">{{ s.sold_seats }}</strong><span>Seats sold</span></div>
   <div class="stat"><strong class="num">{{ s.seats_left if s.seats_left > 0 else 0 }}</strong><span>Seats left</span></div>
@@ -54,8 +59,8 @@
 {% if can.class_day and s.status != 'cancelled' and students %}
 {% set signed_count = students|selectattr('signed')|list|length %}
 <section class="panel" aria-labelledby="sign-title">
-  <h2 id="sign-title">Sign-in sheet</h2>
-  <p class="small"><span class="num">{{ signed_count }} of {{ students|selectattr('status', 'in', ['confirmed', 'awaiting_payment', 'completed'])|list|length }}</span> students have signed. Hand your phone or tablet round: each student taps their name and signs. Signing checks them in.</p>
+  <div class="panel-head"><h2 id="sign-title">Sign-in sheet</h2><span class="small muted num">{{ signed_count }} of {{ students|selectattr('status', 'in', ['confirmed', 'awaiting_payment', 'completed'])|list|length }} signed</span></div>
+  <p class="small">Hand your phone or tablet round: each student taps their name and signs, which checks them in.</p>
   <div class="row-actions wrap">
     {% if can.can_mark %}<a class="pill red" href="{{ url_for('teach.class_sign_sheet', public_id=s.public_id) }}">Open the sign-in sheet <span class="arrow" aria-hidden="true">→</span></a>{% endif %}
     {% if signed_count %}<a class="btn-small" href="{{ url_for('teach.class_signed_roster', public_id=s.public_id) }}">Signed roster (print or save as PDF)</a>{% endif %}
@@ -73,14 +78,13 @@
   {% elif can.can_finish %}
   <form method="post" action="{{ url_for('teach.class_finish', public_id=s.public_id) }}" class="stack">
     {{ csrf_input() }}
-    <p class="muted small">Mark every student Complete or No show, then finish the class. Either instructor can do it; your pay record is made when it's finished.</p>
+    <p class="small">Mark every student <strong>Complete</strong> or <strong>No show</strong>, then finish. Either instructor can finish; your pay record is made then.</p>
     <button class="pill red" type="submit" style="align-self:flex-start">Finish the class <span class="arrow" aria-hidden="true">→</span></button>
   </form>
   {% else %}
   <p class="muted small">On class day: check students in as they arrive, mark each Complete or No show, then finish the class.</p>
   {% endif %}
-  {% if can.can_export %}<p class="small"><a href="{{ url_for('teach.class_export', public_id=s.public_id) }}">Download the Red Cross class list (CSV)</a> for the Red Cross Learning Center.</p>{% endif %}
-  <p class="muted small">Need a student moved, or details fixed? Email info@nationsbestcpr.com and our team will make the change.</p>
+  <p class="muted small">{% if can.can_export %}The Red Cross class list (CSV, for the Learning Center) is at the top of the page. {% endif %}Need a student moved or details fixed? Email info@nationsbestcpr.com.</p>
 </section>
 {% else %}
 <section class="panel" aria-labelledby="helper-title">

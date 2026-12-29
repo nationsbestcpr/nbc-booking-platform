@@ -1,16 +1,20 @@
 {% extends "dash/layout.html" %}
 {% block title %}Business settings{% endblock %}
 {% block heading %}Business <span class="accent">Settings</span>{% endblock %}
-{% block subhead %}<p>Numbers the booking rules use. A change applies at once, without a new release, and is written to the action log.</p>{% endblock %}
+{% block subhead %}<p>The numbers and switches the booking rules use. A change applies at once and goes in the action log.</p>{% endblock %}
 {% block panel %}
-<section class="panel">
-  <div class="scroll-x"><table class="table">
+<nav class="section-nav" aria-label="Groups">{% for title, g in groups %}<a href="#g-{{ loop.index }}">{{ title }} <span class="muted">{{ g|length }}</span></a>{% endfor %}</nav>
+<p class="small"><button type="button" class="btn-small plain" data-open-all>Open all groups</button></p>
+{% for title, g in groups %}
+<details class="panel group-fold" id="g-{{ loop.index }}">
+  <summary><h2>{{ title }}</h2><span class="muted small">{{ g|length }} settings</span></summary>
+  <div class="scroll-x"><table class="table settings-table">
     <thead><tr><th>Setting</th><th>Value</th><th>Last changed</th></tr></thead>
-    <tbody>{% for r in rows %}
+    <tbody>{% for r in g %}
       <tr id="s-{{ r.key }}"><td><strong>{{ r.key|setting_label }}</strong><br><span class="muted small">{{ r.description|plain }}</span></td>
         <td style="min-width:220px">
         {% if r.kind == 'fixed' %}
-          <code class="small">{{ r.json }}</code><br>
+          {% if r.long %}<details class="show-more"><summary>Show the value</summary><pre class="small setting-json">{{ r.json }}</pre></details>{% else %}<code class="small">{{ r.json }}</code><br>{% endif %}
           <span class="muted small">{% if r.key in locked %}Set for this database by the deployment.{% else %}Changed with the build that uses it.{% endif %}</span>
         {% else %}
           <form class="toolbar" method="post" action="{{ url_for('admin.settings') }}">
@@ -37,5 +41,24 @@
         <td class="small num">{% if r.updated_by %}{{ r.updated_by }}<br>{% endif %}{{ r.updated_at|office_time }}</td></tr>
     {% endfor %}</tbody>
   </table></div>
-</section>
+</details>
+{% endfor %}
+<script>
+(function () {
+  function openFor(hash) {
+    if (!hash) return;
+    var el = document.getElementById(hash.slice(1));
+    var d = el && (el.tagName === 'DETAILS' ? el : el.closest('details.group-fold'));
+    if (d) { d.open = true; el.scrollIntoView({block: 'start'}); }
+  }
+  openFor(location.hash);
+  window.addEventListener('hashchange', function () { openFor(location.hash); });
+  var all = document.querySelector('[data-open-all]');
+  if (all) all.addEventListener('click', function () {
+    var folds = document.querySelectorAll('details.group-fold'), open = all.dataset.state !== 'open';
+    folds.forEach(function (d) { d.open = open; });
+    all.dataset.state = open ? 'open' : ''; all.textContent = open ? 'Close all groups' : 'Open all groups';
+  });
+})();
+</script>
 {% endblock %}

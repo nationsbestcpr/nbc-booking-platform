@@ -96,7 +96,7 @@ def test_a_class_without_a_lead_opens_for_requests_and_the_hub_goes_first(app, c
 
     # A HUB instructor sees it on the dashboard and on Open classes, and requests it.
     sign_in("priya.raman@example.test")
-    assert "open class" in text_of(client.get("/teach"))
+    assert "Open classes (" in text_of(client.get("/teach"))
     page = text_of(client.get("/teach/open-classes"))
     assert f"/teach/open-classes/{offer['id']}/request" in page
     res = post(client, "/teach/open-classes", f"/teach/open-classes/{offer['id']}/request", {})

@@ -1,55 +1,25 @@
 {% extends "dash/layout.html" %}
 {% block title %}Test data{% endblock %}
 {% block heading %}Test <span class="accent">Data</span>{% endblock %}
-{% block subhead %}<p>Ready-made classes and bookings for trying every desk action on the test site. Never on the live site.</p>{% endblock %}
+{% block subhead %}<p>Practice classes, bookings and sign-ins for trying everything on the test site. Never on the live site.</p>{% endblock %}
 {% block panel %}
 {% if refused %}
 <p class="notice warn" role="status">{{ refused }}</p>
 {% else %}
-<section class="panel" aria-labelledby="td-title">
-  <h2 id="td-title">{{ 'The test classes' if classes else 'Load the test classes' }}</h2>
-  <p class="muted small">Seven invented classes at a real location from the schedule, with paid, group and invoice
-    bookings and people waiting. Attendees have made-up <code>@students.example.test</code> addresses, so nothing
-    is ever emailed or texted to them, now or when their bookings are changed (book with your own email to see the GHL
-    messages). Loading again replaces the set
-    (classes on later dates, today's class moved to today). Airtable leaves these classes alone.</p>
-  <div class="toolbar">
-    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}
-      <button class="pill red" type="submit">{{ 'Load a fresh set' if classes else 'Load test data' }} <span class="arrow" aria-hidden="true">→</span></button></form>
-    {% if classes %}
-    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="remove">
-      <button class="btn-small plain" type="submit">Remove the test data</button></form>
-    {% endif %}
-  </div>
-</section>
-
-{% if not refused %}
-<section class="panel" aria-labelledby="team-title">
-  <h2 id="team-title">The team's sign-in</h2>
-  <p class="muted small">Staff added on Users have no password, and the test site has no Microsoft sign-in. This gives
-    every Superadmin account that has no password yet the one in the <code>{{ team_secret }}</code>
-    secret (the same idea as the Ops Hub sandbox's test logins). A password someone already has is never changed, and
-    each person can change theirs under My account › Password.</p>
-  {% if team_missing %}
-  <p class="small">No password yet: {% for t in team_missing %}<strong>{{ t.display_name }}</strong> ({{ t.email }}, {{ t.roles }}){{ ', ' if not loop.last }}{% endfor %}</p>
-  {% if can_manage_users %}
-  <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="team_passwords">
-    <button class="pill" type="submit">Give them the sign-in password</button></form>
-  {% endif %}
-  {% else %}
-  <p class="small">Every Superadmin account has a password.</p>
-  {% endif %}
-</section>
-{% endif %}
-
-{% if not refused %}
+<nav class="section-nav" aria-label="On this page">
+  <a href="#testers-title">Testing accounts</a><a href="#td-title">Test classes</a><a href="#team-title">Team sign-in</a>
+  <a href="#demo-title">Demo sign-ins</a><a href="#pr-title">Practice students</a><a href="#ti-title">Test instructors</a>
+  <a href="#db-title">Double booking</a><a href="#wl-title">Waiting list</a>
+</nav>
 <section class="panel" aria-labelledby="testers-title">
-  <h2 id="testers-title">Testing accounts for the team</h2>
-  <p class="muted small">Each person gets three student accounts of their own (a booking rule allows one seat per course
+  <div class="panel-head"><h2 id="testers-title">Testing accounts for the team</h2>
+    {% if can_manage_users %}<form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="team_testing">
+      <button class="pill red" type="submit">Make or top up <span class="arrow" aria-hidden="true">→</span></button></form>{% endif %}</div>
+  <details class="show-more"><summary>About this</summary><p class="muted small">Each person gets three student accounts of their own (a booking rule allows one seat per course
     per email every 18 months, so one account can't hold everything). Between them they hold one of everything a student
     can try, so nobody uses up someone else's example. All sign in with the <code>{{ team_secret }}</code> password, like
     the instructor and demo sign-ins below. The addresses can't receive mail, so nothing is emailed or texted. Press
-    the button again any time: it adds back only what's missing or used up.</p>
+    the button again any time: it adds back only what's missing or used up.</p></details>
   <div class="scroll-x"><table class="table">
     <thead><tr><th>Person</th><th>Classes, credit, company code</th><th>Waiting list, certificate</th><th>Cancelled and changed classes</th></tr></thead>
     <tbody>
@@ -68,18 +38,50 @@
   <p class="small"><strong>Instructor sign-ins</strong> (same password):
     {% for who, email in tester_instructors %}{{ who }}: <code>{{ email }}</code>{{ '; ' if not loop.last }}{% endfor %}.</p>
   {% endif %}
+</section>
+
+<section class="panel" aria-labelledby="td-title">
+  <h2 id="td-title">{{ 'The test classes' if classes else 'Load the test classes' }}</h2>
+  <details class="show-more"><summary>About this</summary><p class="muted small">Seven invented classes at a real location from the schedule, with paid, group and invoice
+    bookings and people waiting. Attendees have made-up <code>@students.example.test</code> addresses, so nothing
+    is ever emailed or texted to them, now or when their bookings are changed (book with your own email to see the GHL
+    messages). Loading again replaces the set
+    (classes on later dates, today's class moved to today). Airtable leaves these classes alone.</p></details>
+  <div class="toolbar">
+    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}
+      <button class="pill red" type="submit">{{ 'Load a fresh set' if classes else 'Load test data' }} <span class="arrow" aria-hidden="true">→</span></button></form>
+    {% if classes %}
+    <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="remove">
+      <button class="btn-small plain" type="submit">Remove the test data</button></form>
+    {% endif %}
+  </div>
+</section>
+
+{% if not refused %}
+<section class="panel" aria-labelledby="team-title">
+  <h2 id="team-title">The team's sign-in</h2>
+  <details class="show-more"><summary>About this</summary><p class="muted small">Staff added on Users have no password, and the test site has no Microsoft sign-in. This gives
+    every Superadmin account that has no password yet the one in the <code>{{ team_secret }}</code>
+    secret (the same idea as the Ops Hub sandbox's test logins). A password someone already has is never changed, and
+    each person can change theirs under My account › Password.</p></details>
+  {% if team_missing %}
+  <p class="small">No password yet: {% for t in team_missing %}<strong>{{ t.display_name }}</strong> ({{ t.email }}, {{ t.roles }}){{ ', ' if not loop.last }}{% endfor %}</p>
   {% if can_manage_users %}
-  <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="team_testing">
-    <button class="pill" type="submit">Make or top up the testing accounts</button></form>
+  <form method="post" action="{{ url_for('admin.test_data_post') }}">{{ csrf_input() }}<input type="hidden" name="do" value="team_passwords">
+    <button class="pill" type="submit">Give them the sign-in password</button></form>
+  {% endif %}
+  {% else %}
+  <p class="small">Every Superadmin account has a password.</p>
   {% endif %}
 </section>
 {% endif %}
 
+
 <section class="panel" aria-labelledby="demo-title">
   <h2 id="demo-title">Demo sign-ins</h2>
-  <p class="muted small">One made-up account for each kind of user, each with something to show. They sign in with the
+  <details class="show-more"><summary>About this</summary><p class="muted small">One made-up account for each kind of user, each with something to show. They sign in with the
     test password (the same one as the test instructors), or open them from Users with View as. Their addresses can't
-    receive anything and are never sent to GHL or Stripe. The test site makes them when it starts.</p>
+    receive anything and are never sent to GHL or Stripe. The test site makes them when it starts.</p></details>
   {% if demo_sign_ins %}
   <table class="table">
     <thead><tr><th>Who</th><th>Sign in as</th><th>What to show</th></tr></thead>
@@ -107,12 +109,12 @@
 
 <section class="panel" aria-labelledby="pr-title">
   <h2 id="pr-title">Practice students on the real schedule</h2>
-  <p class="muted small">Made-up students booked on the classes Airtable gives the test site (real cities, locations,
+  <details class="show-more"><summary>About this</summary><p class="muted small">Made-up students booked on the classes Airtable gives the test site (real cities, locations,
     courses, prices and instructors), so every Ops Hub desk has something to show: paid, phone and invoice seats, people
     waiting for full classes, kits and cards to post, finished classes with attendance, cancellations and refunds,
     students in cancelled classes, moves between dates, card disputes and extra pay. They have made-up
     <code>@{{ practice_domain }}</code> addresses and 555-01xx phone numbers: GHL and Stripe are never sent them, so no
-    email, text or charge goes out, now or when you change their bookings. The test site loads them once when it starts.</p>
+    email, text or charge goes out, now or when you change their bookings. The test site loads them once when it starts.</p></details>
   <p class="small num">{% if practice.seats %}{{ practice.seats }} seats in {{ practice.classes }} classes ·
     {{ practice.waiting }} waiting · {{ practice.shipments }} kits and cards to post · {{ practice.disputes }} card disputes ·
     {{ practice.pay_lines }} extra pay lines{% else %}Not loaded.{% endif %}</p>
@@ -130,12 +132,12 @@
 {% if can_manage_users %}
 <section class="panel" aria-labelledby="ti-title">
   <h2 id="ti-title">Test instructor accounts</h2>
-  <p class="muted small">Every instructor from Airtable gets a portal account here, with their real name, certifications,
+  <details class="show-more"><summary>About this</summary><p class="muted small">Every instructor from Airtable gets a portal account here, with their real name, certifications,
     cities and HUB, so open classes and requests can be tried as each of them. Nobody can be contacted: on the test site
     each instructor's email is replaced by a made-up <code>@{{ domain }}</code> address (it can't receive mail) and their
     phone is left out, and the Airtable sync keeps it that way. Each one signs in with that address and the test
     password, and you can open any of them with <strong>View as</strong> on
-    <a href="{{ url_for('admin.users', q=domain) }}">Users</a>. Making their own password at first sign-in is off here.</p>
+    <a href="{{ url_for('admin.users', q=domain) }}">Users</a>. Making their own password at first sign-in is off here.</p></details>
   {% if not password_set %}<p class="notice warn small" role="status">The test password isn't set: add the secret
     <code>{{ password_secret }}</code> (12 characters or more), publish, then press the button again. Until then the
     accounts open only with View as.</p>{% endif %}
@@ -160,11 +162,11 @@
 {% if not refused %}
 <section class="panel" aria-labelledby="db-title">
   <h2 id="db-title">Double booking</h2>
-  <p class="muted small">Practice classes around one test instructor, to see that nobody can be on two classes at the
+  <details class="show-more"><summary>About this</summary><p class="muted small">Practice classes around one test instructor, to see that nobody can be on two classes at the
     same time: one class they teach, an open class at the same time (they can't see or request it), one that starts as
     theirs ends (they can), and two at the same time the next day (chosen for one, so NBC can't choose them for the
     other). They're at a site from the schedule, in two practice rooms of their own, and nothing is sent to anyone.
-    Making a new set removes the old one.</p>
+    Making a new set removes the old one.</p></details>
   <form method="post" action="{{ url_for('admin.test_data_post') }}" class="toolbar">{{ csrf_input() }}
     <input type="hidden" name="do" value="double_booking">
     <label for="db-who" class="small">Test instructor</label>
@@ -205,10 +207,10 @@
 {% if not refused %}
 <section class="panel" aria-labelledby="wl-title">
   <h2 id="wl-title">Waiting list</h2>
-  <p class="muted small">Two full practice classes about three weeks out, to see the waiting list's rules: class
+  <details class="show-more"><summary>About this</summary><p class="muted small">Two full practice classes about three weeks out, to see the waiting list's rules: class
     <strong>W</strong> is at a co-instructor location (room for 8, one instructor's max 4) and has a waiting list with
     saved cards; class <strong>N</strong> is at a one-instructor location, so it has no waiting list. Everyone has a
-    made-up @students.example.test address: no card is charged and nothing is sent. Making a new set removes the old one.</p>
+    made-up @students.example.test address: no card is charged and nothing is sent. Making a new set removes the old one.</p></details>
   <form method="post" action="{{ url_for('admin.test_data_post') }}" class="toolbar">{{ csrf_input() }}
     <input type="hidden" name="do" value="waitlist_practice">
     <button class="pill red" type="submit">{{ 'Make a new set' if waitlist_set else 'Make the waiting-list set' }} <span class="arrow" aria-hidden="true">→</span></button>
@@ -268,10 +270,10 @@
         <td class="small">{{ c.kind.try_it }}</td></tr>
     {% endfor %}</tbody>
   </table></div>
-  <p class="muted small">Also try: <a href="{{ url_for('console.new_booking') }}">Book by phone or invoice</a> on an open class,
+  <details class="show-more"><summary>About this</summary><p class="muted small">Also try: <a href="{{ url_for('console.new_booking') }}">Book by phone or invoice</a> on an open class,
     <a href="{{ url_for('console.approvals') }}">Refund approvals</a> (a $20 refund is waiting), and
     <a href="{{ url_for('console.find') }}">Find a student</a>. Waiting-list offers go out from the background worker
-    between 8 AM and 6 PM class time.</p>
+    between 8 AM and 6 PM class time.</p></details>
 </section>
 {% endif %}
 {% endif %}

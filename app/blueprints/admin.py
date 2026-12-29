@@ -124,7 +124,7 @@ def home():
     if not (user.is_admin or user.permissions & auth.USER_MANAGEMENT):
         return redirect(url_for("console.home"))
     by_role = db.fetch_all("""
-        SELECT r.code, r.name, r.is_staff, r.is_self_service, r.grants_all,
+        SELECT r.code, r.name, r.is_staff, r.is_self_service, r.grants_all, r.is_service,
                count(DISTINCT a.id) FILTER (WHERE a.status = 'active') AS people
           FROM roles r
           LEFT JOIN user_roles ur ON ur.role_code = r.code AND ur.revoked_at IS NULL
@@ -180,7 +180,8 @@ def users():
     rows = db.fetch_all("""
         SELECT a.id, a.email, a.display_name, a.status, a.deactivated_reason, a.last_sign_in_at, a.created_at,
                coalesce(string_agg(r.name, ', ' ORDER BY r.sort_order) FILTER (WHERE r.code IS NOT NULL), '') AS roles,
-               coalesce(bool_or(r.grants_all), false) AS is_admin
+               coalesce(bool_or(r.grants_all), false) AS is_admin,
+               coalesce(bool_or(r.is_service), false) AS is_service
           FROM user_accounts a
           LEFT JOIN user_roles ur ON ur.user_account_id = a.id AND ur.revoked_at IS NULL
           LEFT JOIN roles r ON r.code = ur.role_code
@@ -192,11 +193,11 @@ def users():
          ORDER BY a.display_name
          LIMIT 201
     """, q=q, role=role, status=status)
-    roles = db.fetch_all("SELECT code, name FROM roles WHERE NOT is_retired ORDER BY sort_order")
+    roles = db.fetch_all("SELECT code, name FROM roles WHERE NOT is_retired AND NOT is_service ORDER BY sort_order")
     me = auth.current_user()
-    for u in rows:     # same rules as start_view_as (which checks them again)
+    for u in rows:     # same rules as start_view_as (which checks them again); nobody signs in as the hub's account
         u["can_view_as"] = ("user.impersonate" in me.permissions and u["id"] != me.id
-                            and u["status"] == "active" and not u["is_admin"])
+                            and u["status"] == "active" and not u["is_admin"] and not u["is_service"])
     return render_template("admin/users.html", rows=rows[:200], more=len(rows) > 200, q=q, role=role,
                            status=status, roles=roles, back=request.full_path.rstrip("?"), tabs=areas.tabs_for(me))
 

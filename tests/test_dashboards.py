@@ -320,7 +320,7 @@ def test_header_links_to_the_dashboard(client, sign_in):
 # --- Sidebar and the records sections --------------------------------------------------
 
 def sidebar(page: str) -> str:
-    return page.split('<details class="side"', 1)[1].split("</details>", 1)[0]
+    return page.split('<details class="side"', 1)[1].split("</nav>", 1)[0]
 
 
 def test_sidebar_sections_follow_permissions(client, sign_in):

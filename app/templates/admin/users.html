@@ -1,8 +1,8 @@
 {% extends "dash/layout.html" %}
 {% block title %}Users{% endblock %}
 {% block heading %}People and <span class="accent">Their Roles</span>{% endblock %}
-{% block subhead %}<p>New accounts start as users; a paid seat makes them students. Instructor and staff roles are given here.</p>
-{% if 'user.manage' in current_user.permissions %}<p><a class="pill small-pill" href="{{ url_for('admin.users_new') }}">Add a person <span class="arrow" aria-hidden="true">→</span></a></p>{% endif %}{% endblock %}
+{% block subhead %}<p>Three roles: Superadmin, Instructor and Student. Customer service works in the NBC Ops Hub.</p>{% endblock %}
+{% block actions %}{% if 'user.manage' in current_user.permissions %}<a class="pill red" href="{{ url_for('admin.users_new') }}">+ Add a person <span class="arrow" aria-hidden="true">→</span></a>{% endif %}{% endblock %}
 {% block panel %}
 <section class="panel">
   <form class="toolbar" method="get" action="{{ url_for('admin.users') }}" role="search">
@@ -19,8 +19,8 @@
     <thead><tr><th>Name</th><th>Email</th><th>Roles</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead>
     <tbody>
     {% for u in rows %}
-      <tr><td><a href="{{ url_for('admin.users_detail', uid=u.id) }}">{{ u.display_name }}</a></td><td>{{ u.email }}</td><td>{{ u.roles or '—' }}</td>
-        <td><span class="status {{ {'active': 'ok', 'suspended': 'bad', 'invited': 'wait'}.get(u.status, 'off') }}">{{ u.status|capitalize }}</span>{% if u.deactivated_reason == 'not_active_1099' %}<br><span class="muted small">Not an active 1099 instructor in Airtable</span>{% endif %}</td>
+      <tr><td><a href="{{ url_for('admin.users_detail', uid=u.id) }}">{{ u.display_name }}</a></td><td>{{ u.email }}</td><td>{% if u.is_service %}<span class="muted">Ops Hub's own account</span>{% else %}{{ u.roles or '—' }}{% endif %}</td>
+        <td><span class="status {{ {'active': 'ok', 'suspended': 'bad', 'invited': 'wait'}.get(u.status, 'off') }}">{{ u.status|capitalize }}</span>{% if u.deactivated_reason == 'not_active_1099' %}<br><span class="muted small">Not an active 1099 instructor</span>{% elif u.deactivated_reason == 'ops_hub_staff' %}<br><span class="muted small">Works in the NBC Ops Hub</span>{% endif %}</td>
         <td class="num">{{ u.last_sign_in_at|office_time }}</td>
         <td><div class="row-actions">
           {% if u.can_view_as %}<form method="post" action="{{ url_for('admin.view_as', uid=u.id) }}">{{ csrf_input() }}

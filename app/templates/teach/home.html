@@ -1,7 +1,11 @@
 {% extends "dash/layout.html" %}
 {% block title %}Instructor dashboard{% endblock %}
-{% block heading %}Hi, {{ current_user.first_name }} <span class="accent">Your Teaching</span>{% endblock %}
-{% block subhead %}<p>The classes you teach, live seat numbers, class-day attendance and your certifications.</p>{% endblock %}
+{% block heading %}Your <span class="accent">Teaching</span>{% endblock %}
+{% block subhead %}<p>Hi, {{ current_user.first_name }}. Your classes, what needs your answer, and your certifications.</p>{% endblock %}
+{% block actions %}{% if instructor %}
+<a class="btn-small" href="{{ url_for('teach.open_classes') }}">Open classes{% if open_count %} ({{ open_count }}){% endif %}</a>
+<a class="btn-small" href="{{ url_for('teach.availability') }}">My availability</a>
+{% endif %}{% endblock %}
 {% block panel %}
 {% if not instructor %}
 <section class="panel">
@@ -10,25 +14,9 @@
 </section>
 {% else %}
 {% set leads = classes|selectattr('role', 'equalto', 'lead')|list %}
-<div class="stats">
-  <div class="stat"><strong class="num">{{ classes|length }}</strong><span>Upcoming classes</span></div>
-  <div class="stat"><strong class="num">{{ leads|length }}</strong><span>As lead instructor</span></div>
-  <div class="stat"><strong class="num">{{ classes|selectattr('role', 'equalto', 'co')|list|length }}</strong><span>As helper instructor</span></div>
-  {% set certified = classes|selectattr('role', 'equalto', 'certified_helper')|list %}
-  {% if certified %}<div class="stat"><strong class="num">{{ certified|length }}</strong><span>As certified helper</span></div>{% endif %}
-  {% set expiring = certs|selectattr('days_left', 'lt', 60)|list %}
-  <div class="stat{{ ' alert-stat' if expiring }}"><strong class="num">{{ expiring|length }}</strong><span>Certifications expiring within 60 days</span></div>
-</div>
-{% if open_count %}
-<section class="panel" aria-labelledby="open-title">
-  <h2 id="open-title">{{ open_count }} open class{{ 'es' if open_count != 1 }} you can request</h2>
-  <p class="small muted">Classes in your cities that still need an instructor. <a href="{{ url_for('teach.open_classes') }}">See them and request</a>.</p>
-</section>
-{% endif %}
 {% if to_confirm %}
-<section class="panel" aria-labelledby="confirm-title">
-  <h2 id="confirm-title">Please confirm</h2>
-  <p class="small muted">Classes in the next {{ window }} days. Confirm you'll be there, or tell NBC now if you can't.</p>
+<section class="panel attention" aria-labelledby="confirm-title">
+  <div class="panel-head"><h2 id="confirm-title">Please confirm</h2><span class="small muted">Classes in the next {{ window }} days</span></div>
   <ul class="list">
     {% for c in to_confirm %}
     <li><span><strong><a href="{{ url_for('teach.class_day', public_id=c.public_id) }}">{{ c.course_name }}</a></strong><br>
@@ -44,12 +32,34 @@
   </ul>
 </section>
 {% endif %}
+<div class="stats">
+  <div class="stat"><strong class="num">{{ classes|length }}</strong><span>Upcoming classes</span></div>
+  <div class="stat"><strong class="num">{{ leads|length }}</strong><span>As lead instructor</span></div>
+  <div class="stat"><strong class="num">{{ classes|selectattr('role', 'equalto', 'co')|list|length }}</strong><span>As helper instructor</span></div>
+  {% set certified = classes|selectattr('role', 'equalto', 'certified_helper')|list %}
+  {% if certified %}<div class="stat"><strong class="num">{{ certified|length }}</strong><span>As certified helper</span></div>{% endif %}
+  {% set expiring = certs|selectattr('days_left', 'lt', 60)|list %}
+  <div class="stat{{ ' alert-stat' if expiring }}"><strong class="num">{{ expiring|length }}</strong><span>Certifications expiring within 60 days</span></div>
+</div>
+{% if recent %}
+<section class="panel" aria-labelledby="past-title">
+  <div class="panel-head"><h2 id="past-title">This past week</h2><span class="small muted">Mark attendance and finish each class</span></div>
+  <ul class="list">
+    {% for c in recent %}
+    <li><span><a href="{{ url_for('teach.class_day', public_id=c.public_id) }}">{{ c.course_name }}</a><br>
+      <span class="meta num">{{ class_date(c.starts_at, c.time_zone) }} · {{ c.site_name }}</span></span>
+      {% if c.status == 'completed' %}<span class="status ok">Finished</span>
+      {% elif c.unmarked %}<a class="btn-small primary" href="{{ url_for('teach.class_day', public_id=c.public_id) }}">Mark {{ c.unmarked }}</a>
+      {% else %}<a class="btn-small primary" href="{{ url_for('teach.class_day', public_id=c.public_id) }}">Finish</a>{% endif %}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 <div class="cols">
   <section class="panel" aria-labelledby="cls-title">
-    <h2 id="cls-title">Upcoming classes</h2>
+    <div class="panel-head"><h2 id="cls-title">Upcoming classes</h2><span class="small muted num">{{ classes|length }} assigned</span></div>
     {% if classes %}
-    <ul class="list">
-      {% for c in classes %}
+    {% macro class_row(c) %}
       <li>
         <span><strong><a href="{{ url_for('teach.class_day', public_id=c.public_id) }}">{{ c.course_name }}</a></strong>{% if c.today %} <span class="status ok">Today: take attendance</span>{% endif %}<br>
           <span class="meta num">{{ class_date(c.starts_at, c.time_zone) }} · {{ class_time(c.starts_at, c.ends_at, c.time_zone) }}</span><br>
@@ -60,30 +70,24 @@
           {% elif c.confirmed_at %}<span class="status ok">Confirmed</span>{% endif %}
         </span>
       </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <div class="empty">No upcoming classes assigned to you yet.</div>
+    {% endmacro %}
+    <ul class="list">{% for c in classes[:6] %}{{ class_row(c) }}{% endfor %}</ul>
+    {% if classes|length > 6 %}
+    <details class="show-more"><summary>Show all {{ classes|length }} classes</summary>
+      <ul class="list">{% for c in classes[6:] %}{{ class_row(c) }}{% endfor %}</ul>
+    </details>
     {% endif %}
-    {% if recent %}
-    <h3 class="sub-head">This past week</h3>
-    <ul class="list">
-      {% for c in recent %}
-      <li><span><a href="{{ url_for('teach.class_day', public_id=c.public_id) }}">{{ c.course_name }}</a><br>
-        <span class="meta num">{{ class_date(c.starts_at, c.time_zone) }} · {{ c.site_name }}</span></span>
-        {% if c.status == 'completed' %}<span class="status ok">Finished</span>
-        {% elif c.unmarked %}<span class="status wait">{{ c.unmarked }} to mark</span>
-        {% else %}<span class="status wait">Ready to finish</span>{% endif %}</li>
-      {% endfor %}
-    </ul>
+    {% else %}
+    <div class="empty">No upcoming classes assigned to you yet. <a href="{{ url_for('teach.open_classes') }}">See open classes</a>.</div>
     {% endif %}
   </section>
   <section class="panel" aria-labelledby="cert-title">
     {% set open_requests = requests|selectattr('status', 'equalto', 'open')|list %}
     {% if requests %}
     <h2 id="req-title">What you've asked NBC</h2>
-    <ul class="list">
-      {% for r in requests %}
+    {% set closed_requests = requests|rejectattr('status', 'equalto', 'open')|list %}
+    {% if not open_requests %}<p class="small muted">Nothing waiting with NBC.</p>{% endif %}
+    {% macro request_row(r) %}
       <li><span>{% if r.kind == 'cant_teach' %}<strong>Can't teach</strong> {{ r.course_name }}<br><span class="meta num">{{ class_date(r.starts_at, r.time_zone) }} · {{ r.site_name }}</span>
                 {% else %}<strong>Availability change</strong><br><span class="meta">{{ (r.details.available_days or [])|join(', ') }} · {{ (r.details.available_times or [])|join(', ') }}{% if r.details.away_from %} · away {{ r.details.away_from }}{% if r.details.away_to and r.details.away_to != r.details.away_from %} to {{ r.details.away_to }}{% endif %}{% endif %}</span>{% endif %}
           <br><span class="meta num">Sent {{ r.created_at|office_time }}{% if r.handled_note %} · NBC: {{ r.handled_note }}{% endif %}</span></span>
@@ -92,10 +96,14 @@
           {% if r.status == 'open' and not r.availability_request_id %}<form method="post" action="{{ url_for('teach.request_withdraw', request_id=r.id) }}">{{ csrf_input() }}
             <button class="btn-small plain" type="submit">Withdraw</button></form>{% endif %}
         </span></li>
-      {% endfor %}
-    </ul>
+    {% endmacro %}
+    {% if open_requests %}<ul class="list">{% for r in open_requests %}{{ request_row(r) }}{% endfor %}</ul>{% endif %}
+    {% if closed_requests %}
+    <details class="show-more"><summary>Earlier requests ({{ closed_requests|length }})</summary>
+      <ul class="list">{% for r in closed_requests %}{{ request_row(r) }}{% endfor %}</ul>
+    </details>
     {% endif %}
-    <p class="small"><a href="{{ url_for('teach.availability') }}">Your availability</a>: see what NBC has and ask for a change.</p>
+    {% endif %}
     <h2 id="cert-title">Certifications</h2>
     {% if certs %}
     <ul class="list">

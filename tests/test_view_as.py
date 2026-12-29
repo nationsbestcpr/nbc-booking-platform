@@ -49,7 +49,7 @@ def test_admin_sees_the_app_as_a_student_and_comes_back(client, sign_in, uid, q)
     res = view_as(client, student)
     assert res.status_code == 302 and res.headers["Location"] == "/dashboard"
     page = text_of(client.get("/my"))
-    assert "Viewing as Alex Alder" in page and "Return to my account" in page and "Your Classes" in page
+    assert "Viewing as Alex Alder" in page and "Return to my account" in page and 'Your <span class="accent">Classes</span>' in page
     assert client.get("/admin").status_code == 403                    # their access, not the admin's
     res = stop(client)
     assert res.headers["Location"] == f"/admin/users/{student}"

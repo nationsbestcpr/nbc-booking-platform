@@ -4,7 +4,11 @@
 {% block subhead %}<p>Each connection to another platform: whether it's set up, whether it's working, and what needs a look.</p>{% endblock %}
 {% block panel %}
 {% set can = current_user.permissions %}
-<div class="int-grid">
+<nav class="section-nav" aria-label="On this page">
+  <a href="#int-top">Connections</a><a href="#portal">Student portal and instructors</a><a href="#class-search">Class search</a>
+  <a href="#unsynced-title">Not synced yet</a><a href="#prob-title">Open problems</a><a href="#runs-title">Background runs</a>
+</nav>
+<div class="int-grid" id="int-top">
   {% for c in cards %}
   <section class="panel int-card" aria-labelledby="int-{{ c.key }}">
     <div class="panel-head"><h2 id="int-{{ c.key }}">{{ c.name }}</h2><span class="status {{ c.state }}">{{ c.label }}</span></div>

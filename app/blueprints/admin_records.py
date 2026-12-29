@@ -419,8 +419,35 @@ def settings():
           FROM app_settings s LEFT JOIN user_accounts a ON a.id = s.updated_by_user_id
          ORDER BY s.key
     """)
+    groups: dict[str, list] = {title: [] for title, _ in SETTING_GROUPS}
     for r in rows:
         r["kind"] = _setting_kind(r["key"], r["value"])
         r["json"] = json.dumps(r["value"], indent=1) if r["kind"] in ("fixed", "idmap") else None
+        r["long"] = bool(r["json"]) and (len(r["json"]) > 160 or r["json"].count("\n") > 4)
         r["names"] = sorted(ID_MAP_SETTINGS.get(r["key"], ()))
-    return render_template("admin/settings.html", rows=rows, locked=LOCKED_SETTINGS, **_ctx())
+        groups[_setting_group(r["key"])].append(r)
+    return render_template("admin/settings.html", rows=rows, groups=[(t, g) for t, g in groups.items() if g],
+                           locked=LOCKED_SETTINGS, **_ctx())
+
+
+# 12/29: the settings page in groups (it was one list of 70+ rows).
+SETTING_GROUPS = [
+    ("Booking and checkout", ("checkout_", "stripe_checkout", "phone_link", "invoice_", "require_birth", "same_course",
+                              "bring_a_friend", "class_search", "invite_link")),
+    ("Changes, credit and refunds", ("self_transfer", "transfer_cutoff", "credit_", "large_refund", "certificate_delay")),
+    ("Waiting list", ("waitlist_",)),
+    ("Instructors and helpers", ("co_instructor", "certified_helper", "confirm_", "unconfirmed_", "attendance_",
+                                 "instructor_drop", "roster_", "bids_", "hub_first", "coverage_", "rule_a", "cert_cost")),
+    ("Messages and links", ("community_url", "google_review", "class_survey", "customer_service_contact", "red_cross_support",
+                            "ghl_", "business_hours")),
+    ("Recruiting", ("vendor_", "recruiting_", "associate_")),
+    ("System", ("environment", "airtable_", "enrollware_", "retention_")),
+    ("Other", ()),
+]
+
+
+def _setting_group(key: str) -> str:
+    for title, prefixes in SETTING_GROUPS:
+        if any(key.startswith(p) for p in prefixes):
+            return title
+    return "Other"

@@ -1,7 +1,11 @@
 {% extends "dash/layout.html" %}
 {% block title %}User management{% endblock %}
-{% block heading %}Hi, {{ current_user.first_name }} <span class="accent">User Management</span>{% endblock %}
-{% block subhead %}<p>Who can sign in, what each role allows, and which tools may call the booking engine. The desk itself is in the NBC Ops Hub.</p>{% endblock %}
+{% block heading %}Superadmin <span class="accent">Overview</span>{% endblock %}
+{% block subhead %}<p>Hi, {{ current_user.first_name }}. People and access to the booking app. Customer service works in the NBC Ops Hub.</p>{% endblock %}
+{% block actions %}{% if current_user.has_permission('user.manage') %}
+<a class="btn-small" href="{{ url_for('admin.users_new') }}">+ Add a person</a>
+<a class="btn-small" href="{{ url_for('admin.users') }}">All users</a>
+{% endif %}{% endblock %}
 {% block panel %}
 {% if cutover and (cutover.retired is not sameas true or cutover.on_enrollware) %}
 <p class="notice warn">Enrollware still takes bookings{% if cutover.on_enrollware %} in {{ cutover.on_enrollware }} cit{{ 'y' if cutover.on_enrollware == 1 else 'ies' }}{% endif %}. <a href="{{ url_for('admin.cutover') }}">Cutover and import</a> moves every city here and brings its upcoming registrations across.</p>
@@ -18,12 +22,11 @@
 
 <div class="cols">
   <section class="panel" aria-labelledby="people-title">
-    <div class="panel-head"><h2 id="people-title">People by role</h2>
-      {% if current_user.has_permission('user.manage') %}<a class="pill" href="{{ url_for('admin.users_new') }}">Add a person</a>{% endif %}</div>
+    <div class="panel-head"><h2 id="people-title">People by role</h2></div>
     <div class="scroll-x"><table class="table">
       <thead><tr><th>Role</th><th class="num">People</th><th></th></tr></thead>
       <tbody>
-      {% for r in by_role %}
+      {% for r in by_role if not r.is_service %}
         <tr><td><strong>{{ r.name }}</strong>{% if r.is_self_service %} <span class="muted small">(given automatically)</span>{% endif %}</td>
           <td class="num">{{ r.people }}</td>
           <td><div class="row-actions">
@@ -32,7 +35,7 @@
       {% endfor %}
       </tbody>
     </table></div>
-    <p class="muted small">Staff and instructors are added here and sign in {% if sign_in_ways %}with {{ sign_in_ways|join(' or ') }} using that email{% else %}with that email and a password (Microsoft and Google sign-in aren't set up here){% endif %}. New customer accounts start as User; a paid seat makes them a Student.</p>
+    <p class="muted small">Add Superadmins and instructors with <strong>Add a person</strong>; they sign in {% if sign_in_ways %}with {{ sign_in_ways|join(' or ') }} using that email{% else %}with that email and a password (Microsoft and Google sign-in aren't set up here){% endif %}. Customer accounts are Students from the start. The Ops Hub acts through its own account (no sign-in).</p>
   </section>
 
   <section class="panel" aria-labelledby="log-title">
@@ -49,14 +52,11 @@
 
 {% if fallback %}
 <section class="panel" aria-labelledby="fallback-title">
-  <h2 id="fallback-title">Fallback pages <span class="muted small">(Superadmin only, until the Ops Hub's screens are live)</span></h2>
-  <p class="muted small">The desk's pages: the Ops Hub does this work through the API. Only a Superadmin can open them. Classes, instructors, locations, integrations, settings and the action log are in the sidebar.</p>
-  <div class="cols">
-    {% for label, items in fallback %}
-    <div><h3>{{ label }}</h3>
-      <ul class="list">{% for e, l in items %}<li><a href="{{ url_for(e) }}">{{ l }}</a></li>{% endfor %}</ul></div>
-    {% endfor %}
-  </div>
+  <div class="panel-head"><h2 id="fallback-title">Desk pages</h2><span class="small muted">Backup for the Ops Hub · Superadmin only</span></div>
+  {% for label, items in fallback %}
+  <div class="link-group"><h3>{{ label }}</h3>
+    <div class="section-nav">{% for e, l in items %}<a href="{{ url_for(e) }}">{{ l }}</a>{% endfor %}</div></div>
+  {% endfor %}
 </section>
 {% endif %}
 {% endblock %}

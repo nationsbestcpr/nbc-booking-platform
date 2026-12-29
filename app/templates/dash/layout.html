@@ -6,15 +6,17 @@
     <summary>Menu <span class="muted small">· {{ area_title }}</span></summary>
     <nav aria-label="{{ area_title }}">
       <a class="side-title" href="{{ url_for(area_home) }}">{{ area_title }}</a>
+      {% set long_nav = (nav|map(attribute="items")|map("length")|sum) > 14 %}
       {% for section in nav %}
-      <div class="side-section">
-        <span class="side-label">{{ section.label }}</span>
+      {% set here = section["items"]|selectattr("current")|list %}
+      <details class="side-section"{% if not long_nav or loop.first or here or section.label not in ("Recruiting", "My account", "System") %} open{% endif %}>
+        <summary class="side-label">{{ section.label }}</summary>
         <ul>
           {% for item in section["items"] %}
           <li><a href="{{ url_for(item.endpoint) }}"{% if item.current %} aria-current="page"{% endif %}>{{ item.label }}</a></li>
           {% endfor %}
         </ul>
-      </div>
+      </details>
       {% endfor %}
     </nav>
   </details>
@@ -25,14 +27,19 @@
   </script>
 
   <div class="dash">
+    {# 12/29: a slim header (title, one short line, the page's main actions on the right) so the page's own content
+       and buttons start near the top. Longer explanations go in the help block, closed by default. #}
     <header class="dash-head">
       <div class="stack">
         <span class="eyebrow">{% block eyebrow %}{{ area_title }}{% endblock %}</span>
         <h1>{% block heading %}{% endblock %}</h1>
         {% block subhead %}{% endblock %}
       </div>
-      <span class="role-badge">{{ current_user.main_role.name }}</span>
+      {% set page_actions %}{% block actions %}{% endblock %}{% endset %}
+      {% if page_actions|trim %}<div class="dash-actions">{{ page_actions }}</div>{% endif %}
     </header>
+    {% set page_help %}{% block help %}{% endblock %}{% endset %}
+    {% if page_help|trim %}<details class="help"><summary>How this works</summary><div class="help-body">{{ page_help }}</div></details>{% endif %}
 
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for category, message in messages %}

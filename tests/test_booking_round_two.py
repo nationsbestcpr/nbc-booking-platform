@@ -73,7 +73,7 @@ def test_booking_for_others_links_everyone_in_ghl_and_invites_them(fake, on_sale
     staff1, staff2 = unique_email("staff"), unique_email("staff")
     signed_in_as(client, buyer)
     page = text_of(client.get(f"/book/{on_sale['public_id']}?seats=2"))
-    assert "Every person needs their own email address." in page
+    assert "Each person needs their own email." in page
     assert "We'll email them an invite to make their own account" in page
     res = booking_form(client, on_sale, seats=2, attends="no", others=[("Sam", staff1), ("Lee", staff2)])
     assert res.status_code == 303

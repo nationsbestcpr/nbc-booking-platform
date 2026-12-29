@@ -2,11 +2,11 @@
 {% block title %}{{ account.display_name }}{% endblock %}
 {% block heading %}{{ account.display_name }}{% endblock %}
 {% block subhead %}<p>{{ account.email }}</p>{% endblock %}
+{% block actions %}<a class="btn-small plain" href="{{ url_for('admin.users') }}">← All users</a>{% endblock %}
 {% block panel %}
-<p><a href="{{ url_for('admin.users') }}" style="color:var(--navy);font-weight:600">← All users</a></p>
 <div class="cols">
   <section class="panel" aria-labelledby="roles-title">
-    <h2 id="roles-title">Roles</h2>
+    <h2 id="roles-title">Role</h2>
     {% if grants %}
     <div class="scroll-x"><table class="table">
       <thead><tr><th>Role</th><th>City</th><th>Given</th><th></th></tr></thead>
@@ -37,7 +37,12 @@
         <select id="city_id" name="city_id"><option value="">All cities</option>{% for c in cities %}<option value="{{ c.id }}">{{ c.name }}, {{ c.state_code }}</option>{% endfor %}</select></div>
       <button class="pill plain" type="submit">Give role</button>
     </form>
-    <p class="muted small">Each person has one role: giving a new one replaces the old one. Student is given automatically to customers, so it can't be given here; an instructor or staff member who wants to take a class books it with a separate student account (another email). Only a Superadmin can give or remove the Superadmin role, and the last Superadmin can't be removed. A city limits a staff role to that city's classes.</p>
+    <p class="muted small">One role per person: giving a new one replaces the old one.</p>
+    <details class="show-more"><summary>More about roles</summary><ul class="muted small">
+      <li>Customers are students automatically, so Student isn't given here.</li>
+      <li>An instructor or Superadmin who wants to take a class books it with a separate student account (another email).</li>
+      <li>Only a Superadmin can give or remove Superadmin, and the last Superadmin can't be removed.</li>
+      <li>A city limits the role to that city's classes.</li></ul></details>
     {% if removed %}
     <h3>Removed roles</h3>
     <ul class="list">{% for g in removed %}

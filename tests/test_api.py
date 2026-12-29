@@ -219,7 +219,7 @@ def test_staff_are_sent_to_the_ops_hub_and_old_pages_are_superadmin_only(real_ap
     c = real_app.test_client()
     _sign_in(c, "admin@example.test")
     page = text_of(c.get("/admin"))
-    assert "User Management" in page and "Fallback pages" in page and "Add a person" in page
+    assert "Superadmin" in page and "Desk pages" in page and "Add a person" in page
     for path in ("/console/find", "/console/refunds", "/admin/classes", "/admin/waitlists"):
         assert c.get(path).status_code == 200, path
     c = real_app.test_client()

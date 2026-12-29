@@ -5,7 +5,7 @@
 {% set d = local_dt(s.starts_at, s.time_zone) %}
 <div class="wrap">
   <div class="auth book">
-    <aside class="auth-side" aria-labelledby="class-title">
+    <aside class="auth-side" aria-labelledby="class-title"><div class="side-stick">
       <span class="eyebrow" style="color:#ffb3b8">Book your seat</span>
       <h1 id="class-title">{{ s.course_name }}</h1>
       <ul>
@@ -15,7 +15,7 @@
         {% if s.parking_notes_public %}<li><span>Parking: {{ s.parking_notes_public }}</span></li>{% endif %}
       </ul>
       <p class="num" style="color:#d9d9ee">{% if s.on_sale and s.seats_left > 0 %}Seats available{% elif s.on_sale %}This class is full.{% else %}This class isn't on sale.{% endif %}</p>
-    </aside>
+    </div></aside>
 
     {% if s.on_sale and s.seats_left <= 0 and wait.open %}
     <div class="auth-form">
@@ -134,8 +134,8 @@
 
           <h2>Who's attending</h2>
           <div class="notice email-rule" role="note" id="email-rule">
-            <p><strong>Every person needs their own email address.</strong> The Red Cross emails each certificate to the person's own address, so two people can't share one, even when one person pays (an employer booking a team, for example).</p>
-            <p class="small">One email can take the same course once every 18 months. Different courses on one email are fine.</p>
+            <p><strong>Each person needs their own email.</strong> The Red Cross sends each certificate to that person's address.</p>
+            <details class="show-more small"><summary>Why?</summary><p class="small">Two people can't share an email, even when one person pays for both (an employer booking a team, say). One email can take the same course once every 18 months; different courses on one email are fine.</p></details>
           </div>
           <p class="alert" role="alert" id="email-clash" hidden></p>
           {% for i in range(seats) %}
@@ -222,13 +222,14 @@
           <div class="field credit-field">
             <label for="credit_code">Credit or company code <span class="muted">(optional)</span></label>
             <input type="text" id="credit_code" name="credit_code" value="{{ form.get('credit_code', '') }}" placeholder="NBC-XXXX-XXXX" autocomplete="off" maxlength="20" style="max-width:16rem;text-transform:uppercase">
-            <span class="hint">An NBC credit code from an earlier booking takes its amount off. A company code from your employer pays for the seats it covers.</span>
+            <span class="hint">A credit code from an earlier booking, or a company code from your employer.</span>
           </div>
 
+          <div class="book-submit">
           <div class="total-bar" aria-live="polite">
             <span>Total</span>
             <strong class="num" id="book-total" data-seats="{{ seats }}">{{ (s.offers[0].price_cents * seats)|money if s.offers else '' }}</strong>
-            <span class="small muted">Discount codes go in on the payment page; a credit code above comes off there.</span>
+            <span class="small muted">Codes come off on the payment page.</span>
           </div>
 
           {% if testing %}
@@ -238,6 +239,7 @@
           {% if card_note %}<p class="small muted">Stripe keeps your card (NBC never sees the number), so if you change to a class that costs more, we can charge the difference without sending you a new payment page.</p>{% endif %}
           <button class="pill red" type="submit" style="align-self:flex-start">Continue to payment <span class="arrow" aria-hidden="true">→</span></button>
           {% endif %}
+          </div>
         </div>
       </form>
       <script>

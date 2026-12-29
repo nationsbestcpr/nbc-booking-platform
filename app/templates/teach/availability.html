@@ -1,7 +1,8 @@
 {% extends "dash/layout.html" %}
 {% block title %}Availability{% endblock %}
 {% block heading %}Your <span class="accent">Availability</span>{% endblock %}
-{% block subhead %}<p>When you can teach, as NBC has it. Ask for a change here; the operations team updates it, usually within a working day.</p>{% endblock %}
+{% block subhead %}<p>When you can teach, as NBC has it. Ask for a change below.</p>{% endblock %}
+{% block help %}<p>The operations team updates your availability, usually within a working day. If a change rules out a class you're assigned to, the form asks whether you'll still teach it.</p>{% endblock %}
 {% block panel %}
 {% if not me %}
 <section class="panel"><p class="muted">Your account isn't linked to an instructor record yet. Ask the operations team to link it.</p></section>
@@ -62,7 +63,7 @@
       </ul>
     </div>
     {% endif %}
-    <button class="pill red" type="submit" style="align-self:flex-start">Send to NBC <span class="arrow" aria-hidden="true">→</span></button>
+    <div class="form-actions"><button class="pill red" type="submit">Send to NBC <span class="arrow" aria-hidden="true">→</span></button></div>
   </form>
 </section>
 {% endif %}
