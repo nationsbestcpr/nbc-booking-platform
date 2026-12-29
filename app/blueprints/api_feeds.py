@@ -47,7 +47,9 @@ def feed_classes():
     lim, after = _page()
     rows = db.fetch_all("""
         SELECT s.id AS seq, s.public_id, s.starts_at, s.ends_at, s.time_zone, s.local_date, s.status, s.is_published,
-               s.cancel_reason, s.delivery_mode, s.updated_at, cf.code AS course_family, cf.name AS course_family_name,
+               s.cancel_reason, s.delivery_mode, s.updated_at,
+               s.roster_verified_at, s.class_over_at, s.finalized_at, s.class_notes,   -- 0034: class day, finalized
+ cf.code AS course_family, cf.name AS course_family_name,
                s.red_cross_class_numbers,
                si.name AS site_name, si.city AS site_city, m.name AS city_name, m.state_code,
                lis.location_name AS airtable_location_name,

@@ -494,3 +494,10 @@ INSERT INTO app_settings (key, value, description) VALUES
   ('virtual_join_default', '"Your instructor emails the Zoom link the day before class. Join 10 minutes early from a computer with a camera, with your kit open beside you."',
    'Virtual classes: how to join, when a class has no Zoom link of its own yet (shown in the confirmation and on the booking).')
 ON CONFLICT (key) DO NOTHING;
+
+-- 0034: class day
+INSERT INTO app_settings (key, value, description) VALUES
+  ('roster_lock_minutes', '{"blended": 5, "classroom": 15, "virtual": 5}',
+   'Class day: minutes after the start when the instructor can verify the roster; after that a student who hasn''t '
+   'checked in can only be a No show (Red Cross rule on late arrivals). By class type.')
+ON CONFLICT (key) DO NOTHING;

@@ -45,6 +45,7 @@ def session_by_public_id(public_id: str) -> dict | None:
         SELECT s.id, s.public_id, s.metro_id, s.status, s.starts_at, s.ends_at, s.time_zone, s.local_date,
                s.delivery_mode, s.roster_exported_at, s.airtable_lead_instructor, s.airtable_co_instructor,
                s.cancelled_at, s.cancel_reason, s.course_family_id,
+               s.roster_verified_at, s.class_over_at, s.finalized_at, s.class_notes, s.finalize_review,
                cf.name AS course_name, cf.code AS course_code, si.name AS site_name, si.address_line1,
                si.city AS site_city, si.state_code AS site_state, m.name AS city_name, m.slug AS city_slug,
                av.sold_seats, av.seat_limit, av.seats_left, av.waitlist_count, av.held_seats
@@ -123,6 +124,7 @@ def mark(s: dict, registration_public_id: str, what: str) -> dict:
             raise AttendanceError("That student isn't in this class.")
         if r["status"] not in MARKABLE:
             raise AttendanceError("This seat isn't booked, so it can't be marked.")
+        late_rule(conn, s, r["id"], what)
         by_assignment = can["assignment"]["id"] if (can["assignment"] and not can["office"]) else None
         conn.execute(text("""
             INSERT INTO attendance_marks (registration_id, mark, marked_by_assignment_id, marked_by_user_id)
@@ -148,39 +150,151 @@ def mark(s: dict, registration_public_id: str, what: str) -> dict:
     return {"status": new}
 
 
+# --- The class-day checklist and "Finalize the Class" (0034, build checklist item 8) -----------------------------
+
+REVIEW = {"delivered": "The class was delivered according to American Red Cross guidelines",
+          "roster": "The roster is complete",
+          "graded": "Every student is graded"}
+
+
+def lock_minutes(s: dict) -> int:
+    v = db.fetch_value("SELECT value FROM app_settings WHERE key = 'roster_lock_minutes'") or {}
+    try:
+        return int((v if isinstance(v, dict) else {}).get(s["delivery_mode"], 15))
+    except (TypeError, ValueError):
+        return 15
+
+
+def late_rule(conn, s: dict, registration_id: int, what: str) -> None:
+    """After the roster is verified, a student who hadn't checked in can only be a No show (Red Cross rule)."""
+    verified = conn.execute(text("SELECT roster_verified_at FROM sessions WHERE id = :s"), {"s": s["id"]}).scalar()
+    if verified is None or what in ("no_show", "cleared"):
+        return
+    came = conn.execute(text("""SELECT checked_in_at IS NOT NULL OR EXISTS (SELECT 1 FROM roster_signatures rs
+                                   WHERE rs.registration_id = r.id) FROM registrations r WHERE r.id = :r"""),
+                        {"r": registration_id}).scalar()
+    if not came:
+        raise AttendanceError("The roster was verified, so a student who arrives after that can't join the class "
+                              "(Red Cross rule on late arrivals). Mark them No show; NBC will help them rebook.")
+
+
+def checklist(s: dict, students: list[dict]) -> dict:
+    """Where the class is in the class-day checklist."""
+    now = datetime.now(ZoneInfo(s["time_zone"]))
+    booked = [r for r in students if r["status"] in ("confirmed", "awaiting_payment", "completed", "no_show")]
+    present = [r for r in booked if r["status"] != "no_show"]
+    signs = s["delivery_mode"] != "virtual"
+    signed = sum(1 for r in present if r.get("signed"))
+    graded = sum(1 for r in booked if r["status"] in ("completed", "no_show"))
+    unsigned_complete = [r for r in booked if r["status"] == "completed" and signs and not r.get("signed")]
+    opens = s["starts_at"].astimezone(now.tzinfo) + timedelta(minutes=lock_minutes(s))
+    steps_done = bool(s["roster_verified_at"]) and bool(s["class_over_at"]) and graded == len(booked) \
+        and not unsigned_complete
+    return {"signs": signs, "signed": signed, "present": len(present), "booked": len(booked), "graded": graded,
+            "checked_in": sum(1 for r in booked if r["checked_in_at"]),
+            "complete": sum(1 for r in booked if r["status"] == "completed"),
+            "no_show": sum(1 for r in booked if r["status"] == "no_show"),
+            "unsigned_complete": unsigned_complete, "verify_opens_at": opens, "can_verify": now >= opens,
+            "verified_at": s["roster_verified_at"], "over_at": s["class_over_at"], "ready": steps_done,
+            "finalized_at": s["finalized_at"], "review": REVIEW, "lock_minutes": lock_minutes(s)}
+
+
+def _class_day_step(s: dict, column: str, action: str, *, guard=None) -> None:
+    can = access(s)
+    if not can["can_finish"]:
+        raise AttendanceError("You can't change this class's checklist now.")
+    if guard:
+        guard()
+    with db.transaction() as conn:
+        done = conn.execute(text(f"UPDATE sessions SET {column} = coalesce({column}, now()) WHERE id = :s "
+                                 f"RETURNING {column}"), {"s": s["id"]}).scalar()
+        audit.record(conn, action, "session", s["id"], after={column: done.isoformat() if done else None})
+
+
+def verify_roster(s: dict) -> None:
+    """Step 2: the roster is complete and verified (from the start + the late-arrival minutes)."""
+    def guard():
+        opens = s["starts_at"] + timedelta(minutes=lock_minutes(s))
+        if datetime.now(opens.tzinfo) < opens:
+            raise AttendanceError(f"You can verify the roster from {lock_minutes(s)} minutes after the start.")
+    _class_day_step(s, "roster_verified_at", "class.roster_verified", guard=guard)
+
+
+def class_over(s: dict) -> None:
+    """Step 3: the class is over."""
+    def guard():
+        if not s["roster_verified_at"]:
+            raise AttendanceError("Verify the roster first.")
+    _class_day_step(s, "class_over_at", "class.over", guard=guard)
+
+
+def finalize(s: dict, notes: str, review: dict) -> dict:
+    """Step 7: Finalize the Class. Records the time and who did it, the notes and the review, closes the class and
+    makes the pay records (as finishing did). The database refuses it with a grade, signature or review missing."""
+    can = access(s)
+    if not can["can_finish"]:
+        raise AttendanceError("You can't finalize this class.")
+    if not all(review.get(k) for k in REVIEW):
+        raise AttendanceError("Tick all three review boxes to finalize.")
+    user = auth.current_user()
+    try:
+        with db.transaction() as conn:
+            conn.execute(text("""
+                UPDATE sessions SET class_notes = nullif(:n, ''), finalize_review = CAST(:r AS jsonb),
+                       finalized_at = now(), finalized_by_user_id = :u
+                 WHERE id = :s AND finalized_at IS NULL
+            """), {"s": s["id"], "n": (notes or "").strip()[:2000], "u": user.id,
+                   "r": __import__("json").dumps({k: True for k in REVIEW})})
+            done = _close(conn, s)
+            audit.record(conn, "class.finalize", "session", s["id"],
+                         after={**done, "notes": bool((notes or "").strip())})
+    except Exception as exc:                                    # noqa: BLE001 - the database's reason, plainly
+        detail = str(getattr(exc, "orig", exc)).splitlines()[0]
+        if "can't be finalized" in detail:
+            raise AttendanceError("Not yet: " + detail.split("finalized: ", 1)[-1] + ".") from exc
+        raise
+    return done
+
+
 def finish(s: dict) -> dict:
     """Close the class once every student has a result; one pay record per instructor at their rate."""
     can = access(s)
     if not can["can_finish"]:
         raise AttendanceError("You can't finish this class.")
     with db.transaction() as conn:
-        conn.execute(text("SELECT 1 FROM sessions WHERE id = :s FOR NO KEY UPDATE"), {"s": s["id"]})
-        left = conn.execute(text("""
-            SELECT count(*) FROM registrations WHERE session_id = :s AND status IN ('confirmed', 'awaiting_payment')
-        """), {"s": s["id"]}).scalar()
-        if left:
-            raise AttendanceError(f"{left} student{'s' if left != 1 else ''} still need{'' if left != 1 else 's'} "
-                                  "Complete or No show.")
-        conn.execute(text("UPDATE sessions SET status = 'completed' WHERE id = :s"), {"s": s["id"]})
-        made, missing = 0, []
-        for a in conn.execute(text("""
-            UPDATE assignments SET status = 'completed' WHERE session_id = :s AND status = 'assigned'
-            RETURNING id, instructor_id, role, rate_cents
-        """), {"s": s["id"]}).mappings().all():
-            rate = a["rate_cents"]
-            if rate is None:
-                rate = conn.execute(text("""
-                    SELECT rate_cents FROM rate_card WHERE course_family_id = :f AND role = :r AND effective @> :d
-                """), {"f": s["course_family_id"], "r": a["role"], "d": s["local_date"]}).scalar()
-            if rate is None:
-                missing.append(a["role"])
-                continue
-            conn.execute(text("""
-                INSERT INTO pay_records (assignment_id, instructor_id, session_id, role, amount_cents)
-                VALUES (:a, :i, :s, :r, :amt) ON CONFLICT (assignment_id) DO NOTHING
-            """), {"a": a["id"], "i": a["instructor_id"], "s": s["id"], "r": a["role"], "amt": rate})
-            made += 1
-        audit.record(conn, "class.finish", "session", s["id"], after={"pay_records": made, "missing_rates": missing})
+        done = _close(conn, s)
+        audit.record(conn, "class.finish", "session", s["id"], after=done)
+    return done
+
+
+def _close(conn, s: dict) -> dict:
+    """Close the class once every student has a result; one pay record per instructor at their rate."""
+    conn.execute(text("SELECT 1 FROM sessions WHERE id = :s FOR NO KEY UPDATE"), {"s": s["id"]})
+    left = conn.execute(text("""
+        SELECT count(*) FROM registrations WHERE session_id = :s AND status IN ('confirmed', 'awaiting_payment')
+    """), {"s": s["id"]}).scalar()
+    if left:
+        raise AttendanceError(f"{left} student{'s' if left != 1 else ''} still need{'' if left != 1 else 's'} "
+                              "Complete or No show.")
+    conn.execute(text("UPDATE sessions SET status = 'completed' WHERE id = :s"), {"s": s["id"]})
+    made, missing = 0, []
+    for a in conn.execute(text("""
+        UPDATE assignments SET status = 'completed' WHERE session_id = :s AND status = 'assigned'
+        RETURNING id, instructor_id, role, rate_cents
+    """), {"s": s["id"]}).mappings().all():
+        rate = a["rate_cents"]
+        if rate is None:
+            rate = conn.execute(text("""
+                SELECT rate_cents FROM rate_card WHERE course_family_id = :f AND role = :r AND effective @> :d
+            """), {"f": s["course_family_id"], "r": a["role"], "d": s["local_date"]}).scalar()
+        if rate is None:
+            missing.append(a["role"])
+            continue
+        conn.execute(text("""
+            INSERT INTO pay_records (assignment_id, instructor_id, session_id, role, amount_cents)
+            VALUES (:a, :i, :s, :r, :amt) ON CONFLICT (assignment_id) DO NOTHING
+        """), {"a": a["id"], "i": a["instructor_id"], "s": s["id"], "r": a["role"], "amt": rate})
+        made += 1
     return {"pay_records": made, "missing_rates": missing}
 
 

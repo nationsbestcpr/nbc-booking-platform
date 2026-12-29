@@ -111,7 +111,7 @@
 {{ class_rows(found, book_endpoint=book_endpoint, book_label=book_label, link_target=link_target) }}
 {{ pager(found, endpoint, anchor) }}
 {% if city_links %}<nav class="city-links" aria-label="Classes by city"><span class="small muted">Classes by city:</span>
-  {% for c in found.cities %}<a class="small" href="/{{ c.slug }}/">{{ c.name }}{% if c.slug != 'online' %}, {{ c.state_code }}{% endif %}</a>{% endfor %}</nav>{% endif %}
+  {% for c in found.cities if c.slug != 'online' %}<a class="small" href="/{{ c.slug }}/">{{ c.name }}, {{ c.state_code }}</a>{% endfor %}</nav>{% endif %}
 {% endif %}
 {% endmacro %}
 

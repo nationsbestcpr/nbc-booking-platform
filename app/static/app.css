@@ -619,3 +619,12 @@ details.group-fold[open] > summary { margin-bottom: 12px; }
 .book-submit { position: sticky; bottom: 0; z-index: 5; background: var(--white); border-top: 1px solid var(--line); padding: 12px 0; display: flex; flex-direction: column; gap: 10px; }
 .book-submit .total-bar { border-top: 0; padding-top: 0; margin: 0; }
 @media (max-width: 900px) { .book .side-stick { position: static; } }
+/* 0034: the class-day checklist */
+.day-tracker { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 14px; background: #f6f6fb; border-radius: 12px; margin-bottom: 12px; }
+.day-tracker .ok strong { color: #1d7a46; } .day-tracker .bad strong { color: var(--red); }
+.day-steps { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.day-step { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 12px; align-items: start; }
+.day-step .day-num { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: .85rem; background: #ececf6; color: var(--navy); }
+.day-step.done .day-num { background: #1d7a46; color: #fff; }
+.day-step p { margin: 2px 0 6px; }
+.finalize-form label.check { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0; }

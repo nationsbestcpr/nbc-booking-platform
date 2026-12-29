@@ -8,7 +8,7 @@
 {% block actions %}
 <a class="btn-small" href="{{ url_for('teach.home') }}">← My classes</a>
 {% if can.class_day and s.status != 'cancelled' and can.can_mark and students %}<a class="btn-small" href="{{ url_for('teach.class_sign_sheet', public_id=s.public_id) }}">Sign-in sheet</a>{% endif %}
-{% if can.teaches and can.can_finish and s.status != 'completed' %}<a class="btn-small" href="#fin-title">Finish the class</a>{% endif %}
+{% if day and can.class_day and s.status == 'scheduled' %}<a class="btn-small primary" href="#day-title">Class-day checklist</a>{% endif %}
 {% if can.can_export %}<a class="btn-small" href="{{ url_for('teach.class_export', public_id=s.public_id) }}">Red Cross list (CSV)</a>{% endif %}
 {% endblock %}
 {% block panel %}
@@ -69,15 +69,63 @@
 </section>
 {% endif %}
 
-{% if can.class_day and s.status != 'cancelled' and students %}
-{% set signed_count = students|selectattr('signed')|list|length %}
-<section class="panel" aria-labelledby="sign-title">
-  <div class="panel-head"><h2 id="sign-title">Sign-in sheet</h2><span class="small muted num">{{ signed_count }} of {{ students|selectattr('status', 'in', ['confirmed', 'awaiting_payment', 'completed'])|list|length }} signed</span></div>
-  <p class="small">Hand your phone or tablet round: each student taps their name and signs, which checks them in.</p>
-  <div class="row-actions wrap">
-    {% if can.can_mark %}<a class="pill red" href="{{ url_for('teach.class_sign_sheet', public_id=s.public_id) }}">Open the sign-in sheet <span class="arrow" aria-hidden="true">→</span></a>{% endif %}
-    {% if signed_count %}<a class="btn-small" href="{{ url_for('teach.class_signed_roster', public_id=s.public_id) }}">Signed roster (print or save as PDF)</a>{% endif %}
+{% if day and can.class_day and s.status != 'cancelled' %}
+{% macro step(n, done, title) %}<li class="day-step{{ ' done' if done }}"><span class="day-num" aria-hidden="true">{{ '✓' if done else n }}</span><div><strong>{{ title }}</strong>{{ caller() }}</div></li>{% endmacro %}
+<section class="panel attention" aria-labelledby="day-title" id="class-day">
+  <div class="panel-head"><h2 id="day-title">Class-day checklist</h2>
+    {% if day.finalized_at %}<span class="status ok">Finalized {{ day.finalized_at|office_time }}</span>{% endif %}</div>
+  <div class="day-tracker small" role="status">
+    <span><strong class="num">{{ day.booked }}</strong> booked</span>
+    {% if day.signs %}<span><strong class="num">{{ day.signed }}</strong> signed</span>{% endif %}
+    <span><strong class="num">{{ day.checked_in }}</strong> checked in</span>
+    <span class="ok"><strong class="num">{{ day.complete }}</strong> complete</span>
+    <span class="bad"><strong class="num">{{ day.no_show }}</strong> no show</span>
+    <span><strong class="num">{{ day.booked - day.graded }}</strong> not graded yet</span>
   </div>
+  {% if day.finalized_at %}
+  <p class="small">Thank you! NBC has the signed roster, grades{{ ' and your notes' if s.class_notes }} for the certificates.{% if s.class_notes %} Your notes: “{{ s.class_notes }}”{% endif %}</p>
+  {% else %}
+  <ol class="day-steps">
+    {% call step(1, day.signs and day.signed >= day.present and day.present > 0 or not day.signs, 'Check the roster and collect signatures') %}
+      <p class="small">{% if day.signs %}{{ day.signed }} of {{ day.present }} signed. Hand your phone or tablet round: each student taps their name and signs, which checks them in.{% else %}A virtual class: check each student in on the class list as they join on Zoom.{% endif %}</p>
+      {% if day.signs and can.can_mark %}<div class="row-actions wrap"><a class="btn-small primary" href="{{ url_for('teach.class_sign_sheet', public_id=s.public_id) }}">Open the sign-in sheet</a>
+        {% if day.signed %}<a class="btn-small" href="{{ url_for('teach.class_signed_roster', public_id=s.public_id) }}">Signed roster (print or PDF)</a>{% endif %}</div>{% endif %}
+    {% endcall %}
+    {% call step(2, day.verified_at, 'Verify the roster') %}
+      {% if day.verified_at %}<p class="small">Verified {{ day.verified_at|office_time }}. Anyone arriving after that can only be marked No show (Red Cross rule).</p>
+      {% elif day.can_verify %}<form method="post" action="{{ url_for('teach.class_verify_roster', public_id=s.public_id) }}">{{ csrf_input() }}
+        <p class="small">Late arrivals: per Red Cross rules, a student who isn't here {{ day.lock_minutes }} minutes after the start can't join.</p>
+        <button class="btn-small primary" type="submit">The roster is complete and verified</button></form>
+      {% else %}<p class="small muted">From {{ day.lock_minutes }} minutes after the start ({{ day.verify_opens_at.strftime('%-I:%M %p') }}).</p>{% endif %}
+    {% endcall %}
+    {% call step(3, day.over_at, 'Class completed') %}
+      {% if day.over_at %}<p class="small">Marked over {{ day.over_at|office_time }}.</p>
+      {% elif day.verified_at %}<form method="post" action="{{ url_for('teach.class_is_over', public_id=s.public_id) }}">{{ csrf_input() }}
+        <button class="btn-small primary" type="submit">The class is over</button></form>
+      {% else %}<p class="small muted">After the roster is verified.</p>{% endif %}
+    {% endcall %}
+    {% call step(4, day.graded == day.booked and day.booked and not day.unsigned_complete, 'Grade every student') %}
+      <p class="small">{{ day.graded }} of {{ day.booked }} graded. Use Complete or No show on the class list below.</p>
+      {% if day.unsigned_complete %}<p class="small notice warn">Marked Complete but not signed: {{ day.unsigned_complete|map(attribute='attendee_first_name')|join(', ') }}. They sign on the sign-in sheet.</p>{% endif %}
+    {% endcall %}
+    {% call step(5, s.class_notes, 'Notes (optional)') %}<p class="small muted">Rare: anything NBC should know, in the box below.</p>{% endcall %}
+    {% call step(6, false, 'Review') %}<p class="small muted">Three boxes to tick, just below.</p>{% endcall %}
+  </ol>
+  {% if day.ready and can.can_finish %}
+  <form method="post" action="{{ url_for('teach.class_finalize', public_id=s.public_id) }}" class="stack finalize-form">
+    {{ csrf_input() }}
+    <div class="field"><label for="notes">Notes for NBC <span class="muted">(optional)</span></label>
+      <textarea id="notes" name="notes" rows="2" maxlength="2000">{{ s.class_notes or '' }}</textarea></div>
+    <fieldset class="field"><legend>Review</legend>
+      {% for k, label in day.review.items() %}<label class="check"><input type="checkbox" name="review_{{ k }}" value="yes" required> {{ label }}</label>{% endfor %}
+    </fieldset>
+    <div class="form-actions"><button class="pill red" type="submit">Finalize the Class <span class="arrow" aria-hidden="true">→</span></button>
+      <span class="small muted">Records the time and sends the roster, grades and notes to NBC. Either instructor can finalize.</span></div>
+  </form>
+  {% elif can.can_finish %}
+  <p class="small muted">“Finalize the Class” appears here once steps 1 to 4 are done.</p>
+  {% endif %}
+  {% endif %}
 </section>
 {% endif %}
 
@@ -85,18 +133,7 @@
 {{ rl.roster(s, students, can, 'teach.class_mark') }}
 
 <section class="panel" aria-labelledby="fin-title">
-  <h2 id="fin-title">After class</h2>
-  {% if s.status == 'completed' %}
-  <p class="small">Finished. Thank you! Your pay record is under <a href="{{ url_for('teach.pay') }}">Pay</a> once your rate is set.</p>
-  {% elif can.can_finish %}
-  <form method="post" action="{{ url_for('teach.class_finish', public_id=s.public_id) }}" class="stack">
-    {{ csrf_input() }}
-    <p class="small">Mark every student <strong>Complete</strong> or <strong>No show</strong>, then finish. Either instructor can finish; your pay record is made then.</p>
-    <button class="pill red" type="submit" style="align-self:flex-start">Finish the class <span class="arrow" aria-hidden="true">→</span></button>
-  </form>
-  {% else %}
-  <p class="muted small">On class day: check students in as they arrive, mark each Complete or No show, then finish the class.</p>
-  {% endif %}
+  <h2 id="fin-title">Help</h2>
   <p class="muted small">{% if can.can_export %}The Red Cross class list (CSV, for the Learning Center) is at the top of the page. {% endif %}Need a student moved or details fixed? Email info@nationsbestcpr.com.</p>
 </section>
 {% else %}

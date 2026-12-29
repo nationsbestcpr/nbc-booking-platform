@@ -296,6 +296,10 @@ def sign(s: dict, registration_public_id: str, signed_name: str, path: str, ip: 
         if reg is None:
             raise PortalError("That student isn't in this class.")
         try:
+            attendance.late_rule(conn, s, reg["id"], "checked_in")       # 0034: Red Cross rule on late arrivals
+        except attendance.AttendanceError as exc:
+            raise PortalError(str(exc)) from exc
+        try:
             with conn.begin_nested():
                 conn.execute(text("""
                     INSERT INTO roster_signatures (registration_id, session_id, signed_name, signature_path,

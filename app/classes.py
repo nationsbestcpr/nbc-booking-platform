@@ -163,7 +163,7 @@ def search(f: Filters) -> dict[str, Any]:
                a.seats_left, a.seat_limit,
                {_MILES if f.here else "NULL"} AS miles,
                (SELECT json_agg(json_build_object('name', p.short_name, 'price', sp.price_cents)
-                                ORDER BY sp.price_cents DESC)
+                                ORDER BY sp.price_cents DESC, p.sort_order)
                   FROM session_products sp JOIN products p ON p.id = sp.product_id
                  WHERE sp.session_id = s.id AND sp.is_offered) AS offers
         {where}{near_clause}

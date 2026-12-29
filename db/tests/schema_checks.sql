@@ -1374,5 +1374,21 @@ SELECT pg_temp.check((SELECT array_agg(name ORDER BY sort_order) FROM roles
 SELECT pg_temp.check((SELECT value FROM app_settings WHERE key = 'engine_staff_alerts') = 'false'::jsonb,
   'the engine sends no staff alerts of its own (the Ops Hub does)');
 
+-- 0033: virtual classes
+SELECT pg_temp.check((SELECT count(*) FROM sites WHERE is_virtual) = 1
+                     AND (SELECT count(*) FROM metros WHERE is_virtual) = 1,
+  'one built-in online city and location for virtual classes');
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'sessions_virtual_site'),
+  'a virtual class stays on the online location, and only a virtual class is there');
+SELECT pg_temp.check(position('virtual' IN (SELECT pg_get_constraintdef(oid) FROM pg_constraint
+                                             WHERE conname = 'sessions_no_room_overlap')) > 0,
+  'online classes may overlap; the one-class-per-room rule leaves them out');
+SELECT pg_temp.check((SELECT count(*) FROM addons WHERE code LIKE 'virtual-%-kit' AND ships) = 3,
+  'the three virtual kits ship');
+
+-- 0034: the class-day checklist and Finalize the Class
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'sessions_finalize_complete'),
+  'a class is finalized only with every grade, signature and review box');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

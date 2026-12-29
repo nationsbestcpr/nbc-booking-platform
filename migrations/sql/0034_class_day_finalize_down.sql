@@ -1,0 +1,10 @@
+DELETE FROM app_settings WHERE key = 'roster_lock_minutes';
+DROP TRIGGER sessions_finalize_complete ON sessions;
+DROP FUNCTION trg_session_finalize_complete();
+DROP INDEX sessions_finalized_idx;
+ALTER TABLE sessions DROP COLUMN finalize_review;
+ALTER TABLE sessions DROP COLUMN class_notes;
+ALTER TABLE sessions DROP COLUMN finalized_by_user_id;
+ALTER TABLE sessions DROP COLUMN finalized_at;
+ALTER TABLE sessions DROP COLUMN class_over_at;
+ALTER TABLE sessions DROP COLUMN roster_verified_at;

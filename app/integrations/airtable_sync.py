@@ -531,6 +531,9 @@ def _sync_courses(m: dict, run_id: int, stats: dict) -> dict[str, list[dict]]:
                         delivery, f"{re.sub(r'[^A-Z0-9]', '', comp_short.upper())}-{word}", companion_price),
                         **extra, "duration": int(comp_minutes) if comp_minutes and comp_minutes >= 1
                         else extra["duration"]})
+                if delivery == "virtual":       # 0033: listed A&P, Adult, First Aid Only on the booking page
+                    conn.execute(text("UPDATE products SET sort_order = :o WHERE id = :p"),
+                                 {"o": {"A&P": 1, "Adult": 2, "First Aid": 3}.get(main_short, 9), "p": rows[0]["id"]})
                 runs.resolve(conn, source=SOURCE, external_ref=record["id"])
             for row in rows:
                 row["source_name"] = name

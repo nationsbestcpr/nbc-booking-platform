@@ -119,7 +119,9 @@ def class_day(public_id: str):
          ORDER BY a.role DESC, a.status""", s=s["id"], me=can["assignment"]["id"]) if can["teaches"] else []
     from .. import class_changes, virtual
     join = virtual.join_info(s["id"]) if s["delivery_mode"] == "virtual" else None
+    day = attendance.checklist(s, students) if can["teaches"] else None
     return render_template("teach/class.html", s=s, can=can, students=students, marks=attendance.MARKS, join=join,
+                           day=day,
                            mine=portal.assignment_for(s), window=portal.confirm_days(),
                            days_away=(s["local_date"] - portal.today_in(s["time_zone"])).days, team=team,
                            helper=class_changes.co_status(s["id"]),
@@ -316,6 +318,45 @@ def class_mark(public_id: str):
     except attendance.AttendanceError as exc:
         flash(str(exc), "error")
     return redirect(url_for("teach.class_day", public_id=public_id) + "#roster")
+
+
+@bp.post("/classes/<public_id>/verify-roster")
+@auth.permission_required("own.attendance")
+def class_verify_roster(public_id: str):
+    s, _ = _my_class(public_id, teaching=True)
+    try:
+        attendance.verify_roster(s)
+        flash("Roster verified. Anyone arriving now can only be marked No show.", "ok")
+    except attendance.AttendanceError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("teach.class_day", public_id=public_id) + "#day-title")
+
+
+@bp.post("/classes/<public_id>/class-over")
+@auth.permission_required("own.attendance")
+def class_is_over(public_id: str):
+    s, _ = _my_class(public_id, teaching=True)
+    try:
+        attendance.class_over(s)
+        flash("Marked over. Now grade each student Complete or No show.", "ok")
+    except attendance.AttendanceError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("teach.class_day", public_id=public_id) + "#day-title")
+
+
+@bp.post("/classes/<public_id>/finalize")
+@auth.permission_required("own.attendance")
+def class_finalize(public_id: str):
+    """Finalize the Class (0034): replaces "Finish the class" in the instructor portal."""
+    s, _ = _my_class(public_id, teaching=True)
+    try:
+        done = attendance.finalize(s, request.form.get("notes", ""),
+                                   {k: request.form.get(f"review_{k}") == "yes" for k in attendance.REVIEW})
+        flash("Class finalized. Thank you! NBC has the roster, grades and notes for the certificates."
+              + (" Your pay record is under Pay." if done["pay_records"] else ""), "ok")
+    except attendance.AttendanceError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("teach.class_day", public_id=public_id) + "#day-title")
 
 
 @bp.post("/classes/<public_id>/finish")
