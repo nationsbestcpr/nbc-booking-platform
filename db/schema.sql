@@ -1198,9 +1198,13 @@ COMMENT ON TABLE addons IS '[OWNED] Extras sold with a seat or a booking (wallet
 CREATE TABLE addon_courses (
   addon_id          bigint NOT NULL REFERENCES addons (id) ON DELETE CASCADE,
   course_family_id  smallint NOT NULL REFERENCES course_families (id),
+  delivery_mode     text CONSTRAINT addon_courses_delivery_mode_check
+                      CHECK (delivery_mode IN ('blended', 'classroom')),   -- 0030: NULL = both formats
   PRIMARY KEY (addon_id, course_family_id)
 );
 COMMENT ON TABLE addon_courses IS '[OWNED] Courses an add-on is offered with (none = every course).';
+COMMENT ON COLUMN addon_courses.delivery_mode IS
+  'Only classes of this format (blended or classroom); NULL = both. Course + format = an Enrollware course type.';
 
 CREATE TABLE order_addons (
   id                 bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

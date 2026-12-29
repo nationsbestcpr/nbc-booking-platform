@@ -410,7 +410,9 @@ INSERT INTO app_settings (key, value, description) VALUES
   ('bring_a_friend_price_cents', 'null',
    'Bring a Friend: the friend''s seat price in cents (blank: the discount below is used instead).'),
   ('require_birth_date', 'false',
-   'Booking: ask each student''s birth date at registration (under-18 shows on the roster).')
+   'Booking: ask each student''s birth date at registration (under-18 shows on the roster).'),
+  ('bring_a_friend_courses', '["FA_CPR_AED", "BLS"]',
+   'Bring a Friend: the courses (by code) it''s offered with. As on Enrollware: not Instructor Training.')
 ON CONFLICT (key) DO NOTHING;
 
 INSERT INTO permissions (code, area, description, own_records_only) VALUES

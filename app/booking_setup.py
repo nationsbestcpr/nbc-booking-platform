@@ -2,13 +2,15 @@
 
     questions_for(session)   active booking questions for this class: {'attendee': [...], 'booking': [...]}
     addons_for(session)      add-ons shown on this class's booking page: {'seat': [...], 'booking': [...]}
-    bring_a_friend()         {'enabled', 'discount_cents'} from Business settings
+    bring_a_friend()         {'enabled', 'discount_cents', 'price_cents', 'family_ids'} from Business settings
+    bring_a_friend_for(s)    the same, switched off for a course that doesn't offer it
     read_answers(...)        the answers in a submitted form, checked against the questions
     same_course_clashes(...) emails that already have this course within the 18-month window
 
 Questions and add-ons live in booking_questions / addons (Admin → Booking
 questions, Add-ons). A question or add-on with no course rows applies to every
-course; a question may also be limited to blended or classroom classes.
+course; a question may also be limited to blended or classroom classes, and so may each course of an add-on
+(0030: course + format is an Enrollware course type, e.g. healthcare CEUs only with in-class First Aid/CPR/AED).
 """
 
 from __future__ import annotations
@@ -32,9 +34,23 @@ def bring_a_friend() -> dict:
     changed by staff in Business settings for a $65 month) or, when that's empty, the class price less a discount."""
     discount = setting("bring_a_friend_discount_cents")
     price = setting("bring_a_friend_price_cents")
+    courses = setting("bring_a_friend_courses")
+    family_ids = None
+    if isinstance(courses, list):       # 0030: as on Enrollware, not with Instructor Training
+        family_ids = {r["id"] for r in db.fetch_all("SELECT id FROM course_families WHERE code = ANY(:c)",
+                                                    c=[str(c) for c in courses])}
     return {"enabled": bool(setting("bring_a_friend_enabled", False)),
             "discount_cents": int(discount) if isinstance(discount, (int, float)) and discount > 0 else 0,
-            "price_cents": int(price) if isinstance(price, (int, float)) and price >= 0 else None}
+            "price_cents": int(price) if isinstance(price, (int, float)) and price >= 0 else None,
+            "family_ids": family_ids}
+
+
+def bring_a_friend_for(session: Mapping | None) -> dict:
+    """bring_a_friend(), switched off for a class whose course doesn't offer it (bring_a_friend_courses)."""
+    cfg = bring_a_friend()
+    if cfg["family_ids"] is not None and (session is None or session.get("course_family_id") not in cfg["family_ids"]):
+        cfg = {**cfg, "enabled": False}
+    return cfg
 
 
 def friend_price(price_cents: int) -> int:
@@ -65,9 +81,10 @@ def addons_for(session: Mapping) -> dict[str, list[dict]]:
           FROM addons a
          WHERE a.show_on_booking_page
            AND (NOT EXISTS (SELECT 1 FROM addon_courses c WHERE c.addon_id = a.id)
-                OR EXISTS (SELECT 1 FROM addon_courses c WHERE c.addon_id = a.id AND c.course_family_id = :fam))
+                OR EXISTS (SELECT 1 FROM addon_courses c WHERE c.addon_id = a.id AND c.course_family_id = :fam
+                              AND (c.delivery_mode IS NULL OR c.delivery_mode = :mode)))
          ORDER BY a.sort_order, a.name
-    """, fam=session["course_family_id"])
+    """, fam=session["course_family_id"], mode=session.get("delivery_mode"))
     return {"seat": [a for a in rows if a["per"] == "seat"], "booking": [a for a in rows if a["per"] == "booking"]}
 
 

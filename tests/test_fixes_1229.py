@@ -82,3 +82,50 @@ def test_bring_a_friend_and_the_confirmation_show_no_seat_count(client):
     for path in ("app/templates/public/book_friend.html", "app/templates/public/book_done.html"):
         assert "seats_left }} seat" not in open(path).read()
     assert csrf_from  # imported for the shared helpers
+
+
+def test_an_add_on_follows_enrollwares_course_types_blended_or_in_class(client, sign_in, run, q, app):
+    """0030: a course of an add-on can be limited to blended or in-class classes (healthcare CEUs: in-class
+    First Aid/CPR/AED and BLS only, as on Enrollware's course types)."""
+    from app import booking_setup
+    fa = q("SELECT id FROM course_families WHERE code = 'FA_CPR_AED'")[0]["id"]
+    bls = q("SELECT id FROM course_families WHERE code = 'BLS'")[0]["id"]
+    sign_in("admin@example.test")
+    token = csrf_from(client, "/admin/addons/new")
+    res = client.post("/admin/addons/new", data={
+        "csrf_token": token, "name": "Test CEU access", "code": "test-ceu-1229", "price": "35", "per": "seat",
+        "show_on_booking_page": "yes", "ships": "no", "courses": [str(fa), str(bls)],
+        f"mode_{fa}": "classroom", f"mode_{bls}": ""})
+    assert res.status_code == 302, text_of(res)
+    aid = q("SELECT id FROM addons WHERE code = 'test-ceu-1229'")[0]["id"]
+    try:
+        rows = q("SELECT course_family_id, delivery_mode FROM addon_courses WHERE addon_id = :a", a=aid)
+        assert {r["course_family_id"]: r["delivery_mode"] for r in rows} == {fa: "classroom", bls: None}
+
+        def offered(fam, mode):
+            with app.app_context():
+                return aid in [a["id"] for a in booking_setup.addons_for({"course_family_id": fam, "delivery_mode": mode})["seat"]]
+        assert offered(fa, "classroom") and not offered(fa, "blended")
+        assert offered(bls, "blended") and offered(bls, "classroom")
+        assert "First Aid / CPR / AED (in class only)" in text_of(client.get("/admin/addons"))
+        page = text_of(client.get(f"/admin/addons/{aid}"))
+        assert "In class only" in page
+        # The database refuses a format that isn't one.
+        import pytest
+        from sqlalchemy.exc import IntegrityError
+        with pytest.raises(IntegrityError):
+            run("UPDATE addon_courses SET delivery_mode = 'online' WHERE addon_id = :a", a=aid)
+    finally:
+        run("DELETE FROM addons WHERE id = :a", a=aid)
+
+
+def test_bring_a_friend_is_offered_with_first_aid_and_bls_but_not_instructor_training(app, q):
+    """As on Enrollware's course types: Bring A Friend is on the First Aid/CPR/AED and BLS courses, not the Instructor
+    course (801), so a $60 friend price never applies to a $299 Instructor Training seat."""
+    from app import booking_setup
+    fam = {r["code"]: r["id"] for r in q("SELECT id, code FROM course_families")}
+    with app.app_context():
+        assert booking_setup.bring_a_friend_for({"course_family_id": fam["FA_CPR_AED"]})["enabled"]
+        assert booking_setup.bring_a_friend_for({"course_family_id": fam["BLS"]})["enabled"]
+        assert not booking_setup.bring_a_friend_for({"course_family_id": fam["IT"]})["enabled"]
+        assert not booking_setup.bring_a_friend_for(None)["enabled"]

@@ -490,6 +490,10 @@ def test_enrollwares_add_ons_come_over_once_with_their_prices_courses_and_shippi
                 "WHERE c.addon_id = :a", a=rows["vfa"]["id"])
         assert [r["code"] for r in vfa] == ["BLS"]
         assert not q("SELECT 1 FROM addon_courses WHERE addon_id = :a", a=rows["lamcard"]["id"])   # every course
+        # Healthcare CEUs: in-class First Aid/CPR/AED (Enrollware 415, 404) and BLS, not blended First Aid (516, 514).
+        hcpm = q("SELECT f.code, c.delivery_mode FROM addon_courses c JOIN course_families f ON f.id = c.course_family_id "
+                 "WHERE c.addon_id = :a ORDER BY f.code", a=rows["hcpm"]["id"])
+        assert [(r["code"], r["delivery_mode"]) for r in hcpm] == [("BLS", None), ("FA_CPR_AED", "classroom")]
         assert len(q("SELECT 1 FROM audit_log WHERE action = 'addon.add' AND entity_id = ANY(:i)",
                      i=[r["id"] for r in rows.values()])) == 29
         # Pressing it again changes nothing, and a price the team changed stays.

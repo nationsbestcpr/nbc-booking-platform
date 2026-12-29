@@ -22,7 +22,7 @@ class AddonError(ValueError):
 def _seat(registration_id: int) -> dict:
     r = db.fetch_one("""
         SELECT r.id, r.public_id, r.status, r.order_id, r.attendee_first_name, r.attendee_last_name, r.attendee_email,
-               r.attendee_phone_e164, s.id AS session_id, s.course_family_id, s.metro_id, s.starts_at, s.status AS class_status,
+               r.attendee_phone_e164, s.id AS session_id, s.course_family_id, s.delivery_mode, s.metro_id, s.starts_at, s.status AS class_status,
                o.buyer_first_name, o.buyer_last_name, o.buyer_email, o.buyer_phone_e164, o.livemode, o.buyer_user_id
           FROM registrations r JOIN sessions s ON s.id = r.session_id JOIN orders o ON o.id = r.order_id
          WHERE r.id = :r""", r=registration_id)

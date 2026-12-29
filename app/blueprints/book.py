@@ -96,7 +96,7 @@ def _birth_date(f, key: str, who: str, extras: dict):
 
 def _extras(s: dict) -> dict:
     """What the form asks and offers for this class: questions, add-ons, bring a friend, birth dates."""
-    baf = booking_setup.bring_a_friend()
+    baf = booking_setup.bring_a_friend_for(s)
     return {"questions": booking_setup.questions_for(s), "addons": booking_setup.addons_for(s),
             "ask_birth_date": bool(booking_setup.setting("require_birth_date", False)),
             "friend": baf, "friend_prices": {o["id"]: booking_setup.friend_price(o["price_cents"])
@@ -285,8 +285,8 @@ def done():
         if user is None:                     # e.g. the session ended while they were paying
             return redirect(url_for("account.sign_in", next=request.full_path.rstrip("?")))
         abort(404)                           # someone else's booking
-    friend = booking_setup.bring_a_friend()
     s = checkout.bookable_session(str(order["session_public_id"]))
+    friend = booking_setup.bring_a_friend_for(s)
     can_bring_friend = bool(friend["enabled"] and s and s["on_sale"] and s["seats_left"] > 0
                             and order["status"] == "paid" and order["seats_confirmed"] > 0)
     return render_template("public/book_done.html", order=order, friend=friend, can_bring_friend=can_bring_friend,

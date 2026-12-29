@@ -1342,5 +1342,13 @@ SELECT pg_temp.check(position('grants_all' IN (SELECT prosrc FROM pg_proc WHERE 
 SELECT pg_temp.check((SELECT value FROM app_settings WHERE key = 'co_instructor_min_enrollment')
                      = '{"BLS": 10, "FA_CPR_AED": 13}'::jsonb, 'helper instructor minimum is 13 / 10');
 
+-- 0030: an add-on's course can be limited to blended or classroom classes
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'addon_courses'
+                              AND column_name = 'delivery_mode')
+                     AND EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'addon_courses_delivery_mode_check'),
+  'an add-on course row can be limited to blended or classroom classes');
+SELECT pg_temp.check((SELECT value FROM app_settings WHERE key = 'bring_a_friend_courses') = '["FA_CPR_AED", "BLS"]'::jsonb,
+  'Bring a Friend is offered with First Aid/CPR/AED and BLS, not Instructor Training');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

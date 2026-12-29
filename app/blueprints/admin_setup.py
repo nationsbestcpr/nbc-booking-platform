@@ -48,6 +48,14 @@ def _set_courses(conn, table: str, key: str, item_id: int, courses: list[int]) -
         conn.execute(text(f"INSERT INTO {table} ({key}, course_family_id) VALUES (:i, :c)"), {"i": item_id, "c": c})
 
 
+def _set_addon_courses(conn, aid: int, courses: list[int], modes: dict[int, str]) -> None:
+    """An add-on's courses, each with its format: 'blended', 'classroom' or both (0030)."""
+    conn.execute(text("DELETE FROM addon_courses WHERE addon_id = :i"), {"i": aid})
+    for c in courses:
+        conn.execute(text("INSERT INTO addon_courses (addon_id, course_family_id, delivery_mode) VALUES (:i, :c, :m)"),
+                     {"i": aid, "c": c, "m": modes.get(c) or None})
+
+
 def _int(raw: str | None, default: int = 0) -> int:
     try:
         return int(raw or default)
@@ -168,7 +176,9 @@ def questions_switch(qid: int):
 @auth.permission_required(PERMISSION)
 def addons():
     rows = db.fetch_all("""
-        SELECT a.*, (SELECT string_agg(cf.name, ', ' ORDER BY cf.name) FROM addon_courses c
+        SELECT a.*, (SELECT string_agg(cf.name || CASE c.delivery_mode WHEN 'classroom' THEN ' (in class only)'
+                                                         WHEN 'blended' THEN ' (blended only)' ELSE '' END,
+                                       ', ' ORDER BY cf.name) FROM addon_courses c
                        JOIN course_families cf ON cf.id = c.course_family_id WHERE c.addon_id = a.id) AS course_names,
                (SELECT count(*) FROM order_addons o WHERE o.addon_id = a.id AND o.status = 'paid') AS sold
           FROM addons a
@@ -223,14 +233,17 @@ def addon_edit(aid: int | None = None):
     current = db.fetch_one("SELECT * FROM addons WHERE id = :i", i=aid) if aid else None
     if aid and not current:
         abort(404)
-    chosen = [r["course_family_id"] for r in db.fetch_all(
-        "SELECT course_family_id FROM addon_courses WHERE addon_id = :i", i=aid)] if aid else []
+    rows_ = db.fetch_all("SELECT course_family_id, delivery_mode FROM addon_courses WHERE addon_id = :i",
+                         i=aid) if aid else []
+    chosen = [r["course_family_id"] for r in rows_]
+    modes = {r["course_family_id"]: r["delivery_mode"] or "" for r in rows_}
     errors: dict[str, str] = {}
     a = dict(current) if current else {"per": "seat", "show_on_booking_page": False, "sort_order": 0,
                                        "price_cents": None, "ships": False}
     if request.method == "POST":
         a, errors = _addon_form(request.form)
         chosen = _courses_from(request.form)
+        modes = {c: m for c in chosen if (m := request.form.get(f"mode_{c}", "")) in ("blended", "classroom")}
         taken = db.fetch_value("SELECT id FROM addons WHERE code = :c AND id IS DISTINCT FROM :i", c=a["code"], i=aid)
         if taken:
             errors["code"] = "Another add-on already uses this code."
@@ -253,14 +266,16 @@ def addon_edit(aid: int | None = None):
                                 :ships, :u, :u)
                         RETURNING id
                     """), params).scalar_one()
-                _set_courses(conn, "addon_courses", "addon_id", aid, chosen)
+                _set_addon_courses(conn, aid, chosen, modes)
                 audit.record(conn, "addon.save" if current else "addon.add", "addon", aid,
-                             before=_plain(current), after={**a, "courses": chosen})
+                             before=_plain(current), after={**a, "courses": chosen,
+                                                            "formats": {str(k): v for k, v in modes.items() if v}})
             flash(f"Saved: {a['name']}. " + ("Booking pages show it now." if a["show_on_booking_page"]
                                               else "It's hidden from booking pages until you show it."), "ok")
             return redirect(url_for("admin.addons"))
     from ..features import replacing_enrollware
-    return render_template("admin/addon_edit.html", a=a, chosen=chosen, errors=errors, editing=bool(current),
+    return render_template("admin/addon_edit.html", a=a, chosen=chosen, modes=modes, errors=errors,
+                           editing=bool(current),
                            shipping_on=replacing_enrollware(), **_ctx()), (400 if errors else 200)
 
 

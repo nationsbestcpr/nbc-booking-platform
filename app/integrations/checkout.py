@@ -170,12 +170,14 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
         raise BookingError("Each person attending needs their own email address. The Red Cross sends each "
                            "certificate to its own email, so two people can't share one.")
     friends = [a for a in attendees if a.is_friend]
-    if friends and (len(friends) > 1 or not booking_setup.bring_a_friend()["enabled"]):
+    if len(friends) > 1:
         raise BookingError("Bring a friend isn't available for this booking.")
 
     s = bookable_session(session_public_id)
     if not s or not s["on_sale"]:
         raise BookingError("This class isn't on sale any more. Pick another date.")
+    if friends and not booking_setup.bring_a_friend_for(s)["enabled"]:
+        raise BookingError("Bring a friend isn't available for this class.")
     offer = next((o for o in s["offers"] if o["id"] == product_id), None)
     if not offer:
         raise BookingError("Choose one of the courses offered at this class.")

@@ -200,7 +200,7 @@ def booked(user_id: int, email: str, email_verified: bool) -> dict[str, list[dic
                 AND (s.sales_close_at IS NULL OR s.sales_close_at > now())
                 AND (SELECT a.seats_left FROM session_availability a WHERE a.session_id = s.id) > 0) AS can_add_seat,
                s.public_id AS session_public_id, s.starts_at, s.ends_at, s.time_zone, s.status AS class_status,
-               s.delivery_mode, cf.name AS course_name, p.short_name AS product_name,
+               s.delivery_mode, s.course_family_id, cf.name AS course_name, p.short_name AS product_name,
                si.name AS site_name, si.address_line1, si.city AS site_city, si.state_code AS site_state,
                si.postal_code, m.name AS city_name,
                (s.starts_at > now() AND ((s.status = 'scheduled' AND r.status IN ('awaiting_payment', 'confirmed'))

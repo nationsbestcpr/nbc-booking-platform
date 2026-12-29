@@ -12,7 +12,11 @@ certificates, supplies and kits, other renewals, reschedule insurance and the bu
 on an Enrollware r.25 course page).
 
 "Ships" is Enrollware's Shippable flag (the booking page asks for an address). Enrollware's "default to yes" (on its
-laminated card) has no equivalent here: customers tick it themselves. Courses: none listed = every course.
+laminated card) has no equivalent here: customers tick it themselves. Courses: none listed = every course; a
+(course, format) pair limits it to blended or in-class classes, as Enrollware's course types do. Checked against
+Enrollware's r.25 course types on 12/29: blended First Aid/CPR/AED (516, 514): BBP, $55 renewal, lam card, Bring A
+Friend; in class (415, 404): the same plus healthcare CEUs; BLS (101): those plus First Aid virtual; Instructor
+course (801): BBP and lam card.
 
 Superadmin › Booking setup › Add-ons › "Add Enrollware's add-ons" adds any that aren't here yet (by code); one already
 here is left as it is, so the team's changes are never overwritten.
@@ -25,6 +29,7 @@ from sqlalchemy import text
 from . import audit, db
 
 FA, BLS = "FA_CPR_AED", "BLS"
+FA_IN_CLASS = (FA, "classroom")      # Enrollware's in-class course types (415, 404); blended are 516, 514
 
 # code, name, description, price (cents), per, shown, ships, course codes, Enrollware product code
 ADDONS: list[tuple] = [
@@ -38,7 +43,7 @@ ADDONS: list[tuple] = [
     ("hcpm", "Online Healthcare CEU Access - 30 days unlimited access to 400+ accredited courses (non-refundable)",
      "Access on-demand healthcare training courses to earn CEUs for CNAs, HHAs, PCAs, and more. All work is done online "
      "and certificates are signed by an RN. Just $35 to get started; upgrade anytime for as little as $19/mo.",
-     3500, "seat", True, False, [FA, BLS], "HCPM"),
+     3500, "seat", True, False, [FA_IN_CLASS, BLS], "HCPM"),
     ("vfa", "ARC First Aid Certification (meets OSHA req) - online course plus virtual with live instructor (non-refundable)",
      "Take your American Red Cross First Aid course virtually: complete the online coursework, then a Zoom call with an "
      "instructor for the 1 hour 15 minute skills portion.",
@@ -144,13 +149,16 @@ def import_all(user_id: int) -> dict:
                    "u": user_id}).scalar()
             if aid is None:
                 continue
-            ids = [families[c] for c in courses if c in families]
-            for fid in ids:
-                conn.execute(text("INSERT INTO addon_courses (addon_id, course_family_id) VALUES (:a, :f)"),
-                             {"a": aid, "f": fid})
+            pairs = [(c, None) if isinstance(c, str) else c for c in courses]
+            ids = [families[c] for c, _ in pairs if c in families]
+            for c, mode in pairs:
+                if c in families:
+                    conn.execute(text("INSERT INTO addon_courses (addon_id, course_family_id, delivery_mode) "
+                                      "VALUES (:a, :f, :m)"), {"a": aid, "f": families[c], "m": mode})
             audit.record(conn, "addon.add", "addon", aid,
                          after={"code": code, "name": name, "price_cents": cents, "per": per,
                                 "show_on_booking_page": shown, "ships": ships, "courses": ids,
+                                "formats": {c: m for c, m in pairs if m},
                                 "from": f"Enrollware add-on {ew_code}"})
             added.append(name)
     return {"added": added, "already": len(ADDONS) - len(todo)}

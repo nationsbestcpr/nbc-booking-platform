@@ -1401,3 +1401,18 @@ DROP TRIGGER IF EXISTS trg_refuse_ineligible_instructor_account ON user_accounts
 CREATE TRIGGER trg_refuse_ineligible_instructor_account
   BEFORE UPDATE OF status ON user_accounts
   FOR EACH ROW EXECUTE FUNCTION refuse_ineligible_instructor_account();
+
+-- 0030: an add-on's course limited to one format (blended or classroom)
+ALTER TABLE addon_courses ADD COLUMN IF NOT EXISTS delivery_mode text;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'addon_courses'::regclass
+                    AND conname = 'addon_courses_delivery_mode_check') THEN
+    ALTER TABLE addon_courses ADD CONSTRAINT addon_courses_delivery_mode_check
+      CHECK (delivery_mode IN ('blended', 'classroom'));
+  END IF;
+END $$;
+INSERT INTO app_settings (key, value, description) VALUES
+  ('bring_a_friend_courses', '["FA_CPR_AED", "BLS"]',
+   'Bring a Friend: the courses (by code) it''s offered with. As on Enrollware: not Instructor Training.')
+ON CONFLICT (key) DO NOTHING;
