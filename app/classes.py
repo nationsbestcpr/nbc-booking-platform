@@ -30,6 +30,7 @@ WHEN = [("", "Any date"), ("7", "Next 7 days"), ("30", "Next 30 days"), ("90", "
 
 # What a customer may book online: published, scheduled, in the future, in a city booked here.
 _ON_SALE = """s.status = 'scheduled' AND s.is_published AND s.starts_at > now()
+           AND (s.sales_close_at IS NULL OR s.sales_close_at > now())
            AND m.booking_system = 'engine' AND m.is_active"""
 
 # Miles from the visitor (haversine); NULL when either side has no coordinates.

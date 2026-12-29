@@ -521,3 +521,9 @@ INSERT INTO policy_versions (kind, version, title, body_markdown, rules, effecti
   ('refund_transfer_rules', '2026-12', 'Refund and transfer rules', 'The rules the desk uses to suggest a fee or a refund: refunds in full up to 7 days before class; one free transfer up to 24 hours before; inside 24 hours the fee is lost and the student may re-register at 50% off; no change once class starts. Instructor Training: refund up to 14 days before; a transfer 7-13 days before is $60, 4-6 days before is 50% of the fee; nothing 3 days or less before. Virtual kits and online-only courses are non-refundable.', '{"free_transfers": 1, "free_transfer_hours_before": 24, "transfer_fee_cents": 0, "refund_full_days_before": 7, "forfeit_hours_before": 24, "late_rebook_discount_pct": 50, "no_change_after_start": true, "instructor_training": {"refund_full_days_before": 14, "transfer_fee_cents_7_to_13_days": 6000, "transfer_fee_pct_4_to_6_days": 50, "no_change_days_before": 3, "paid_transfers": 1}, "non_refundable": ["virtual_kits", "online_only_courses"]}'::jsonb,
    '2026-12-01', 'NBC Terms (Chargeback Template T&C 2026), from the Ops Hub; loaded 12/29 for Bre''s checklist e28')
 ON CONFLICT (kind, version) DO NOTHING;
+
+-- 0037: online booking closes before class day.
+INSERT INTO app_settings (key, value, description) VALUES
+  ('checkout_online_close_days', '1',
+   'Online booking closes at midnight (class time), this many days ahead: 1 = when the class day starts, so no same-day booking online; 2 = a day earlier; 0 = sells until the class starts. Customer service can still book by phone until the class starts.')
+ON CONFLICT (key) DO NOTHING;

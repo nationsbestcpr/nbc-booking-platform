@@ -77,6 +77,7 @@ def test_a_student_moves_their_seat_to_a_class_nearby_once(client, run, q):
 
 
 def test_no_move_within_24_hours_and_instructor_training_goes_to_the_team(client, run, q):
+    run("UPDATE app_settings SET value = '0' WHERE key = 'checkout_online_close_days'")   # 0037: booked earlier
     a, b = new_class(run, seats=3, starts_at=soon(0.5)), new_class(run, seats=3, starts_at=soon(5))
     seat = my_seat(client, run, q, a["id"])
     assert "within 24 hours" in text_of(client.get(f"/my/bookings/{seat['public_id']}/change"))
@@ -84,6 +85,7 @@ def test_no_move_within_24_hours_and_instructor_training_goes_to_the_team(client
                {"to": b["public_id"]})
     assert res.status_code == 400
     assert q("SELECT session_id FROM registrations WHERE id = :r", r=seat["id"])[0]["session_id"] == a["id"]
+    run("UPDATE app_settings SET value = '1' WHERE key = 'checkout_online_close_days'")
 
 
 def test_a_class_nbc_cancelled_can_always_be_moved_and_doesnt_count(client, run, q):

@@ -51,7 +51,8 @@ STATE_NAMES = {"AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas
 
 # Cities with public pages, and the classes those pages list.
 _CITY_OPEN = "m.booking_system = 'engine' AND m.is_active"
-_LISTED = f"""s.status = 'scheduled' AND s.is_published AND s.starts_at > now() AND {_CITY_OPEN}"""
+_LISTED = f"""s.status = 'scheduled' AND s.is_published AND s.starts_at > now()
+             AND (s.sales_close_at IS NULL OR s.sales_close_at > now()) AND {_CITY_OPEN}"""
 
 
 class StateConverter(BaseConverter):

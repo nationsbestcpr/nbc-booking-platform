@@ -144,3 +144,46 @@ def test_a_company_code_emails_its_contact_the_code_and_a_temporary_password(app
         m = ghl.account_message_content({"payload": job["payload"]})
     assert made["code"] in m["body"] and "Temporary password" in m["body"] and "/my/company" in m["link"]
     run("DELETE FROM outbox_jobs WHERE entity_type = 'user_account' AND entity_id = :u", u=uid)
+
+
+def test_online_booking_closes_when_the_class_day_starts_but_phone_bookings_go_on(app, run, q):
+    """12/29: no same-day online booking (checkout_online_close_days 1); customer service's phone link still works."""
+    sid = q("""SELECT s.id FROM sessions s WHERE s.status = 'scheduled' AND s.starts_at > now() + interval '3 days'
+                 AND (SELECT seats_left FROM session_availability WHERE session_id = s.id) > 1
+                 AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.session_id = s.id)
+               ORDER BY s.starts_at LIMIT 1""")[0]["id"]
+    old = q("SELECT starts_at, ends_at FROM sessions WHERE id = :s", s=sid)[0]
+    run("""UPDATE sessions SET starts_at = now() + interval '20 minutes' + interval '1 second' * 0,
+                               ends_at = now() + interval '2 hours'
+            WHERE id = :s""", s=sid)
+    row = q("SELECT sales_close_at, starts_at, time_zone FROM sessions WHERE id = :s", s=sid)[0]
+    assert row["sales_close_at"] is not None and row["sales_close_at"] <= row["starts_at"]
+    from sqlalchemy.exc import DBAPIError
+    from sqlalchemy import text
+    from app import db
+    with app.app_context():
+        try:
+            with db.transaction() as conn:
+                conn.execute(text("""INSERT INTO seat_holds (session_id, kind, quantity, expires_at)
+                                     VALUES (:s, 'checkout', 1, now() + interval '15 minutes')"""), {"s": sid})
+            refused = False
+        except DBAPIError as exc:
+            refused = "not on sale" in str(exc.orig)
+        assert refused
+        try:                                    # a phone booking by customer service passes the sales rule
+            with db.transaction() as conn:      # (refused only by the hold's own order check here)
+                conn.execute(text("""INSERT INTO seat_holds (session_id, kind, quantity, expires_at)
+                                     VALUES (:s, 'phone_link', 1, now() + interval '15 minutes')"""), {"s": sid})
+                conn.execute(text("DELETE FROM seat_holds WHERE session_id = :s AND kind = 'phone_link'"), {"s": sid})
+        except DBAPIError as exc:
+            assert "not on sale" not in str(exc.orig)
+    from app.integrations import checkout
+    with app.app_context():
+        pub = q("SELECT public_id FROM sessions WHERE id = :s", s=sid)[0]["public_id"]
+        s = checkout.bookable_session(str(pub))
+        assert s is None or not s["on_sale"]
+    # The setting at 0: sells until the class starts.
+    run("UPDATE app_settings SET value = '0' WHERE key = 'checkout_online_close_days'")
+    assert q("SELECT sales_close_at FROM sessions WHERE id = :s", s=sid)[0]["sales_close_at"] is None
+    run("UPDATE app_settings SET value = '1' WHERE key = 'checkout_online_close_days'")
+    run("UPDATE sessions SET starts_at = :a, ends_at = :b WHERE id = :s", a=old["starts_at"], b=old["ends_at"], s=sid)

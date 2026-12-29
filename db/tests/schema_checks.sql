@@ -1395,5 +1395,12 @@ SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE tabl
                                                                    AND column_name = 'must_change'),
   'a temporary password is marked, so its owner chooses their own first');
 
+-- 0037: online booking closes before class day
+SELECT pg_temp.check(online_sales_close(timestamptz '2027-01-11 14:00+00', 'America/New_York')
+                     = timestamptz '2027-01-11 00:00 America/New_York',
+  'online booking closes when the class day begins (checkout_online_close_days 1)');
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'sessions_sales_close'),
+  'every class''s sales close follows the setting');
+
 \echo 'All schema checks passed.'
 ROLLBACK;
