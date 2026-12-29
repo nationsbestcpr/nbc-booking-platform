@@ -472,8 +472,8 @@ def accept_link(key: str) -> str | None:
     if not row:
         return None
     with db.transaction() as conn:
-        raw = class_changes.new_link(conn, row["class_change_id"], row["registration_id"])
-    return raw
+        link = class_changes.new_link(conn, row["class_change_id"], row["registration_id"])
+    return link.rsplit("/change/", 1)[-1]      # new_link gives the whole emailed address; the route wants the token
 
 
 def summary() -> list[dict]:

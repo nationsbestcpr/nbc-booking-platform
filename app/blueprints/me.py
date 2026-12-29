@@ -12,6 +12,7 @@ from flask import Blueprint, Response, abort, flash, redirect, render_template, 
 from sqlalchemy import text
 
 from .. import areas, auth, booking_setup, classes, db, invites, selfservice
+from ..filters import money
 from ..integrations.outbox import enqueue
 
 bp = Blueprint("me", __name__)
@@ -221,7 +222,7 @@ def credit(public_id: str):
         made = selfservice.to_credit(seat["id"], gift_email=request.form.get("gift_email", ""))
     except selfservice.SelfServiceError as exc:
         return _change_page(seat, user, error=str(exc), form=request.form, code=400)
-    flash(f"Your credit code is {made['code']} ({made['amount_cents'] / 100:,.2f} dollars). We're emailing it to you"
+    flash(f"Your credit code is {made['code']} ({money(made['amount_cents'])}). We're emailing it to you"
           + (" and your friend" if request.form.get("gift_email", "").strip() else "") + ". Use it when you book.", "ok")
     return redirect(url_for("me.home") + "#credits")
 

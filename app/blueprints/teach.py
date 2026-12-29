@@ -9,6 +9,8 @@ Cross class list (app/attendance.py).
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 
 from .. import areas, attendance, auth, bidding, db, instructor_portal as portal
@@ -37,8 +39,9 @@ def home():
         """, iid=instructor["id"])
         requests_ = portal.my_requests(instructor["id"])
     open_count = len(bidding.open_for(instructor["id"])) if instructor and user.has_permission("own.offers_request") else 0
+    now = datetime.now(timezone.utc)
     to_confirm = [c for c in classes if c["assignment_status"] == "assigned" and not c["confirmed_at"]
-                  and not c["notice"] and c["days_away"] <= window]
+                  and not c["notice"] and c["days_away"] <= window and c["starts_at"] > now]   # not one already under way
     return render_template("teach/home.html", instructor=instructor, classes=classes, certs=certs,
                            recent=recent, to_confirm=to_confirm, requests=requests_, window=window,
                            open_count=open_count,

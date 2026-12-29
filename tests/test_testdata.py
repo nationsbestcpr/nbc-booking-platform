@@ -426,6 +426,8 @@ def test_the_team_gets_testing_accounts_holding_one_of_everything(client, sign_i
     # The Accept link opens the class-change page for Bre's changed class
     res = client.post("/admin/test-data", data=form("accept_link", who="bre"))
     assert res.status_code == 302 and "/change/" in res.headers["Location"]
+    assert "localhost" not in res.headers["Location"] and res.headers["Location"].count("/change/") == 1
+    assert "accept" in html.unescape(client.get(res.headers["Location"]).get_data(as_text=True)).lower()
     # Bre signs in as her test students and sees what to try
     sign_in(bre, "team-test-password-1")
     assert "Change date or get credit" in html.unescape(client.get("/my").get_data(as_text=True))
