@@ -184,6 +184,8 @@ def reader(off: bool) -> None:
         return
     click.echo(f"Read-only login {r['role']} on {r['database']}: {r['tables']} tables in full, "
                f"{len(r['some_columns'])} without their secret columns, {len(r['hidden'])} hidden.")
+    for t, why in sorted(r.get("failed", {}).items()):
+        click.echo(f"  couldn't open {t}: {why}")
 
 
 @db_cli.command("label")

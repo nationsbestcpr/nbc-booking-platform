@@ -94,9 +94,28 @@ def can_approve(metro_id: int) -> bool:
     user = auth.current_user()
     group = approvers()
     # A Superadmin approves as well as the Refund approvers group (0029, 12/29).
-    # The Ops Hub (its service account, 0031) checks who may approve before it asks.
-    return user.can("refund.approve_large", metro_id) and (not group or user.id in group or user.is_admin
-                                                            or user.is_service)
+    if not user.can("refund.approve_large", metro_id):
+        return False
+    if user.is_service:
+        # The Ops Hub (its service account, 0031) approves only for the person it vouches for, and only when that
+        # person is in the group (or is a Superadmin): "a test refund waits for Celine, and nobody else can approve".
+        return _hub_person_may_approve(getattr(user, "on_behalf_of", None), group)
+    return not group or user.id in group or user.is_admin
+
+
+def _hub_person_may_approve(person: dict | None, group: list[int]) -> bool:
+    if not group:
+        return True
+    email = (person or {}).get("email") or ""
+    if not email:
+        return False
+    row = db.fetch_one("""
+        SELECT a.id, EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.code = ur.role_code
+                              WHERE ur.user_account_id = a.id AND ur.revoked_at IS NULL AND r.grants_all
+                                AND a.status = 'active') AS is_admin
+          FROM user_accounts a WHERE lower(a.email) = lower(:e)
+    """, e=email)
+    return bool(row) and (row["id"] in group or row["is_admin"])
 
 
 def needs_manager(amount: int, metro_id: int) -> bool:

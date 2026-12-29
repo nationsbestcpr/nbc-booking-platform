@@ -753,8 +753,13 @@ def integrations():
     from .. import instructor_writeback
     portal = {"community_url": db.fetch_value("SELECT value #>> '{}' FROM app_settings WHERE key = 'community_url'") or "",
               "writeback": instructor_writeback.enabled()}
+    from .. import db_reader
+    try:
+        reader = db_reader.status()
+    except Exception as exc:                                       # noqa: BLE001 - shown on the page
+        reader = {"exists": False, "error": str(exc)[:200]}
     return render_template("admin/integrations.html", cards=cards, issues=issues, runs=runs, unsynced=unsynced,
-                           set_secrets=set_secrets, search=search, portal=portal,
+                           set_secrets=set_secrets, search=search, portal=portal, reader=reader,
                            tabs=areas.tabs_for(auth.current_user()))
 
 

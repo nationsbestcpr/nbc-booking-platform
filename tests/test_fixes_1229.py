@@ -129,3 +129,32 @@ def test_bring_a_friend_is_offered_with_first_aid_and_bls_but_not_instructor_tra
         assert booking_setup.bring_a_friend_for({"course_family_id": fam["BLS"]})["enabled"]
         assert not booking_setup.bring_a_friend_for({"course_family_id": fam["IT"]})["enabled"]
         assert not booking_setup.bring_a_friend_for(None)["enabled"]
+
+
+def test_coming_back_from_paying_for_add_ons_lands_on_the_booking(client, sign_in, run, q):
+    """12/29 (Christopher's screenshot): back from Stripe after buying add-ons, /book/done said 'Page not found',
+    because an add-on order has no seat of its own. It now goes back to the booking with what was added."""
+    sid = q("""SELECT s.id FROM sessions s JOIN session_products sp ON sp.session_id = s.id
+                JOIN products p ON p.id = sp.product_id AND p.short_name = 'Adult only'
+               WHERE s.status = 'scheduled' AND s.starts_at > now()
+                 AND (SELECT count(*) FROM registrations r WHERE r.session_id = s.id
+                       AND r.status IN ('confirmed', 'pending', 'awaiting_payment')) < s.capacity - 1
+               ORDER BY s.starts_at DESC LIMIT 1""")[0]["id"]
+    seat = paid_seat(run, q, sid, "Adult only")
+    run("INSERT INTO addons (code, name, price_cents) VALUES ('test-done-1229', 'Pocket mask', 1500)")
+    addon = q("SELECT id, name FROM addons WHERE code = 'test-done-1229'")[0]
+    run("""INSERT INTO orders (channel, buyer_first_name, buyer_last_name, buyer_email, livemode, subtotal_cents,
+                               total_cents, status, paid_at, amount_paid_cents, parent_order_id)
+           VALUES ('web', 'Desk', 'Test', :e, false, 1500, 1500, 'paid', now(), 1500, :parent)""",
+        e=seat["attendee_email"], parent=seat["order_id"])
+    order = q("SELECT id, public_id FROM orders WHERE parent_order_id = :p ORDER BY id DESC LIMIT 1",
+              p=seat["order_id"])[0]
+    run("""INSERT INTO order_addons (order_id, addon_id, registration_id, name, unit_price_cents, status, amount_paid_cents)
+           VALUES (:o, :a, :r, :n, 1500, 'paid', 1500)""", o=order["id"], a=addon["id"], r=seat["id"], n=addon["name"])
+    assert client.get(f"/book/done?order={order['public_id']}").status_code == 302      # signed out: sign in first
+    sign_in("admin@example.test")
+    res = client.get(f"/book/done?order={order['public_id']}")
+    assert res.status_code == 302 and res.headers["Location"].endswith(f"/my/bookings/{seat['public_id']}")
+    with client.session_transaction() as s:
+        assert any(f"Added to your booking: {addon['name']}" in m for _, m in s.get("_flashes", []))
+    assert client.get("/book/done?order=00000000-0000-0000-0000-000000000000").status_code == 404

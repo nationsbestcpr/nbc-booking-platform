@@ -59,3 +59,28 @@ def test_the_reader_login_reads_but_never_writes_or_sees_secrets(app, monkeypatc
                 _connect(dbname).close()
         finally:
             _drop(app)
+
+
+def test_one_table_that_refuses_doesnt_close_the_others(app, monkeypatch):
+    """12/28: 16 newer tables stayed closed to the hub because one refused grant rolled back every grant."""
+    monkeypatch.setenv("OPSHUB_DB_READER_USER", ROLE)
+    real = db_reader._grant_one
+
+    def refuse_one(conn, t, role):
+        if t == "class_changes":
+            raise RuntimeError("must be owner of table class_changes")
+        real(conn, t, role)
+
+    monkeypatch.setattr(db_reader, "_grant_one", refuse_one)
+    with app.app_context():
+        try:
+            r = db_reader.ensure(password=PASSWORD)
+            assert r["failed"] == {"class_changes": "must be owner of table class_changes"}
+            st = db_reader.status()
+            assert st["exists"] and st["closed"] == ["class_changes"]          # only that one
+            assert "team_alerts" not in st["closed"] and "credit_codes" not in st["closed"]
+            monkeypatch.setattr(db_reader, "_grant_one", real)
+            db_reader.ensure(password=PASSWORD)
+            assert db_reader.status()["closed"] == []                          # the next start opens it
+        finally:
+            _drop(app)

@@ -81,6 +81,10 @@ def raise_alert(conn: Connection, kind: str, dedupe_key: str, title: str, *, det
            "s": session_id, "r": registration_id, "link": link_path, "key": dedupe_key[:200]}).scalar()
     if alert_id is None:
         return None
+    # 0032 (12/29): the Ops Hub sends staff alerts; while engine_staff_alerts is off the engine only records them.
+    sends = conn.execute(text("SELECT value FROM app_settings WHERE key = 'engine_staff_alerts'")).scalar()
+    if sends is not True:
+        return alert_id
     from .integrations.outbox import enqueue
     if route["urgent"]:
         enqueue(conn, "internal", "teams_alert", key=f"teams-alert-{alert_id}", entity_type="team_alert",

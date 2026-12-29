@@ -228,6 +228,29 @@ def test_a_refund_the_ops_hub_asks_for_waits_for_approval_then_goes_through(clie
     finally:
         run("DELETE FROM staff_group_members WHERE group_code = 'refund_approvers'")
 
+def test_through_the_ops_hub_only_the_refund_approvers_approve(client, sign_in, seat, q, api, run):
+    """Checklist 4 (12/29): with Celine in Refund approvers, a refund the hub asks for waits for her. The hub's
+    account approves only when it acts for her (or a Superadmin); for anyone else the engine refuses."""
+    k = make_key(client, sign_in, permissions=["alerts.settings", "refund.issue", "refund.approve_large"])
+    api("PUT", "/alert-settings", k, who="admin@example.test",
+        json={"groups": {"refund_approvers": ["celine.hub@example.test"]}})
+    try:
+        asked = api("POST", f"/bookings/{seat['public_id']}/refunds", k, who="ivy.hub@example.test",
+                    json={"amount_cents": 2500, "reason": "customer_cancel"})
+        assert asked.json["data"]["status"] == "requested"
+        rid = q("SELECT id FROM refunds WHERE registration_id = :r", r=seat["id"])[0]["id"]
+        refused = api("POST", f"/refunds/{rid}/approve", k, who="ivy.hub@example.test")
+        assert refused.status_code == 400 and "refund approver" in refused.json["error"]["message"]
+        assert q("SELECT status FROM refunds WHERE id = :i", i=rid)[0]["status"] == "requested"
+        ok = api("POST", f"/refunds/{rid}/approve", k, who="celine.hub@example.test")
+        assert ok.status_code == 200, ok.json
+        assert q("SELECT status FROM refunds WHERE id = :i", i=rid)[0]["status"] == "succeeded"
+        logged = q("SELECT after FROM audit_log WHERE action LIKE 'refund.approve%' ORDER BY id DESC LIMIT 1")
+        assert logged and logged[0]["after"].get("for_email") == "celine.hub@example.test"
+    finally:
+        run("DELETE FROM staff_group_members WHERE group_code = 'refund_approvers'")
+
+
 def test_a_seat_never_gets_back_more_than_it_paid(client, sign_in, seat, q):
     sign_in("admin@example.test")
     ask_refund(client, seat, "60")

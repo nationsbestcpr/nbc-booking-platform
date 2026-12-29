@@ -6,7 +6,7 @@
 {% set can = current_user.permissions %}
 <nav class="section-nav" aria-label="On this page">
   <a href="#int-top">Connections</a><a href="#portal">Student portal and instructors</a><a href="#class-search">Class search</a>
-  <a href="#unsynced-title">Not synced yet</a><a href="#prob-title">Open problems</a><a href="#runs-title">Background runs</a>
+  <a href="#reader-title">Hub database login</a><a href="#unsynced-title">Not synced yet</a><a href="#prob-title">Open problems</a><a href="#runs-title">Background runs</a>
 </nav>
 <div class="int-grid" id="int-top">
   {% for c in cards %}
@@ -103,6 +103,16 @@
   {% else %}
   <p class="small muted">Allowed websites: {{ 'any' if search.sites == ['*'] else search.sites|join(', ') }}.</p>
   {% endif %}
+</section>
+
+<section class="panel" id="reader" aria-labelledby="reader-title">
+  <div class="panel-head"><h2 id="reader-title">Ops Hub read-only database login</h2>
+    {% if not reader.exists %}<span class="status off">Not set up</span>{% elif reader.closed %}<span class="status bad">{{ reader.closed|length }} closed</span>{% else %}<span class="status ok">Reads every table</span>{% endif %}</div>
+  {% if reader.exists %}
+  <p class="small">Login <code>{{ reader.role }}</code> reads {{ reader.readable }} tables. Secrets stay closed: {{ reader.hidden|join(', ') }}.</p>
+  {% if reader.closed %}<p class="small">Still closed: {{ reader.closed|join(', ') }}. The next start opens them; if they stay closed, the start-up log says why.</p>{% endif %}
+  {% if reader.other_owners %}<p class="small muted">Some tables belong to {{ reader.other_owners|join(', ') }}, not the app's login.</p>{% endif %}
+  {% else %}<p class="small muted">{{ reader.error or 'Set the OPSHUB_DB_READER_PASSWORD secret and republish to create it.' }}</p>{% endif %}
 </section>
 
 <section class="panel" aria-labelledby="unsynced-title">

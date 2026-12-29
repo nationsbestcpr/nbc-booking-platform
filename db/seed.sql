@@ -412,7 +412,10 @@ INSERT INTO app_settings (key, value, description) VALUES
   ('require_birth_date', 'false',
    'Booking: ask each student''s birth date at registration (under-18 shows on the roster).'),
   ('bring_a_friend_courses', '["FA_CPR_AED", "BLS"]',
-   'Bring a Friend: the courses (by code) it''s offered with. As on Enrollware: not Instructor Training.')
+   'Bring a Friend: the courses (by code) it''s offered with. As on Enrollware: not Instructor Training.'),
+  ('engine_staff_alerts', 'false',
+   'Staff alerts: the engine also emails the group and posts urgent ones to Teams (off: the Ops Hub sends them; '
+   'the engine only records them).')
 ON CONFLICT (key) DO NOTHING;
 
 INSERT INTO permissions (code, area, description, own_records_only) VALUES

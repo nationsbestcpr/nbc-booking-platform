@@ -441,7 +441,7 @@ SETTING_GROUPS = [
     ("Messages and links", ("community_url", "google_review", "class_survey", "customer_service_contact", "red_cross_support",
                             "ghl_", "business_hours")),
     ("Recruiting", ("vendor_", "recruiting_", "associate_")),
-    ("System", ("environment", "airtable_", "enrollware_", "retention_")),
+    ("System", ("environment", "airtable_", "enrollware_", "retention_", "engine_")),
     ("Other", ()),
 ]
 

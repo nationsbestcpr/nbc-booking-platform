@@ -1370,5 +1370,9 @@ SELECT pg_temp.check((SELECT array_agg(name ORDER BY sort_order) FROM roles
                      = ARRAY['Superadmin', 'Instructor', 'Student'],
   'people hold one of three roles: Superadmin, Instructor, Student');
 
+-- 0032: staff alerts come from the Ops Hub; the engine records them and sends nothing while this is off
+SELECT pg_temp.check((SELECT value FROM app_settings WHERE key = 'engine_staff_alerts') = 'false'::jsonb,
+  'the engine sends no staff alerts of its own (the Ops Hub does)');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

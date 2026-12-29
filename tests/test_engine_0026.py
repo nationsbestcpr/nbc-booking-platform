@@ -217,8 +217,17 @@ def test_alerts_follow_their_route_to_teams_and_each_members_email(client, sign_
     c = new_class(run, seats=2)
     metro = q("SELECT metro_id FROM sessions WHERE id = :s", s=c["id"])[0]["metro_id"]
     key = f"route-{uuid.uuid4().hex[:8]}"
+    # 0032 (checklist 6): with the engine's switch off (the default) it records the alert and sends staff nothing.
     with app.app_context(), db.transaction() as conn:
-        aid = alerts.raise_alert(conn, "paid_without_seat", key, "Paid, no seat", metro_id=metro)
+        quiet = alerts.raise_alert(conn, "paid_without_seat", key + "-quiet", "Paid, no seat", metro_id=metro)
+    assert q("SELECT kind FROM team_alerts WHERE id = :a", a=quiet)[0]["kind"] == "paid_without_seat"
+    assert jobs(q, "teams_alert", quiet) == [] and jobs(q, "team_alert_email", quiet) == []
+    run("UPDATE app_settings SET value = 'true' WHERE key = 'engine_staff_alerts'")
+    try:
+        with app.app_context(), db.transaction() as conn:
+            aid = alerts.raise_alert(conn, "paid_without_seat", key, "Paid, no seat", metro_id=metro)
+    finally:
+        run("UPDATE app_settings SET value = 'false' WHERE key = 'engine_staff_alerts'")
     assert q("SELECT desk FROM team_alerts WHERE id = :a", a=aid)[0]["desk"] == "class_processing"
     assert len(jobs(q, "teams_alert", aid)) == 1
     assert len(jobs(q, "team_alert_email", aid)) == 2

@@ -83,28 +83,72 @@ def ensure(password: str | None = None) -> dict:
             SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
              WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'm', 'p') ORDER BY c.relname
         """)).scalars().all()
-        granted, partial = 0, []
+        # New tables this login's owner creates later are readable at once (until the next start re-checks them).
+        try:
+            _exec(conn, sql.SQL("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO {}").format(role))
+        except Exception:                                          # noqa: BLE001 - best effort; each start re-grants
+            pass
+        granted, partial, failed = 0, [], {}
         for t in tables:
-            ident = sql.Identifier("public", t)
-            _exec(conn, sql.SQL("REVOKE ALL ON {} FROM {}").format(ident, role))
+            # 12/29: one savepoint per table. Before, one table that refused (another owner, say) rolled back every
+            # grant, so tables added by later migrations stayed closed to the hub (16 on the test site, 12/28).
+            sp = conn.begin_nested()
+            try:
+                _grant_one(conn, t, role)
+                sp.commit()
+            except Exception as exc:                               # noqa: BLE001 - reported, the others go on
+                sp.rollback()
+                failed[t] = str(getattr(exc, "orig", exc)).splitlines()[0][:200]
+                continue
             if t in HIDDEN_TABLES:
                 continue
-            hidden = HIDDEN_COLUMNS.get(t)
-            if hidden:
-                cols = conn.execute(text("""
-                    SELECT attname FROM pg_attribute WHERE attrelid = to_regclass(:t) AND attnum > 0
-                       AND NOT attisdropped ORDER BY attnum
-                """), {"t": f"public.{t}"}).scalars().all()
-                shown = [c for c in cols if c not in hidden]
-                if shown:
-                    _exec(conn, sql.SQL("GRANT SELECT ({}) ON {} TO {}").format(
-                        sql.SQL(", ").join(sql.Identifier(c) for c in shown), ident, role))
-                    partial.append(t)
-                continue
-            _exec(conn, sql.SQL("GRANT SELECT ON {} TO {}").format(ident, role))
-            granted += 1
+            if t in HIDDEN_COLUMNS:
+                partial.append(t)
+            else:
+                granted += 1
     return {"done": True, "role": name, "database": dbname, "tables": granted, "some_columns": partial,
-            "hidden": sorted(HIDDEN_TABLES)}
+            "hidden": sorted(HIDDEN_TABLES), "failed": failed}
+
+
+def _grant_one(conn, t: str, role) -> None:
+    ident = sql.Identifier("public", t)
+    _exec(conn, sql.SQL("REVOKE ALL ON {} FROM {}").format(ident, role))
+    if t in HIDDEN_TABLES:
+        return
+    hidden = HIDDEN_COLUMNS.get(t)
+    if hidden:
+        cols = conn.execute(text("""
+            SELECT attname FROM pg_attribute WHERE attrelid = to_regclass(:t) AND attnum > 0
+               AND NOT attisdropped ORDER BY attnum
+        """), {"t": f"public.{t}"}).scalars().all()
+        shown = [c for c in cols if c not in hidden]
+        if shown:
+            _exec(conn, sql.SQL("GRANT SELECT ({}) ON {} TO {}").format(
+                sql.SQL(", ").join(sql.Identifier(c) for c in shown), ident, role))
+        return
+    _exec(conn, sql.SQL("GRANT SELECT ON {} TO {}").format(ident, role))
+
+
+def status() -> dict:
+    """What the hub's login can read right now (for the Integrations page): no secret needed."""
+    name = role_name()
+    with db.transaction() as conn:
+        if not conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :n"), {"n": name}).first():
+            return {"exists": False, "role": name}
+        rows = conn.execute(text("""
+            SELECT c.relname AS t,
+                   has_table_privilege(:n, c.oid, 'SELECT')
+                   OR EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0
+                                 AND NOT a.attisdropped AND has_column_privilege(:n, c.oid, a.attnum, 'SELECT')) AS ok,
+                   pg_get_userbyid(c.relowner) AS owner
+              FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
+             WHERE ns.nspname = 'public' AND c.relkind IN ('r', 'v', 'm', 'p') ORDER BY c.relname
+        """), {"n": name}).mappings().all()
+        me = conn.execute(text("SELECT current_user")).scalar_one()
+    closed = [r["t"] for r in rows if not r["ok"] and r["t"] not in HIDDEN_TABLES]
+    others = sorted({r["owner"] for r in rows if r["owner"] != me})
+    return {"exists": True, "role": name, "readable": sum(1 for r in rows if r["ok"]), "closed": closed,
+            "hidden": sorted(HIDDEN_TABLES), "other_owners": others}
 
 
 def off() -> bool:

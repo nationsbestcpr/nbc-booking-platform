@@ -25,8 +25,9 @@ role can't book either.
 """
 
 from __future__ import annotations
+import uuid
 
-from flask import Blueprint, abort, current_app, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
 
 from .. import auth, booking_setup, db
 from ..integrations import checkout
@@ -279,6 +280,9 @@ def friend(public_id: str):
 def done():
     order = checkout.order_summary(request.args.get("order", ""))
     if not order:
+        back = _seatless_order_return(request.args.get("order", ""))
+        if back:
+            return back
         abort(404)
     user = auth.current_user()
     if order["buyer_user_id"] and (user is None or user.id != order["buyer_user_id"]):
@@ -292,6 +296,36 @@ def done():
     return render_template("public/book_done.html", order=order, friend=friend, can_bring_friend=can_bring_friend,
                            friend_prices={o["id"]: booking_setup.friend_price(o["price_cents"])
                                           for o in (s["offers"] if s else [])}, s=s)
+
+
+def _seatless_order_return(order_public_id: str):
+    """12/29: add-ons bought after booking, and a class change's price difference, are orders with no seat of their
+    own, so the confirmation above can't show them (it gave 'Page not found'). Back to the booking they belong to."""
+    try:
+        uuid.UUID(str(order_public_id))
+    except ValueError:
+        return None
+    row = db.fetch_one("""
+        SELECT o.id, o.status, o.buyer_user_id, o.channel,
+               coalesce((SELECT r.public_id FROM order_addons oa JOIN registrations r ON r.id = oa.registration_id
+                          WHERE oa.order_id = o.id ORDER BY oa.id LIMIT 1),
+                        (SELECT r.public_id FROM registration_transfers t JOIN registrations r ON r.id = t.registration_id
+                          WHERE t.settlement_order_id = o.id ORDER BY t.id DESC LIMIT 1)) AS booking,
+               (SELECT string_agg(oa.name, ', ' ORDER BY oa.id) FROM order_addons oa WHERE oa.order_id = o.id) AS items
+          FROM orders o WHERE o.public_id = CAST(:p AS uuid)
+    """, p=str(order_public_id))
+    if not row or not row["booking"]:
+        return None
+    user = auth.current_user()
+    if user is None:
+        return redirect(url_for("account.sign_in", next=request.full_path.rstrip("?")))
+    if row["status"] == "paid":
+        flash(f"Added to your booking: {row['items']}." if row["items"] else "Paid: your class change is done.", "ok")
+    else:
+        flash("Thanks: your payment is being confirmed. It shows here in a minute; refresh if it doesn't.", "ok")
+    if row["buyer_user_id"] and row["buyer_user_id"] != user.id and not user.is_staff:
+        return redirect(url_for("me.home"))
+    return redirect(url_for("me.booking", public_id=row["booking"]))
 
 
 @bp.get("/cancelled")
