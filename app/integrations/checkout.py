@@ -41,7 +41,7 @@ from . import outbox, runs, stripe_api
 from .http import IntegrationError
 from .outbox import enqueue, handler
 
-MAX_SEATS_PER_ORDER = 10
+MAX_SEATS_PER_ORDER = 24          # 0041: a business books up to 24 seats online (25+ is priced by the team)
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -61,6 +61,7 @@ class Person:
     birth_date: Any = None                                   # a date, when asked at registration (0026)
     virtual_kit: str | None = None                           # a virtual class: 'bought' or 'own' (0033)
     addon_classes: dict[int, str] = field(default_factory=dict)  # add-on id -> virtual class picked with it (0033)
+    supplies: bool = False                                   # a virtual class: disposable first aid supplies (0041)
 
 
 def _setting(conn: Connection, key: str, default: int) -> int:
@@ -154,7 +155,7 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
            booking_addon_ids: list[int] | None = None, parent_order_id: int | None = None,
            staff_user_id: int | None = None, ship_to: dict | None = None, credit_code: str = "",
            booking_type: str = "individual", business: dict | None = None,
-           terms_version_id: int | None = None) -> dict:
+           terms_version_id: int | None = None, mailing: dict | None = None) -> dict:
     """Hold the seats and open Stripe Checkout.
 
     attendees may include one friend's seat (is_friend: priced with the bring-a-friend
@@ -224,6 +225,13 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
                                        "days). Pick a later class, or choose \u201cI already have a kit\u201d.")
                 seat_addons[kit["id"]] = {**kit, "per": "seat"}
                 a.addon_ids = [*a.addon_ids, kit["id"]]
+        # 0041: the disposable first aid supplies (used up in class), picked by default, shipped with the kit.
+        supplies = db.fetch_one("SELECT id, code, name, description, price_cents, ships, NULL AS books_virtual_course "
+                                "FROM addons WHERE code = 'dispsup'")
+        for a in attendees:
+            if a.supplies and supplies and virtual.can_ship_kit(s["starts_at"]):
+                seat_addons[supplies["id"]] = {**supplies, "per": "seat"}
+                a.addon_ids = [*a.addon_ids, supplies["id"]]
     else:
         for a in attendees:
             a.virtual_kit = None
@@ -251,13 +259,16 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
     replacing = replacing_enrollware()
     ships = replacing and any((seat_addons.get(aid) or {}).get("ships") for a in attendees for aid in a.addon_ids) \
         or replacing and any((order_addons_.get(aid) or {}).get("ships") for aid in booking_addon_ids or []) \
-        or any(a.virtual_kit == "bought" for a in attendees)          # a virtual kit always ships
+        or any(a.virtual_kit == "bought" or a.supplies for a in attendees)   # a virtual kit always ships
     if ships and not ship_to:
         raise BookingError("Enter where we should send the kit.")
 
     price = offer["price_cents"]
     friend_price = booking_setup.friend_price(price)
-    subtotal = sum(friend_price if a.is_friend else price for a in attendees) \
+    # 0041: a business booking of enough seats gets the tier's per-seat price (Business settings).
+    seat_price, tier = (booking_setup.business_price(price, sum(1 for a in attendees if not a.is_friend))
+                        if booking_type == "business" else (price, None))
+    subtotal = sum(friend_price if a.is_friend else seat_price for a in attendees) \
         + sum(seat_addons[aid]["price_cents"] for a in attendees for aid in a.addon_ids) \
         + sum(order_addons_[aid]["price_cents"] for aid in booking_addon_ids or [])
     credit = None
@@ -272,7 +283,7 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
                 # A company code (0027): whole seats of an allowed course, never the friend's seat or add-ons.
                 credit = corporate.for_checkout(credit_code, course_family_id=s["course_family_id"],
                                                 seats=sum(1 for a in attendees if not a.is_friend),
-                                                price_cents=price, livemode=livemode)
+                                                price_cents=seat_price, livemode=livemode)
             else:
                 credit = selfservice.credit_for_checkout(credit_code, subtotal, livemode=livemode)
         except (selfservice.SelfServiceError, corporate.CorporateError, promo_codes.PromoError) as exc:
@@ -290,11 +301,14 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
                 INSERT INTO orders (channel, buyer_first_name, buyer_last_name, buyer_email, buyer_phone_e164,
                                     subtotal_cents, total_cents, livemode, client_ip, client_user_agent, buyer_user_id,
                                     parent_order_id, created_by_user_id, booking_type, business_name,
-                                    business_website, business_employees, terms_version_id)
+                                    business_website, business_employees, terms_version_id,
+                                    mail_line1, mail_line2, mail_city, mail_state, mail_zip)
                 VALUES (:ch, :fn, :ln, :em, :ph, :sub, :sub, :live, CAST(:ip AS inet), :ua, :uid, :parent, :staff,
-                        :bt, :bn, :bw, :be, :tv)
+                        :bt, :bn, :bw, :be, :tv, :m1, :m2, :mc, :ms, :mz)
                 RETURNING id, public_id
-            """), {"bt": booking_type if booking_type in ("individual", "business") else "individual",
+            """), {"m1": (mailing or {}).get("line1") or None, "m2": (mailing or {}).get("line2") or None,
+                   "mc": (mailing or {}).get("city") or None, "ms": (mailing or {}).get("state") or None,
+                   "mz": (mailing or {}).get("zip") or None, "bt": booking_type if booking_type in ("individual", "business") else "individual",
                    "bn": (business or {}).get("name") if booking_type == "business" else None,
                    "bw": (business or {}).get("website") if booking_type == "business" else None,
                    "be": (business or {}).get("employees") if booking_type == "business" else None,
@@ -320,7 +334,7 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
                     RETURNING id
                 """), {"o": order["id"], "h": hold["id"], "s": s["id"], "p": product_id, "fn": a.first_name,
                        "ln": a.last_name, "em": a.email, "ph": a.phone_e164, "price": price,
-                       "disc": price - friend_price if a.is_friend else 0, "friend": a.is_friend,
+                       "disc": price - friend_price if a.is_friend else price - seat_price, "friend": a.is_friend,
                        "dob": a.birth_date, "kit": a.virtual_kit}).scalar_one()
                 if covered and not a.is_friend:
                     conn.execute(text("""INSERT INTO corporate_code_uses (corporate_code_id, registration_id, order_id)
@@ -389,10 +403,11 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
     expires_at = int((datetime.now(timezone.utc) + timedelta(minutes=stripe_minutes)).timestamp())
     where = f"{class_date(s['starts_at'], s['time_zone'])} · {s['site_name']}, {s['city_name']}, {s['state_code']}"
     full = sum(1 for a in attendees if not a.is_friend)
-    items = [{"name": offer["name"], "description": where, "unit_amount_cents": price, "quantity": full}] if full else []
+    items = [{"name": offer["name"] + (f" (business rate, {tier['min_seats']}+ seats)" if tier else ""),
+              "description": where, "unit_amount_cents": seat_price, "quantity": full}] if full else []
     if friends:
         items.append({"name": f"{offer['name']} (bring a friend)", "description": where,
-                      "unit_amount_cents": friend_price, "quantity": 1})
+                      "unit_amount_cents": friend_price, "quantity": len(friends)})
     for addon in list(seat_addons.values()) + list(order_addons_.values()):
         n = sum(a.addon_ids.count(addon["id"]) for a in attendees) + (booking_addon_ids or []).count(addon["id"])
         if n:
@@ -405,6 +420,7 @@ def _start(*, session_public_id: str, product_id: int, buyer: Person, attendees:
             success_url=f"{base_url}/book/done?order={order['public_id']}",
             cancel_url=f"{base_url}/book/cancelled?order={order['public_id']}", save_card=replacing,
             credit_cents=credit_cents,
+            stripe_discount=(credit or {}).get("stripe") if (credit or {}).get("kind") == "discount" else None,
             credit_label=({"corporate": f"Company code {credit['code']}",
                            "discount": f"Promo code {credit['code']}"}.get(credit.get("kind") or "",
                                                                          f"Credit {credit['code']}")) if credit else "")
@@ -724,6 +740,8 @@ def _confirm(conn: Connection, found: dict, cs: dict, amounts: dict) -> None:
         SELECT id, attendee_first_name, attendee_last_name, attendee_email, attendee_phone_e164, unit_price_cents,
                is_bring_a_friend,
                CASE WHEN is_bring_a_friend THEN discount_cents
+                    WHEN (SELECT o.booking_type FROM orders o WHERE o.id = registrations.order_id) = 'business'
+                         THEN discount_cents                                  -- 0041: business price tier
                     WHEN EXISTS (SELECT 1 FROM corporate_code_uses u WHERE u.registration_id = registrations.id
                                     AND u.reversed_at IS NULL) THEN discount_cents
                     ELSE 0 END AS preset_discount,

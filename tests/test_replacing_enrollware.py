@@ -99,11 +99,12 @@ def test_a_kit_asks_where_to_send_it_and_the_hub_marks_it_shipped(fake, on_sale,
                                                                    api, no_kits):
     aid = kit(app)
     signed_in_as(client, unique_email("kit"))
+    # 12/29: every registration gives one mailing address (for the cards); a kit ships there.
     page = text_of(client.get(f"/book/{on_sale['public_id']}"))
-    assert "Where to send the kit" in page, page[page.find("Extras"):page.find("Extras") + 800]
-    res = booking_form(client, on_sale, extra={f"addon{aid}_b": "yes"})
-    assert res.status_code == 400 and "Where to send the kit" in text_of(res)
-    res = booking_form(client, on_sale, extra={f"addon{aid}_b": "yes", **ADDRESS})
+    assert "Mailing address" in page and "Where to send the kit" not in page
+    res = booking_form(client, on_sale, extra={f"addon{aid}_b": "yes", "mail_line1": ""})
+    assert res.status_code == 400 and "mailing address" in text_of(res).lower()
+    res = booking_form(client, on_sale, extra={f"addon{aid}_b": "yes", "mail_city": "Norfolk", "mail_zip": "23510"})
     assert res.status_code in (302, 303), text_of(res)
     sh = q("""SELECT sh.*, oa.status AS item_status FROM addon_shipments sh JOIN order_addons oa ON oa.id = sh.order_addon_id
                WHERE oa.addon_id = :a""", a=aid)[0]

@@ -15,6 +15,8 @@ course; a question may also be limited to blended or classroom classes, and so m
 
 from __future__ import annotations
 
+import re
+
 from typing import Mapping
 
 from . import db
@@ -60,9 +62,44 @@ def friend_price(price_cents: int) -> int:
     return max(price_cents - cfg["discount_cents"], 0)
 
 
+def business_tiers() -> list[dict]:
+    """Business booking price tiers (0041, Business settings "business_price_tiers"): a list of
+    {"min_seats": n, "percent_off": p} or {"min_seats": n, "off_cents": c}, the discount per seat once a business
+    books at least n seats. Empty: business seats cost the same as individual ones."""
+    raw = setting("business_price_tiers", [])
+    tiers = []
+    for t in raw if isinstance(raw, list) else []:
+        try:
+            n = int(t.get("min_seats"))
+            pct, off = t.get("percent_off"), t.get("off_cents")
+            if n >= 2 and ((pct is not None and 0 < float(pct) <= 100) or (off is not None and int(off) > 0)):
+                tiers.append({"min_seats": n, "percent_off": float(pct) if pct is not None else None,
+                              "off_cents": int(off) if off is not None and pct is None else None})
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return sorted(tiers, key=lambda t: t["min_seats"])
+
+
+def business_price(price_cents: int, seats: int) -> tuple[int, dict | None]:
+    """The per-seat price for a business booking of this many seats, and the tier that set it."""
+    best = None
+    for t in business_tiers():
+        if seats >= t["min_seats"]:
+            best = t
+    if not best:
+        return price_cents, None
+    off = round(price_cents * best["percent_off"] / 100) if best["percent_off"] is not None else best["off_cents"]
+    return max(price_cents - off, 0), best
+
+
+def tier_label(t: dict) -> str:
+    off = f"{t['percent_off']:g}% off" if t.get("percent_off") is not None else f"${t['off_cents'] / 100:,.2f} off"
+    return f"{t['min_seats']}+ seats: {off} each"
+
+
 def questions_for(session: Mapping) -> dict[str, list[dict]]:
     rows = db.fetch_all("""
-        SELECT q.id, q.label, q.help_text, q.kind, q.choices, q.is_required, q.asked_for
+        SELECT q.id, q.label, q.help_text, q.kind, q.choices, q.is_required, q.asked_for, q.follow_up
           FROM booking_questions q
          WHERE q.is_active
            AND (q.delivery_mode IS NULL OR q.delivery_mode = :mode)
@@ -106,6 +143,13 @@ def read_answers(form: Mapping[str, str], questions: list[dict], suffix: str, wh
             if q["is_required"]:
                 return answers, f"{who}: answer “{q['label']}”."
             continue
+        if q.get("follow_up") == "contact" and raw == "Yes":
+            # 0041: a Yes names the person (the certificate copy question): "Yes: Name <email>".
+            name = re.sub(r"\s+", " ", form.get(f"q{q['id']}_{suffix}_name") or "").strip()[:120]
+            email = (form.get(f"q{q['id']}_{suffix}_email") or "").strip().lower()[:200]
+            if not name or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+                return answers, f"{who}: give the name and email of the person who should receive the copy."
+            raw = f"Yes: {name} <{email}>"
         answers[q["id"]] = raw[:MAX_ANSWER]
     return answers, None
 

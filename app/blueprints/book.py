@@ -115,6 +115,15 @@ def _biz_min() -> int:
         return 2
 
 
+def _biz_max(seats_left: int) -> int:
+    """Most seats a business can book online (0041: 24; 25 or more is priced by the team)."""
+    try:
+        most = int(booking_setup.setting("business_booking_max_seats", 24))
+    except (TypeError, ValueError):
+        most = 24
+    return max(_biz_min(), min(most, checkout.MAX_SEATS_PER_ORDER, max(seats_left, 1)))
+
+
 def _friend_max(s: dict, btype: str, seats: int, extras: dict) -> int:
     """How many friends this booking may add (0039: one or two, individual bookings only)."""
     if btype != "individual" or not extras["friend"]["enabled"]:
@@ -129,35 +138,82 @@ def _friend_max(s: dict, btype: str, seats: int, extras: dict) -> int:
 def _seats_for(btype: str, raw, seats_left: int) -> int:
     if btype == "individual":
         return 1
-    return max(_biz_min(), _seats_arg(raw, seats_left))
+    try:
+        n = int(raw or _biz_min())
+    except ValueError:
+        n = _biz_min()
+    return max(_biz_min(), min(n, _biz_max(seats_left)))
 
 
-def _extras(s: dict) -> dict:
+# 0041 (12/29 test review): what a student must have when they already own a virtual kit, by course.
+KIT_ITEMS = {
+    "A&P": ["Adult manikin", "Infant manikin", "AED trainer", "First aid supplies: roller bandage, gauze pad, gloves"],
+    "Adult": ["Adult manikin", "AED trainer", "First aid supplies: roller bandage, gauze pad, gloves"],
+    "First Aid": ["First aid supplies: roller bandage, gauze pad, gloves"],
+}
+
+
+def _extras(s: dict, btype: str = "individual") -> dict:
     """What the form asks and offers for this class: questions, add-ons, bring a friend, birth dates."""
     baf = booking_setup.bring_a_friend_for(s)
     from .. import virtual
     online = virtual.is_virtual(s)
+    supplies = db.fetch_one("SELECT id, name, description, price_cents FROM addons WHERE code = 'dispsup'") \
+        if online else None
     return {"virtual": online, "kits": virtual.kits_for(s["offers"]) if online else {},
             "kit_ok": online and virtual.can_ship_kit(s["starts_at"]), "kit_days": virtual.kit_days() if online else 0,
+            "kit_items": {o["id"]: KIT_ITEMS.get(o.get("short_name") or "", KIT_ITEMS["A&P"]) for o in s["offers"]}
+            if online else {}, "supplies": supplies,
             "questions": booking_setup.questions_for(s), "addons": booking_setup.addons_for(s),
-            "ask_birth_date": bool(booking_setup.setting("require_birth_date", False)),
+            # 0041: date of birth on individual bookings; a business's people give theirs when they set up their account.
+            "ask_birth_date": bool(booking_setup.setting("require_birth_date", False)) and btype == "individual",
             "friend": baf, "friend_prices": {o["id"]: booking_setup.friend_price(o["price_cents"])
                                              for o in s["offers"]}}
+
+
+def _error_step(error: str | None) -> int:
+    """Which step of the booking page an error belongs to (0041: the page is in steps)."""
+    if not error:
+        return 0
+    e = error.lower()
+    if "terms" in e or "online learning" in e:
+        return 5
+    if "kit" in e or "supplies" in e or "add-on" in e or "code" in e or "credit" in e or "virtual class" in e:
+        return 4
+    if e.startswith("seat ") or "attendee" in e or "date of birth" in e or "email address" in e or "own email" in e:
+        return 3
+    if "seats" in e and "left" in e or "course" in e and "choose" in e:
+        return 1
+    return 2
+
+
+def _last_address(user_id: int | None) -> dict:
+    """The mailing address from this customer's last booking, to start the form with."""
+    if not user_id:
+        return {}
+    return db.fetch_one("""SELECT mail_line1, mail_line2, mail_city, mail_state, mail_zip FROM orders
+                            WHERE buyer_user_id = :u AND mail_line1 IS NOT NULL ORDER BY id DESC LIMIT 1""",
+                        u=user_id) or {}
 
 
 def _render(s: dict, *, seats: int, form, buyer: dict, error: str | None, product_id, status: int = 200,
             wl_form=None, wl_error: str | None = None, btype: str = "individual"):
     from .. import waitlist
     from ..features import replacing_enrollware
-    extras = _extras(s)
-    ship_on = (replacing_enrollware() and any(a.get("ships") for a in extras["addons"]["seat"] + extras["addons"]["booking"])) \
-        or bool(extras["virtual"] and extras["kit_ok"] and extras["kits"])
+    extras = _extras(s, btype)
+    user = auth.current_user()
+    mail = form if form else {f"mail_{k[5:]}": v for k, v in _last_address(user.id if user else None).items()}
     return render_template("public/book.html", s=s, seats=seats, form=form, buyer=buyer, error=error,
-                           ship_on=ship_on, card_note=replacing_enrollware(),
+                           error_step=_error_step(error or wl_error), mail=mail, biz_max=_biz_max(s["seats_left"]),
+                           card_note=replacing_enrollware(),
                            product_id=product_id, online=checkout.online_booking(),
                            testing=checkout.test_checkout(), wait=waitlist.terms(s), wl_form=wl_form or {},
                            wl_error=wl_error, btype=btype, biz_min=_biz_min(),
-                           friend_max=_friend_max(s, btype, seats, extras), terms=_terms(s), **extras), status
+                           friend_max=_friend_max(s, btype, seats, extras), terms=_terms(s),
+                           tiers=booking_setup.business_tiers(), tier_label=booking_setup.tier_label,
+                           seat_prices={o["id"]: (booking_setup.business_price(o["price_cents"], seats)[0]
+                                                  if btype == "business" else o["price_cents"])
+                                        for o in s.get("offers") or []}, **extras), status
 
 
 @bp.get("/<public_id>")
@@ -187,21 +243,41 @@ def _attendee(f, i: int, who: str, extras: dict, *, friend: bool = False) -> tup
     if not (first and last and checkout.EMAIL.match(email)):
         return None, f"{who}: enter {'your friend' if friend else 'the attendee'}'s first name, last name and email."
     person = checkout.Person(first, last, email, is_friend=friend)
-    if friend:
-        # 0039: a friend's phone is asked; their date of birth isn't (they give it when they set up their account).
-        phone = checkout.normalise_phone(f.get(f"a{i}_phone", ""))
-        if not phone:
-            return None, f"{who}: enter your friend's mobile phone number."
-        person.phone_e164 = phone
-    else:
+    # 0041: every attendee gives a mobile phone (class-day texts go to each person).
+    phone = checkout.normalise_phone(f.get(f"a{i}_phone", ""))
+    if not phone:
+        return None, f"{who}: enter {'your friend' if friend else 'the attendee'}'s mobile phone number."
+    person.phone_e164 = phone
+    if not friend:
+        # A friend gives their date of birth when they set up their account (0039).
         person.birth_date, error = _birth_date(f, f"a{i}_dob", who, extras)
         if error:
             return None, error
+    error = _kit_choice(f, i, who, extras, person)
+    if error:
+        return None, error
     person.answers, error = booking_setup.read_answers(f, extras["questions"]["attendee"], f"a{i}", who)
     person.addon_ids = booking_setup.read_addons(f, extras["addons"]["seat"], f"a{i}")
-    person.virtual_kit = f.get(f"a{i}_kit") or None
     person.addon_classes = _addon_classes(f, extras, f"a{i}", person.addon_ids)
     return person, error
+
+
+def _kit_choice(f, i: int, who: str, extras: dict, person) -> str | None:
+    """A virtual class's kit (0041): buy one, or say you have one and tick that you have every item; the disposable
+    first aid supplies are picked by default, and leaving them out needs a tick that you have your own."""
+    if not extras["virtual"]:
+        person.virtual_kit, person.supplies = None, False
+        return None
+    kit = f.get(f"a{i}_kit") or None
+    if kit not in ("bought", "own"):
+        return f"{who}: choose whether to purchase a virtual training kit or use one you have."
+    if kit == "own" and f.get(f"a{i}_kit_have") != "yes":
+        return f"{who}: tick that you have every item the virtual class needs."
+    person.virtual_kit = kit
+    person.supplies = bool(extras["kit_ok"] and extras["supplies"]) and f.get(f"a{i}_supplies") == "yes"
+    if extras["supplies"] and not person.supplies and f.get(f"a{i}_supplies_ack") != "yes":
+        return f"{who}: tick that you'll have your own first aid supplies, or add the supplies."
+    return None
 
 
 def _addon_classes(f, extras: dict, suffix: str, addon_ids: list[int]) -> dict[int, str]:
@@ -222,90 +298,120 @@ def submit(public_id: str):
     if refused:
         return refused
     f = request.form
-    extras = _extras(s)
     btype = _booking_type(f.get("booking_type"))
+    extras = _extras(s, btype)
     seats = _seats_for(btype, f.get("seats"), checkout.MAX_SEATS_PER_ORDER)
     buyer = _buyer(user, f)
     business = None
+    mailing = None
     error = None
     attendees: list[checkout.Person] = []
     booking_answers: dict[int, str] = {}
     phone = checkout.normalise_phone(buyer["phone"])
+    me = checkout.Person(buyer["first_name"], buyer["last_name"], buyer["email"], phone or None)
     if not (buyer["first_name"] and buyer["last_name"]):
         error = "Enter your first and last name."
     elif not phone:
         error = "Enter your mobile phone number."
-    elif btype == "business" and not (f.get("business_name") or "").strip():
-        error = "Enter your business's name."
-    elif btype == "business" and f.get("business_employees") not in ("1-10", "11-50", "51-200", "201-500", "500+"):
-        error = "Pick how many employees your business has."
-    elif f.get("agree_terms") != "yes":
-        error = "Read and agree to the terms to book."
-    elif (s.get("delivery_mode") == "blended" or extras["virtual"]) and f.get("agree_online") != "yes":
-        error = "Confirm you'll complete the online learning before class."
-    else:
-        if btype == "business":
+    if not error:
+        # 0041: a mailing address on every booking (laminated cards are mailed there; a virtual kit ships there).
+        from .. import replacing
+        try:
+            mailing = replacing.read_address({"ship_name": f"{buyer['first_name']} {buyer['last_name']}",
+                                              **{f"ship_{k}": f.get(f"mail_{k}", "") for k in
+                                                 ("line1", "line2", "city", "state", "zip")}})
+        except replacing.ReplacingError as exc:
+            error = "Your mailing address: " + str(exc).replace("who the kit goes to, ", "")
+    if not error and btype == "business":
+        if not (f.get("business_name") or "").strip():
+            error = "Enter your business's name."
+        elif f.get("business_employees") not in ("1-10", "11-50", "51-200", "201-500", "500+"):
+            error = "Pick how many employees your business has."
+        else:
             site = (f.get("business_website") or "").strip()[:300] or None
             business = {"name": f.get("business_name", "").strip()[:200], "website": site,
                         "employees": f.get("business_employees")}
-        me = checkout.Person(buyer["first_name"], buyer["last_name"], buyer["email"], phone or None)
+    if not error:
+        booking_answers, error = booking_setup.read_answers(f, extras["questions"]["booking"], "b",
+                                                            "Registration questions")
+    if not error:
         for i in range(seats):
             if i == 0 and f.get("buyer_attends", "yes") == "yes":
                 me.birth_date, error = _birth_date(f, "a0_dob", "You", extras)
-                if error:
-                    break
-                me.answers, error = booking_setup.read_answers(f, extras["questions"]["attendee"], "a0", "You")
-                me.addon_ids = booking_setup.read_addons(f, extras["addons"]["seat"], "a0")
-                me.virtual_kit = f.get("a0_kit") or None
-                me.addon_classes = _addon_classes(f, extras, "a0", me.addon_ids)
-                attendees.append(me)
+                if not error:
+                    me.answers, error = booking_setup.read_answers(f, extras["questions"]["attendee"], "a0", "You")
+                if not error:
+                    me.addon_ids = booking_setup.read_addons(f, extras["addons"]["seat"], "a0")
+                    me.addon_classes = _addon_classes(f, extras, "a0", me.addon_ids)
+                    error = _kit_choice(f, 0, "You", extras, me)
+                if not error:
+                    attendees.append(me)
             else:
-                person, error = _attendee(f, i, f"Seat {i + 1}", extras)
+                person, error = _attendee(f, i, "Seat 1 (the person attending)" if i == 0 else f"Seat {i + 1}",
+                                          extras)
                 if person:
                     attendees.append(person)
             if error:
                 break
-        try:
-            wanted = int(f.get("friends") or (1 if f.get("bring_friend") == "yes" else 0))
-        except ValueError:
-            wanted = 0
-        for k in range(min(max(wanted, 0), _friend_max(s, btype, seats, extras))):
-            if error:
-                break
-            friend, error = _attendee(f, seats + k, f"Friend {k + 1}" if wanted > 1 else "Your friend", extras,
-                                      friend=True)
-            if friend:
-                attendees.append(friend)
-        if not error:
-            booking_answers, error = booking_setup.read_answers(f, extras["questions"]["booking"], "b",
-                                                                "About this booking")
+    if not error and f.get("agree_terms") != "yes":
+        error = "Read and agree to the terms to book."
+    elif not error and (s.get("delivery_mode") == "blended" or extras["virtual"]) and f.get("agree_online") != "yes":
+        error = "Confirm you'll complete the online learning before class."
     product_id = f.get("product_id", type=int)
-    ship_to = None
     booking_addon_ids = booking_setup.read_addons(f, extras["addons"]["booking"], "b")
-    if not error:
-        from .. import replacing
-        from ..features import replacing_enrollware
-        shipped = {a["id"] for a in extras["addons"]["seat"] + extras["addons"]["booking"] if a.get("ships")}
-        if replacing_enrollware() and (shipped & {aid for a in attendees for aid in a.addon_ids}
-                                       or shipped & set(booking_addon_ids)) \
-                or any(a.virtual_kit == "bought" for a in attendees):         # 0033: a virtual kit ships
-            try:
-                ship_to = replacing.read_address(f)
-            except replacing.ReplacingError as exc:
-                error = f"Where to send the kit: {exc}"
     if not error:
         try:
             url = checkout.start(session_public_id=public_id, product_id=product_id or 0, buyer=me,
                                  attendees=attendees, base_url=_base_url(), buyer_user_id=user.id,
                                  client_ip=request.remote_addr, user_agent=request.headers.get("User-Agent"),
                                  booking_answers=booking_answers, booking_addon_ids=booking_addon_ids,
-                                 ship_to=ship_to, credit_code=f.get("credit_code", ""),
+                                 ship_to=mailing, mailing=mailing, credit_code=f.get("credit_code", ""),
                                  booking_type=btype, business=business, terms_version_id=_terms(s)["id"])
             return redirect(url, code=303)
         except checkout.BookingError as exc:
             error = str(exc)
             s = checkout.bookable_session(public_id)
     return _render(s, seats=seats, form=f, buyer=buyer, error=error, product_id=product_id, status=400, btype=btype)
+
+
+@bp.post("/<public_id>/check-code")
+def check_code(public_id: str):
+    """The promo code box's Apply button (12/30): says at once whether a code works for this booking and how much it
+    takes off, so the total shows it before paying. Only a preview: the code is checked again when they continue."""
+    from .. import corporate, promo_codes, selfservice
+    from ..integrations import stripe_api
+    s = checkout.bookable_session(public_id)
+    if not s or auth.current_user() is None:
+        return {"ok": False, "message": "Sign in to use a promo code."}, 400
+    j = request.form
+    code = selfservice.clean_code(str(j.get("code", "")))
+    if not code:
+        return {"ok": False, "message": "Type the code first."}, 400
+
+    def _int(k: str) -> int:
+        try:
+            return max(int(j.get(k) or 0), 0)
+        except (TypeError, ValueError):
+            return 0
+    subtotal, seats, seat_price = _int("subtotal_cents"), max(_int("seats"), 1), _int("seat_price_cents")
+    livemode = False if checkout.test_checkout() else stripe_api.is_live_key()
+    try:
+        if code.startswith("DC-"):
+            c = promo_codes.discount_for_checkout(code, subtotal_cents=subtotal, course_family_id=s["course_family_id"],
+                                                  livemode=livemode)
+            label = "Discount"
+        elif corporate.is_corporate(code):
+            c = corporate.for_checkout(code, course_family_id=s["course_family_id"], seats=seats,
+                                       price_cents=seat_price, livemode=livemode)
+            label = "Company seats"
+        else:
+            c = selfservice.credit_for_checkout(code, subtotal, livemode=livemode)
+            label = "Credit"
+    except (selfservice.SelfServiceError, corporate.CorporateError, promo_codes.PromoError) as exc:
+        return {"ok": False, "message": str(exc)}, 200
+    off = min(int(c.get("apply_cents") or 0), subtotal)
+    return {"ok": True, "code": code, "off_cents": off, "label": f"{label} {code}",
+            "message": f"{code} works: {off / 100:,.2f} off." if off else f"{code} works."}, 200
 
 
 @bp.get("/terms/<kind>")
@@ -341,6 +447,20 @@ def _parent_order(order_public_id: str, s: dict) -> dict | None:
     """, p=order_public_id, u=user.id, s=s["id"])
 
 
+def _friends_so_far(order_public_id: str) -> int:
+    """Friends already booked on this order and the orders added to it."""
+    return db.fetch_value("""
+        SELECT count(*) FROM registrations r JOIN orders o ON o.id = r.order_id
+         WHERE r.is_bring_a_friend AND r.status IN ('confirmed', 'awaiting_payment', 'pending')
+           AND (o.public_id = CAST(:p AS uuid) OR o.parent_order_id = (SELECT id FROM orders WHERE public_id = CAST(:p AS uuid)))
+    """, p=str(order_public_id)) or 0
+
+
+def _friends_allowed() -> int:
+    most = booking_setup.setting("bring_a_friend_max_friends", 1)
+    return int(most) if isinstance(most, (int, float)) else 1
+
+
 @bp.route("/<public_id>/friend", methods=["GET", "POST"])
 def friend(public_id: str):
     """Bring a friend after paying: one seat for a friend in the same class, as its own payment."""
@@ -358,18 +478,29 @@ def friend(public_id: str):
     if parent is None:
         abort(404)
     extras = _extras(s)
-    open_ = s["on_sale"] and s["seats_left"] > 0 and extras["friend"]["enabled"] and checkout.online_booking()
+    left = max(_friends_allowed() - _friends_so_far(parent["public_id"]), 0)
+    room = min(left, max(s["seats_left"], 0))
+    open_ = s["on_sale"] and room > 0 and extras["friend"]["enabled"] and checkout.online_booking()
     error = None
     f = request.form if request.method == "POST" else {}
     product_id = f.get("product_id", type=int) if f else request.args.get("product", type=int)
     if request.method == "POST" and open_:
-        person, error = _attendee(f, 0, "Your friend", extras, friend=True)
+        try:
+            wanted = min(max(int(f.get("friends") or 1), 1), room)
+        except ValueError:
+            wanted = 1
+        people = []
+        for k in range(wanted):
+            person, error = _attendee(f, k, f"Friend {k + 1}" if wanted > 1 else "Your friend", extras, friend=True)
+            if error:
+                break
+            people.append(person)
         if not error:
             buyer = _buyer(user)
             me = checkout.Person(buyer["first_name"] or user.display_name, buyer["last_name"] or "-", buyer["email"])
             try:
                 url = checkout.start(session_public_id=public_id, product_id=product_id or 0, buyer=me,
-                                     attendees=[person], base_url=_base_url(), buyer_user_id=user.id,
+                                     attendees=people, base_url=_base_url(), buyer_user_id=user.id,
                                      client_ip=request.remote_addr, user_agent=request.headers.get("User-Agent"),
                                      parent_order_id=parent["id"])
                 return redirect(url, code=303)
@@ -377,7 +508,7 @@ def friend(public_id: str):
                 error = str(exc)
                 s = checkout.bookable_session(public_id)
     return render_template("public/book_friend.html", s=s, parent=parent, form=f, error=error, open=open_,
-                           product_id=product_id, testing=checkout.test_checkout(), **extras), \
+                           product_id=product_id, room=room, testing=checkout.test_checkout(), **extras), \
         (400 if error else 200)
 
 
@@ -396,13 +527,8 @@ def done():
         abort(404)                           # someone else's booking
     s = checkout.bookable_session(str(order["session_public_id"]))
     friend = booking_setup.bring_a_friend_for(s)
-    friends_so_far = db.fetch_value("""
-        SELECT count(*) FROM registrations r JOIN orders o ON o.id = r.order_id
-         WHERE r.is_bring_a_friend AND r.status IN ('confirmed', 'awaiting_payment', 'pending')
-           AND (o.public_id = CAST(:p AS uuid) OR o.parent_order_id = (SELECT id FROM orders WHERE public_id = CAST(:p AS uuid)))
-    """, p=str(order["public_id"])) or 0
-    most = booking_setup.setting("bring_a_friend_max_friends", 1)
-    most = int(most) if isinstance(most, (int, float)) else 1
+    friends_so_far = _friends_so_far(order["public_id"])
+    most = _friends_allowed()
     can_bring_friend = bool(friend["enabled"] and s and s["on_sale"] and s["seats_left"] > 0
                             and order["status"] == "paid" and order["seats_confirmed"] > 0
                             and friends_so_far < most and order.get("booking_type", "individual") == "individual")
@@ -410,6 +536,7 @@ def done():
     join = virtual.join_info(order["session_id"]) if order.get("delivery_mode") == "virtual" and \
         order["status"] == "paid" else None
     return render_template("public/book_done.html", order=order, friend=friend, can_bring_friend=can_bring_friend,
+                           friends_left=max(most - friends_so_far, 0),
                            join=join,
                            friend_prices={o["id"]: booking_setup.friend_price(o["price_cents"])
                                           for o in (s["offers"] if s else [])}, s=s)

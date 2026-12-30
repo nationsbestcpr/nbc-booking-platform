@@ -59,6 +59,7 @@ def booking_form(client, s, *, seats=1, attends="yes", others=(), extra=None, pr
     data = {"csrf_token": csrf_from(client, path), "seats": seats,
             "product_id": product or on_sale_product(client, s), "buyer_first_name": "Dana",
             "buyer_last_name": "Buyer", "buyer_attends": attends, "buyer_phone": "(757) 555-0100",
+            "mail_line1": "100 Main St", "mail_city": "Richmond", "mail_state": "VA", "mail_zip": "23219",
             "agree_terms": "yes", "agree_online": "yes", "a0_dob": "1990-04-02",
             "booking_type": "business" if seats > 1 else "individual", "business_name": "Dana's Daycare",
             "business_employees": "1-10"}
@@ -77,7 +78,7 @@ def test_booking_for_others_links_everyone_in_ghl_and_invites_them(fake, on_sale
     staff1, staff2 = unique_email("staff"), unique_email("staff")
     signed_in_as(client, buyer)
     page = text_of(client.get(f"/book/{on_sale['public_id']}?seats=2&as=business"))
-    assert "Each person needs their own email." in page and "Your business" in page
+    assert "Each person needs their own email and mobile phone." in page and "Your business" in page
     assert "they'll receive their own confirmation email with the class details" in page
     res = booking_form(client, on_sale, seats=2, attends="no", others=[("Sam", staff1), ("Lee", staff2)])
     assert res.status_code == 303
@@ -123,7 +124,8 @@ def test_booking_for_others_links_everyone_in_ghl_and_invites_them(fake, on_sale
     client.post("/sign-in", data={"csrf_token": csrf_from(client, "/sign-in"), "email": staff1, "password": temp})
     assert "Choose Your" in text_of(client.get("/my"))
     client.post("/account/choose-password", data={"csrf_token": csrf_from(client, "/my"), "password": "long-enough-1",
-                                                  "confirm_password": "long-enough-1", "next": "/my"})
+                                                  "confirm_password": "long-enough-1", "next": "/my",
+                                                  "birth_date": "1991-05-03"})     # 0041: a business's people
     account = q("SELECT * FROM user_accounts WHERE email = :e", e=staff1)[0]
     assert account["email_verified_at"] is not None
     my = text_of(client.get("/my"))
@@ -325,43 +327,47 @@ def test_admin_form_explains_mistakes(client, sign_in):
 
 # --- Bring a friend ------------------------------------------------------------------------------
 
-def test_bring_a_friend_before_and_after_paying(fake, on_sale, client, q, app, setting):
+def test_bring_a_friend_after_paying(fake, on_sale, client, q, app, setting):
     setting("bring_a_friend_discount_cents", 1000)
     setting("bring_a_friend_price_cents", None)               # 0039 sets $75; this test prices by the discount
     me, pal = unique_email("me"), unique_email("pal")
     signed_in_as(client, me)
     page = re.sub(r"<[^>]+>", "", text_of(client.get(f"/book/{on_sale['public_id']}")))
-    assert "Bring a friend" in page and "$10 off each" in page and "up to 2 friends" in page
-    res = booking_form(client, on_sale, extra={"friends": "1", "a1_first": "Pal", "a1_last": "Friend",
-                                               "a1_email": pal, "a1_phone": "(757) 555-0133"})
+    assert "Bring a friend" not in page                       # 12/29: offered after booking, not on the seat screen
+    res = booking_form(client, on_sale)
     assert res.status_code == 303
     cs_id = res.headers["Location"].rsplit("/", 1)[1]
-    sent = fake.stripe_sessions[cs_id]
-    assert sent["line_items[1][price_data][product_data][name]"].endswith("(bring a friend)")
-    assert sent["line_items[1][price_data][unit_amount]"] == "9800"
-    stripe_post(client, completed_event(cs_id, 10800 + 9800))
+    stripe_post(client, completed_event(cs_id, 10800))
     order = q("SELECT o.* FROM orders o JOIN checkout_sessions c ON c.order_id = o.id "
               "WHERE c.stripe_checkout_session_id = :c", c=cs_id)[0]
-    friend = q("SELECT * FROM registrations WHERE order_id = :o AND is_bring_a_friend", o=order["id"])[0]
-    assert friend["attendee_email"] == pal and friend["amount_paid_cents"] == 9800
-    run_ghl(app)
-    assert "nbc-bring-a-friend" in fake.ghl_tags[fake.ghl_contacts[pal]]
 
-    # After paying: the confirmation page offers another friend's seat, as its own booking.
-    done = text_of(client.get(f"/book/done?order={order['public_id']}"))
-    assert "Bring a friend?" in done and "Add a friend" in done
+    # The confirmation page offers up to two friends' seats, as their own booking.
+    done = re.sub(r"<[^>]+>", "", text_of(client.get(f"/book/done?order={order['public_id']}")))
+    assert "Bring a friend?" in done and "Add a friend" in done and "up to 2 friends" in done
     path = f"/book/{on_sale['public_id']}/friend?order={order['public_id']}"
-    assert "Add a seat for your friend" in text_of(client.get(path))
-    pal2 = unique_email("pal2")
+    form = text_of(client.get(path))
+    assert "Bring up to 2 friends" in form and "How many friends?" in form and "date of birth" not in form
     res = client.post(f"/book/{on_sale['public_id']}/friend", data={
-        "csrf_token": csrf_from(client, path), "order": str(order["public_id"]),
-        "product_id": on_sale_product(client, on_sale), "a0_first": "Second", "a0_last": "Pal", "a0_email": pal2,
+        "csrf_token": csrf_from(client, path), "order": str(order["public_id"]), "friends": "1",
+        "product_id": on_sale_product(client, on_sale), "a0_first": "Pal", "a0_last": "Friend", "a0_email": pal})
+    assert res.status_code == 400 and "mobile phone" in text_of(res)
+    res = client.post(f"/book/{on_sale['public_id']}/friend", data={
+        "csrf_token": csrf_from(client, path), "order": str(order["public_id"]), "friends": "1",
+        "product_id": on_sale_product(client, on_sale), "a0_first": "Pal", "a0_last": "Friend", "a0_email": pal,
         "a0_phone": "(757) 555-0122"})
     assert res.status_code == 303
     cs2 = res.headers["Location"].rsplit("/", 1)[1]
+    sent = fake.stripe_sessions[cs2]
+    assert sent["line_items[0][price_data][product_data][name]"].endswith("(bring a friend)")
+    assert sent["line_items[0][price_data][unit_amount]"] == "9800"
     second = q("SELECT o.* FROM orders o JOIN checkout_sessions c ON c.order_id = o.id "
                "WHERE c.stripe_checkout_session_id = :c", c=cs2)[0]
     assert second["parent_order_id"] == order["id"] and second["subtotal_cents"] == 9800
+    stripe_post(client, completed_event(cs2, 9800))
+    friend = q("SELECT * FROM registrations WHERE order_id = :o AND is_bring_a_friend", o=second["id"])[0]
+    assert friend["attendee_email"] == pal and friend["amount_paid_cents"] == 9800
+    run_ghl(app)
+    assert "nbc-bring-a-friend" in fake.ghl_tags[fake.ghl_contacts[pal]]
     # Not your booking: no friend page.
     signed_in_as(client, unique_email("nosy"))
     assert client.get(path).status_code == 404

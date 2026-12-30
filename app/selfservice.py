@@ -62,7 +62,7 @@ def settings(conn: Connection | None = None) -> dict:
 
 
 _SEAT = """
-    SELECT r.id, r.public_id, r.status, r.order_id, r.session_id, r.product_id, r.unit_price_cents,
+    SELECT r.id, r.public_id, r.status, r.cancel_reason_code, r.order_id, r.session_id, r.product_id, r.unit_price_cents,
            r.amount_paid_cents, r.amount_refunded_cents, r.attendee_first_name, r.attendee_last_name,
            r.attendee_email, r.certificate_url, r.certificate_recorded_at, r.completed_at,
            (SELECT coalesce(sum(f.amount_cents), 0) FROM refunds f
@@ -250,6 +250,8 @@ def _waitlist_after(session_id: int) -> None:
 def _why_not_credit(r: dict, *, staff: bool) -> str | None:
     if r["course_code"] in NO_SELF_SERVICE_COURSES and not staff:
         return "Instructor training seats are handled by our team. Email info@nationsbestcpr.com or call us."
+    if staff and r["status"] == "cancelled" and r.get("cancel_reason_code") != "credit" and _money_left(r) > 0:
+        return None          # 12/29: the team can turn a seat cancelled without a refund into credit afterwards
     if r["status"] not in ("confirmed", "displaced"):
         return "Only a paid seat that hasn't happened yet can be turned into credit."
     if r["status"] == "confirmed" and not r["outside_cutoff"] and not staff:
@@ -324,8 +326,8 @@ def to_credit(registration_id: int, *, gift_email: str = "", staff: bool = False
         if gift_email and gift_email.lower() == to_email.lower():
             gift_email = ""
         conn.execute(text("""
-            UPDATE registrations SET status = 'cancelled', cancelled_at = now(), cancel_reason_code = 'credit',
-                   cancel_reason = :why, checked_in_at = NULL
+            UPDATE registrations SET status = 'cancelled', cancelled_at = coalesce(cancelled_at, now()),
+                   cancel_reason_code = 'credit', cancel_reason = :why, checked_in_at = NULL
              WHERE id = :r
         """), {"r": r["id"], "why": (note.strip() or "Turned into a credit code")[:500]})
         credit = None

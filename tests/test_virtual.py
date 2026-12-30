@@ -52,7 +52,7 @@ def book(client, c: dict, product: int, kit: str, **extra):
     page = f"/book/{c['public_id']}"
     data = {"csrf_token": csrf_from(client, page), "seats": "1", "product_id": str(product),
             "buyer_first_name": "Riley", "buyer_last_name": "Brooks", "buyer_attends": "yes", "a0_kit": kit,
-            "buyer_phone": "(804) 555-0100", "agree_terms": "yes", "agree_online": "yes", "a0_dob": "1990-04-02",
+            "buyer_phone": "(804) 555-0100", "mail_line1": "100 Main St", "mail_city": "Richmond", "mail_state": "VA", "mail_zip": "23219", "agree_terms": "yes", "agree_online": "yes", "a0_dob": "1990-04-02",
             **extra}
     return client.post(page, data=data)
 
@@ -65,12 +65,13 @@ def test_a_student_books_a_virtual_class_with_a_kit_and_sees_the_tracking(client
     c = virtual_class(run)
     sign_in("riley.brooks@example.test")
     page = text_of(client.get(f"/book/{c['public_id']}"))
-    assert "Virtual, on Zoom" in page and "Your kit" in page and "Send me the kit" in page
+    assert "Virtual, on Zoom" in page and "Virtual Training Equipment Kit" in page and "Purchase a virtual training kit" in page
+    assert "(required to complete the course)" in page and "hands-on skill practice" in page
     assert "First Aid Only – Virtual" in page and "Online (Zoom)" not in page          # no address, no room
-    # The kit needs an address.
+    # The kit ships to the mailing address every booking gives (0041).
+    res = book(client, c, product_id(q, "A&P"), "bought", mail_line1="")
+    assert res.status_code == 400 and "mailing address" in text_of(res)
     res = book(client, c, product_id(q, "A&P"), "bought")
-    assert res.status_code == 400 and "Where to send the kit" in text_of(res)
-    res = book(client, c, product_id(q, "A&P"), "bought", **ADDRESS)
     assert res.status_code == 303, text_of(res)[:400]
     seat = q("""SELECT r.id, r.public_id, r.virtual_kit, r.status FROM registrations r
                  WHERE r.session_id = :s AND r.attendee_email = 'riley.brooks@example.test'""", s=c["id"])[0]
@@ -102,12 +103,14 @@ def test_i_already_have_a_kit_and_a_class_too_soon_to_ship(client, sign_in, run,
     soon = virtual_class(run, days=3)
     sign_in("riley.brooks@example.test")
     page = text_of(client.get(f"/book/{soon['public_id']}"))
-    assert "shipping takes 7 days" in page
-    res = book(client, soon, product_id(q, "Adult"), "bought", **ADDRESS)
+    assert "less than 7 days away" in page and "shipping takes" not in page
+    res = book(client, soon, product_id(q, "Adult"), "bought")
     assert res.status_code == 400 and "too soon" in text_of(res)
     res = book(client, soon, product_id(q, "Adult"), "")
-    assert res.status_code == 400 and "choose the kit" in text_of(res)
+    assert res.status_code == 400 and "purchase a virtual training kit" in text_of(res)
     res = book(client, soon, product_id(q, "First Aid"), "own")
+    assert res.status_code == 400 and "every item" in text_of(res)                 # they confirm they have it all
+    res = book(client, soon, product_id(q, "First Aid"), "own", a0_kit_have="yes")
     assert res.status_code == 303
     seat = q("""SELECT r.id, r.virtual_kit FROM registrations r
                  WHERE r.session_id = :s AND r.attendee_email = 'riley.brooks@example.test'""", s=soon["id"])[0]
@@ -152,7 +155,7 @@ def test_a_bls_student_adds_virtual_first_aid_and_picks_the_class(client, sign_i
     res = client.post(page, data={"csrf_token": csrf_from(client, page), "seats": "1",
                                   "product_id": str(bls["product_id"]), "buyer_first_name": "Alex",
                                   "buyer_last_name": "Alder", "buyer_attends": "yes", f"addon{vfa}_a0": "yes",
-                                  "buyer_phone": "(804) 555-0100", "agree_terms": "yes", "agree_online": "yes",
+                                  "buyer_phone": "(804) 555-0100", "mail_line1": "100 Main St", "mail_city": "Richmond", "mail_state": "VA", "mail_zip": "23219", "agree_terms": "yes", "agree_online": "yes",
                                   "a0_dob": "1990-04-02",
                                   f"addon{vfa}_a0_class": online["public_id"]})
     assert res.status_code == 400 and "skip the virtual First Aid add-on" in text_of(res)
@@ -162,7 +165,7 @@ def test_a_bls_student_adds_virtual_first_aid_and_picks_the_class(client, sign_i
     assert str(soon["public_id"]) not in html                         # too soon for a kit to arrive
     base = {"csrf_token": csrf_from(client, page), "seats": "1", "product_id": str(bls["product_id"]),
             "buyer_first_name": "Riley", "buyer_last_name": "Brooks", "buyer_attends": "yes", f"addon{vfa}_a0": "yes",
-            "buyer_phone": "(804) 555-0100", "agree_terms": "yes", "agree_online": "yes", "a0_dob": "1990-04-02"}
+            "buyer_phone": "(804) 555-0100", "mail_line1": "100 Main St", "mail_city": "Richmond", "mail_state": "VA", "mail_zip": "23219", "agree_terms": "yes", "agree_online": "yes", "a0_dob": "1990-04-02"}
     res = client.post(page, data=base)
     assert res.status_code == 400 and "pick the date of the virtual class" in text_of(res)
     res = client.post(page, data={**base, f"addon{vfa}_a0_class": online["public_id"]})
@@ -178,7 +181,7 @@ def test_a_bls_student_adds_virtual_first_aid_and_picks_the_class(client, sign_i
 
 
 def test_the_instructor_and_the_hub_set_the_zoom_link(client, sign_in, run, q, api):
-    c = virtual_class(run)
+    c = virtual_class(run, days=230)              # clear of the demo instructor's own classes
     run("""INSERT INTO assignments (session_id, instructor_id, role, source, rate_cents)
            SELECT :s, i.id, 'lead', 'airtable', 9000 FROM instructors i JOIN user_accounts u ON u.id = i.user_account_id
             WHERE u.email = 'priya.raman@example.test'""", s=c["id"])

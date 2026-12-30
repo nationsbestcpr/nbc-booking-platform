@@ -22,7 +22,7 @@ from sqlalchemy import text
 from . import audit, db
 
 OCCUPATIONS = ["Healthcare", "Teacher", "Manufacturing", "Daycare/Nanny", "Student", "Office job", "Volunteer",
-               "Business Owner", "Retired"]
+               "Business Owner", "Retired", "Other"]        # "Other" added at the 12/29 test review
 HEARD = ["Social Media", "Internet Search", "RedCross.org", "Word of Mouth/Referral", "Returning Customer"]
 
 # (label, help, kind, choices, required, asked_for, active)
@@ -31,14 +31,14 @@ QUESTIONS: list[tuple] = [
     ("Employer or school name", None, "short_text", [], True, "attendee", True),
     ("State Professional Development ID number", "For example MOPD or PA Keys. Write N/A if it doesn't apply.",
      "short_text", [], True, "attendee", True),
-    ("Who may receive a copy of your certification?",
-     "To protect your privacy, we only release your information or a copy of your certification to the people you "
-     "list here. Give each person's name and contact details, or write \u201cOnly me\u201d.",
-     "long_text", [], True, "attendee", True),
+    # 12/29 test review: a yes or no; only a Yes asks for that person's name and email (follow_up 'contact', 0041).
+    ("Would you like someone else to receive a copy of your certification?",
+     "For example your employer or school. To protect your privacy, we only release a copy to the person you name here.",
+     "yes_no", [], True, "attendee", True),
     ("How did you hear about us?", None, "choice", HEARD, True, "booking", True),
-    ("I agree to receive text messages from Nation's Best CPR",
-     "Class confirmations, reminders, certification renewal notices and occasional offers. Message and data rates may "
-     "apply; message frequency varies. Reply STOP to opt out.", "yes_no", [], True, "booking", True),
+    # 12/29 test review: only what the texts are for; the opt-out instructions stay in the texts themselves.
+    ("Text me about my class: updates, reminders, cancellations and renewal notices", None, "yes_no", [], True,
+     "booking", True),
     ("Do you have a current basic-level American Red Cross Adult First Aid/CPR/AED certification that included "
      "hands-on training?", "Please email a copy of your certificate to info@nationsbestcpr.com for our records.",
      "short_text", [], False, "attendee", False),
@@ -46,6 +46,9 @@ QUESTIONS: list[tuple] = [
      "training?", "Please email a copy of your certificate to info@nationsbestcpr.com for verification.",
      "short_text", [], False, "attendee", False),
 ]
+
+
+FOLLOW_UP = {"Would you like someone else to receive a copy of your certification?": "contact"}
 
 
 def missing() -> list[tuple]:
@@ -62,10 +65,10 @@ def import_all(user_id: int) -> dict:
         for label, help_text, kind, choices, required, asked_for, active in todo:
             qid = conn.execute(text("""
                 INSERT INTO booking_questions (label, help_text, kind, choices, is_required, asked_for, is_active,
-                                               sort_order, created_by_user_id, updated_by_user_id)
-                VALUES (:l, :h, :k, :c, :r, :a, :act, :s, :u, :u) RETURNING id
+                                               sort_order, follow_up, created_by_user_id, updated_by_user_id)
+                VALUES (:l, :h, :k, :c, :r, :a, :act, :s, :f, :u, :u) RETURNING id
             """), {"l": label, "h": help_text, "k": kind, "c": choices, "r": required, "a": asked_for,
-                   "act": active, "s": order[label], "u": user_id}).scalar_one()
+                   "act": active, "s": order[label], "f": FOLLOW_UP.get(label), "u": user_id}).scalar_one()
             audit.record(conn, "booking_question.add", "booking_question", qid,
                          after={"label": label, "kind": kind, "required": required, "asked_for": asked_for,
                                 "active": active, "from": "Enrollware custom registration question"})

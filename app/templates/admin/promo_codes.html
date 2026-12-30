@@ -1,61 +1,101 @@
 {% extends "dash/layout.html" %}
 {% block title %}Promo codes{% endblock %}
 {% block heading %}Promo <span class="accent">Codes</span>{% endblock %}
-{% block subhead %}<p>Every code in one list. Each kind has its own start: <strong>SC-</strong> student credit, <strong>BC-</strong> business seats, <strong>DC-</strong> discount. Customers type any of them in the booking page's promo code box.</p>{% endblock %}
+{% block subhead %}<p>Every code in one list. Customers type any of them in the promo code box when they book; the code's first letters say what kind it is.</p>{% endblock %}
 {% block panel %}
 <section class="panel">
   <div class="panel-head"><h2>Make a code</h2></div>
-  <p class="small">First pick the kind:</p>
-  <div class="pill-row">
-    {% for k, label in kinds.items() %}
-    <a class="pill small-pill{{ ' active' if make == k else '' }}" href="{{ url_for('admin.promo_codes_page', make=k) }}">{{ k }}- {{ label }}</a>
-    {% endfor %}
+  <div class="kind-cards">
+    <a class="kind-card{{ ' active' if make == 'DC' }}" href="{{ url_for('admin.promo_codes_page', make='DC') }}">
+      <span class="kind-tag">DC-</span><strong>Discount</strong>
+      <span class="small">Dollars or percent off for anyone who has the code, until its end date. Use it for a price match or a promotion. It's also set up in Stripe.</span></a>
+    <a class="kind-card{{ ' active' if make == 'SC' }}" href="{{ url_for('admin.promo_codes_page', make='SC') }}">
+      <span class="kind-tag">SC-</span><strong>Student credit</strong>
+      <span class="small">A student can't make their class: their paid seat becomes credit worth what they paid, sent to the person who paid.</span></a>
+    <a class="kind-card{{ ' active' if make == 'BC' }}" href="{{ url_for('admin.promo_codes_page', make='BC') }}">
+      <span class="kind-tag">BC-</span><strong>Business seats</strong>
+      <span class="small">A company paid for a number of seats. Its people book with the code and pay nothing, until the seats are used.</span></a>
   </div>
 
   {% if make == 'DC' %}
-  <form method="post" action="{{ url_for('admin.promo_codes_new') }}" class="form-grid">{{ csrf_input() }}
+  <form method="post" action="{{ url_for('admin.promo_codes_new') }}" class="form-grid make-form">{{ csrf_input() }}
     <input type="hidden" name="kind" value="DC">
-    <label>Code name <span class="muted small">(letters and numbers; it starts DC-)</span>
-      <span class="inline">DC-<input name="name" required maxlength="24" pattern="[A-Za-z0-9]{3,24}" placeholder="REDCROSS10"></span></label>
-    <label>Discount
-      <span class="inline"><select name="off_kind"><option value="percent">Percent off</option><option value="dollars">Dollars off</option></select>
-      <input name="amount" required inputmode="decimal" placeholder="10" size="6"></span></label>
+    <h3>New discount code</h3>
+    <label>Code <span class="muted small">(letters and numbers after DC-, e.g. SPRING10)</span>
+      <span class="code-input"><span>DC-</span><input name="name" required maxlength="24" pattern="[A-Za-z0-9]{3,24}" placeholder="SPRING10"></span></label>
+    <fieldset class="yes-no"><legend>Discount</legend>
+      <label class="pick"><input type="radio" name="off_kind" value="dollars" checked> Dollars off</label>
+      <label class="pick"><input type="radio" name="off_kind" value="percent"> Percent off</label>
+    </fieldset>
+    <label>Amount <span class="muted small">($ or %, depending on the choice above)</span><input name="amount" required inputmode="decimal" placeholder="10"></label>
     <label>Ends on <span class="muted small">(required)</span><input type="date" name="expires_on" required min="{{ today }}"></label>
-    <label>How many times it can be used <span class="muted small">(empty: no limit)</span><input name="max_uses" inputmode="numeric"></label>
-    <label>Courses <span class="muted small">(none picked: every course)</span>
-      <select name="courses" multiple size="4">{% for c in courses %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></label>
-    <label>What it's for<input name="reason" required maxlength="300" placeholder="Matches the Red Cross price for this class"></label>
-    <label class="check"><input type="checkbox" name="red_cross_match" value="yes"> Matches a Red Cross price</label>
-    <label>Proof <span class="muted small">(needed for a Red Cross match: a link or a note)</span><textarea name="proof" rows="2"></textarea></label>
+    <label>How many times it can be used <span class="muted small">(leave empty for no limit)</span><input name="max_uses" inputmode="numeric"></label>
+    <label>Only for these courses <span class="muted small">(none picked: every course; hold Ctrl or ⌘ to pick several)</span>
+      <select name="courses" multiple size="5">{% for c in courses %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></label>
+    <label>What it's for <span class="muted small">(staff only)</span><input name="reason" required maxlength="300" placeholder="Spring promotion"></label>
+    <label class="check"><input type="checkbox" name="red_cross_match" value="yes" data-proof-toggle> It matches a Red Cross price</label>
+    <label data-proof hidden>Proof of the Red Cross price <span class="muted small">(a link or a note)</span><textarea name="proof" rows="2"></textarea></label>
     <button class="pill" type="submit">Make the code <span class="arrow" aria-hidden="true">→</span></button>
   </form>
   {% elif make == 'SC' %}
-  <form method="post" action="{{ url_for('admin.promo_codes_new') }}" class="form-grid">{{ csrf_input() }}
-    <input type="hidden" name="kind" value="SC">
-    <p class="small">A student credit comes from a paid seat: the seat is cancelled and the code is worth what it paid. It goes to the person who paid.</p>
-    <label>Booking reference <span class="muted small">(from the booking's page)</span><input name="booking" required></label>
-    <label>Ends on <span class="muted small">(empty: the usual credit length)</span><input type="date" name="expires_on" min="{{ today }}"></label>
-    <label>Why<input name="reason" required maxlength="300"></label>
-    <button class="pill" type="submit">Turn the seat into credit <span class="arrow" aria-hidden="true">→</span></button>
-  </form>
+  <div class="make-form">
+    <h3>Turn a paid seat into credit</h3>
+    <p class="small">Find the student by name or email. The code is worth what was paid for the seat (less any refund) and goes to the person who paid. A seat that hasn't happened yet is cancelled; a seat already cancelled without a refund can be turned into credit too.</p>
+    <form method="get" class="filters">
+      <input type="hidden" name="make" value="SC">
+      <input name="who" value="{{ who }}" placeholder="Student or payer: name or email" minlength="2" required>
+      <button class="btn-small" type="submit">Find seats</button>
+    </form>
+    {% if who %}
+      {% if seats %}
+      <form method="post" action="{{ url_for('admin.promo_codes_new') }}" class="form-grid">{{ csrf_input() }}
+        <input type="hidden" name="kind" value="SC">
+        <fieldset class="seat-picks"><legend>Pick the seat</legend>
+          {% for s in seats %}
+          <label class="seat-pick"><input type="radio" name="seat" value="{{ s.public_id }}" required{{ ' checked' if seats|length == 1 }}>
+            <span><strong>{{ s.attendee_first_name }} {{ s.attendee_last_name }}</strong> · {{ s.course_name }}<br>
+            <span class="small">{{ class_date(s.starts_at, s.time_zone) }} · {{ s.site_name }}{% if s.status == 'cancelled' %} · <em>already cancelled</em>{% endif %}</span><br>
+            <span class="small">Code worth <strong class="num">{{ s.worth_cents|money }}</strong>, sent to {{ s.buyer_first_name }} {{ s.buyer_last_name }} ({{ s.buyer_email }})</span></span>
+          </label>
+          {% endfor %}
+        </fieldset>
+        <label>Ends on <span class="muted small">(empty: the usual credit length)</span><input type="date" name="expires_on" min="{{ today }}"></label>
+        <label>Why <span class="muted small">(staff only)</span><input name="reason" required maxlength="300" placeholder="Student was sick; called on 12/30"></label>
+        <button class="pill" type="submit">Make the credit code <span class="arrow" aria-hidden="true">→</span></button>
+      </form>
+      {% else %}<div class="empty">No paid seats found for “{{ who }}”.</div>{% endif %}
+    {% endif %}
+  </div>
   {% elif make == 'BC' %}
-  <form method="post" action="{{ url_for('admin.promo_codes_new') }}" class="form-grid">{{ csrf_input() }}
+  <form method="post" action="{{ url_for('admin.promo_codes_new') }}" class="form-grid make-form">{{ csrf_input() }}
     <input type="hidden" name="kind" value="BC">
-    <p class="small">Seats a company has paid for. Make the code only once the payment is in.</p>
+    <h3>New business seats code</h3>
+    <p class="small">Make the code only once the company's payment is in.</p>
     <label>Company<input name="company" required></label>
-    <label>Contact's first name<input name="poc_first_name" required></label>
-    <label>Contact's last name<input name="poc_last_name" required></label>
+    <div class="row-city">
+      <label>Contact's first name<input name="poc_first_name" required></label>
+      <label>Contact's last name<input name="poc_last_name" required></label>
+    </div>
     <label>Contact's email<input type="email" name="poc_email" required></label>
-    <label>Seats paid for<input name="seats" required inputmode="numeric"></label>
-    <label>Ends on<input type="date" name="expires_on" required min="{{ today }}"></label>
-    <label>Courses <span class="muted small">(none picked: every course)</span>
-      <select name="courses" multiple size="4">{% for c in courses %}<option value="{{ c.code }}">{{ c.name }}</option>{% endfor %}</select></label>
+    <div class="row-city">
+      <label>Seats paid for<input name="seats" required inputmode="numeric"></label>
+      <label>Ends on<input type="date" name="expires_on" required min="{{ today }}"></label>
+    </div>
+    <label>Only for these courses <span class="muted small">(none picked: every course)</span>
+      <select name="courses" multiple size="5">{% for c in courses %}<option value="{{ c.code }}">{{ c.name }}</option>{% endfor %}</select></label>
     <label>Payment <span class="muted small">(invoice or receipt number)</span><input name="payment_ref" required></label>
     <label>Note<input name="note" maxlength="300"></label>
     <button class="pill" type="submit">Make the code <span class="arrow" aria-hidden="true">→</span></button>
   </form>
   {% endif %}
 </section>
+<script>
+(function () {
+  var t = document.querySelector('[data-proof-toggle]'), p = document.querySelector('[data-proof]');
+  if (t && p) { var f = function () { p.hidden = !t.checked; p.querySelector('textarea').required = t.checked; };
+                t.addEventListener('change', f); f(); }
+})();
+</script>
 
 <section class="panel">
   <div class="panel-head"><h2>{{ rows|length }} code{{ 's' if rows|length != 1 }}</h2></div>

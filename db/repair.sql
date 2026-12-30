@@ -1638,3 +1638,25 @@ DO $$ BEGIN
       EXECUTE FUNCTION trg_order_releases_discount();
   END IF;
 END $$;
+
+-- 0041: mailing address on orders, follow-up questions, Stripe ids on discount codes.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS mail_line1 text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS mail_line2 text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS mail_city text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS mail_state text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS mail_zip text;
+ALTER TABLE booking_questions ADD COLUMN IF NOT EXISTS follow_up text;
+ALTER TABLE discount_codes ADD COLUMN IF NOT EXISTS stripe_coupon_id text;
+ALTER TABLE discount_codes ADD COLUMN IF NOT EXISTS stripe_promotion_code_id text;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'orders_mail_state') THEN
+    ALTER TABLE orders ADD CONSTRAINT orders_mail_state CHECK (mail_state IS NULL OR mail_state ~ '^[A-Z]{2}$');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'orders_mail_zip') THEN
+    ALTER TABLE orders ADD CONSTRAINT orders_mail_zip CHECK (mail_zip IS NULL OR mail_zip ~ '^[0-9]{5}(-[0-9]{4})?$');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'booking_questions_follow_up') THEN
+    ALTER TABLE booking_questions ADD CONSTRAINT booking_questions_follow_up
+      CHECK (follow_up IS NULL OR (follow_up = 'contact' AND kind = 'yes_no'));
+  END IF;
+END $$;

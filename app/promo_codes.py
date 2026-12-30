@@ -32,6 +32,15 @@ class PromoError(Exception):
     pass
 
 
+def _sync_stripe(conn, discount_code_id: int) -> None:
+    """Queue the Stripe copy of a DC- code (its coupon and promotion code) in the same transaction (0041)."""
+    from datetime import datetime as _dt
+    from .integrations import outbox
+    outbox.enqueue(conn, "stripe", "promo_sync", key=f"promo-sync-{discount_code_id}-{_dt.now().timestamp()}",
+                   entity_type="discount_code", entity_id=discount_code_id,
+                   payload={"discount_code_id": discount_code_id})
+
+
 def kind_of(code: str) -> str | None:
     from .selfservice import clean_code
     c = clean_code(code)
@@ -107,6 +116,7 @@ def create_discount(*, name: str, percent_off=None, amount_off_cents=None, expir
                          after={"code": code, "percent_off": percent_off or None, "amount_off_cents": amount_off_cents or None,
                                 "expires_on": expires_on.isoformat(), "max_uses": max_uses or None,
                                 "red_cross_match": bool(red_cross_match), "reason": reason.strip()[:300]})
+            _sync_stripe(conn, new_id)
     except DBAPIError as exc:
         if "unique" in str(exc.orig).lower() or "duplicate" in str(exc.orig).lower():
             raise PromoError(f"{code} already exists. Pick another name.") from exc
@@ -133,7 +143,8 @@ def discount_for_checkout(raw: str, *, subtotal_cents: int, course_family_id: in
     if c["max_uses"] is not None and c["used"] >= c["max_uses"]:
         raise PromoError("That promo code has been used up.")
     off = (subtotal_cents * c["percent_off"] + 50) // 100 if c["percent_off"] else c["amount_off_cents"]
-    return {"kind": "discount", "discount_id": c["id"], "code": c["code"], "apply_cents": min(off, subtotal_cents)}
+    return {"kind": "discount", "discount_id": c["id"], "code": c["code"], "apply_cents": min(off, subtotal_cents),
+            "stripe": {"coupon": c.get("stripe_coupon_id"), "promotion_code": c.get("stripe_promotion_code_id")}}
 
 
 # --- the list, one code, and changes -----------------------------------------------------------------------------
@@ -223,6 +234,8 @@ def extend(code: str, new_end: date | None) -> dict:
         audit.record(conn, "promo.end_date", _ENTITY[kind], row["id"],
                      before={"expires_at": row["expires_at"].isoformat()},
                      after={"code": row["code"], "expires_on": new_end.isoformat()})
+        if kind == "DC":
+            _sync_stripe(conn, row["id"])
     return detail(row["code"])
 
 
@@ -240,6 +253,8 @@ def stop(code: str, why: str) -> dict:
                               WHERE id = :i AND status = 'active'"""), {"i": row["id"], "why": why.strip()[:300]})
         audit.record(conn, "promo.stop", _ENTITY[kind], row["id"], after={"code": row["code"]},
                      reason=why.strip()[:300])
+        if kind == "DC":
+            _sync_stripe(conn, row["id"])
     return detail(row["code"])
 
 
@@ -259,3 +274,53 @@ def add_business_seats(code: str, add: int, payment_ref: str) -> dict:
         audit.record(conn, "promo.seats_paid", "corporate_code", row["id"],
                      after={"code": row["code"], "added": add, "payment": payment_ref.strip()[:200]})
     return detail(row["code"])
+
+
+# --- SC- student credit: find the seat ----------------------------------------------------------------------------
+
+def seats_for_credit(q: str) -> list[dict]:
+    """Paid seats that can become a student credit (12/29: the form searches the student, not a booking reference).
+    Matches the attendee's or the payer's name or email. Each row says what the code will be worth (what was paid
+    for the seat, less refunds) and who gets it (the person who paid)."""
+    q = (q or "").strip()
+    if len(q) < 2:
+        return []
+    rows = db.fetch_all("""
+        SELECT r.id, r.public_id, r.status, r.cancel_reason_code, r.attendee_first_name, r.attendee_last_name,
+               r.attendee_email, o.buyer_first_name, o.buyer_last_name, o.buyer_email,
+               s.starts_at, s.time_zone, cf.name AS course_name, si.name AS site_name, s.metro_id,
+               r.amount_paid_cents - r.amount_refunded_cents
+                 - (SELECT coalesce(sum(f.amount_cents), 0) FROM refunds f
+                     WHERE f.registration_id = r.id AND f.status IN ('requested', 'approved', 'processing')) AS worth_cents
+          FROM registrations r
+          JOIN orders o ON o.id = r.order_id
+          JOIN sessions s ON s.id = r.session_id
+          JOIN course_families cf ON cf.id = s.course_family_id
+          JOIN sites si ON si.id = s.site_id
+         WHERE (r.status IN ('confirmed', 'displaced')
+                OR (r.status = 'cancelled' AND r.cancel_reason_code IS DISTINCT FROM 'credit'))
+           AND NOT EXISTS (SELECT 1 FROM credit_codes c WHERE c.source_registration_id = r.id)
+           AND (r.attendee_email ILIKE :like OR o.buyer_email ILIKE :like
+                OR (r.attendee_first_name || ' ' || r.attendee_last_name) ILIKE :like
+                OR (o.buyer_first_name || ' ' || o.buyer_last_name) ILIKE :like)
+         ORDER BY s.starts_at DESC LIMIT 40""", like=f"%{q}%")
+    user = auth.current_user()
+    return [r for r in rows if r["worth_cents"] > 0 and user.can("booking.credit", r["metro_id"])]
+
+
+def credit_from_seat(registration_public_id: str, *, expires_on: date | None, reason: str) -> dict:
+    """Turn the chosen seat into an SC- code worth what it paid; the code goes to the payer."""
+    from . import selfservice
+    if not (reason or "").strip():
+        raise PromoError("Say why the seat is being turned into credit.")
+    reg = db.fetch_one("SELECT id FROM registrations WHERE CAST(public_id AS text) = lower(:r)",
+                       r=(registration_public_id or "").strip())
+    if reg is None:
+        raise PromoError("Pick the seat to turn into credit.")
+    try:
+        code = selfservice.to_credit(reg["id"], staff=True, note=reason)["code"]
+    except selfservice.SelfServiceError as exc:
+        raise PromoError(str(exc)) from exc
+    if expires_on:
+        extend(code, expires_on)
+    return detail(code)

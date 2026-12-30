@@ -64,7 +64,7 @@ def _text(v) -> str | None:
         parts = [_text(x) for x in v]
         v = ", ".join(p for p in parts if p)
     elif isinstance(v, dict):
-        v = v.get("name") or v.get("email") or v.get("text") or ""
+        v = v.get("name") or v.get("email") or v.get("text") or v.get("value") or ""   # value: an AI text field
     s = " ".join(str(v).split())
     return s or None
 
@@ -674,6 +674,8 @@ def _location(record: dict, m: dict, v: dict) -> dict | None:
     metro_raw = None if _is_record_ids(v.get("metro")) else _text(v.get("metro"))
     # 'Virginia - Richmond - Henrico Library (Henrico)' -> 'Henrico Library (Henrico)'
     name = raw_name[len(metro_raw) + 3:].strip() if metro_raw and raw_name.startswith(metro_raw + " - ") else raw_name
+    # 12/29 test review: Airtable's "Location Name - Static" is the name students see (confirmation, class pages).
+    name = (_text(v.get("static_name")) or name)[:200]
     addr = parse_address(_text(v.get("address")))
     line1 = addr["line1"] or _text(v.get("address"))
     city = _text(v.get("city")) or addr["city"]

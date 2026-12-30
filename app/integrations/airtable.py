@@ -57,6 +57,7 @@ FIELDS: dict[str, dict[str, list[str]]] = {
     },
     "locations": {
         "name":         ["Name", "Location Name", "Site Name"],
+        "static_name":  ["Location Name - Static"],          # 12/29 test review: the clean name students see
         "metro":        ["Metro Area", "Metro", "Market"],
         "address":      ["Address", "Street Address", "Full Address"],
         "address2":     ["Address Line 2", "Suite"],

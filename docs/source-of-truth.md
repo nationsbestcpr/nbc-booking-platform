@@ -85,6 +85,9 @@ screens are live (`app/areas.py`).
 | Refund IDs and amounts | **Owned**: `refunds` | Refunds done directly in the Stripe Dashboard come in by webhook (`source = 'stripe_dashboard'`) so the engine never shows a stale balance. |
 | Coupons and promotion codes (definitions) | **Not stored** | Jennifer manages them in Stripe. |
 | Code used on an order, discount amount | **Snapshot**: `orders.promotion_code`, `discount_cents` | Revenue reporting and refund maths. |
+| Mailing address on a booking (0041) | **Owned**: `orders.mail_line1`, `mail_line2`, `mail_city`, `mail_state`, `mail_zip` | Asked on every registration (12/29 test review) for the laminated cards; the kit and supplies shipments reuse it. GHL owns the contact's own address; this is what the buyer typed for this booking. |
+| DC- promo codes in Stripe (0041) | **Reference**: `discount_codes.stripe_coupon_id`, `stripe_promotion_code_id` | The engine owns the code and its rules; the outbox job `stripe/promo_sync` makes Stripe's coupon and promotion code match it (made, new end date, stopped). Codes limited to some courses get a coupon only, so they can't be typed on Stripe's page without the engine's check. |
+| Location name students see (12/29) | **Mirror of Airtable**: `sites.name` from Master Locations "Location Name - Static" (falls back to the old name) | The confirmation shows the static name, then the full address as a Google Maps link. |
 | Invoices for corporate / PO bookings | **Reference**: `orders.stripe_invoice_id` | Status comes from Stripe webhooks. |
 | Stripe Customer objects | **Reference only** if Stripe creates one | No customer profile is kept in Stripe on purpose. |
 

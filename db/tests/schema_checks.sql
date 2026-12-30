@@ -1042,8 +1042,8 @@ INSERT INTO sessions (metro_id, site_id, room_id, course_family_id, delivery_mod
 SELECT m.id, si.id, r.id, cf.id, 'blended', d.st, d.st + interval '8 hours', 'America/New_York', d.slug,
        true, cf.one_instructor_max, r.max_student_count, cf.one_instructor_max, 'one_instructor', 0
 FROM metros m, sites si, rooms r, course_families cf,
-     (VALUES ('Small', 'IT', now() + interval '50 days', 'ch-it'), ('Big', 'FA_CPR_AED', now() + interval '50 days', 'ch-fa'),
-             ('Small', 'IT', now() + interval '52 days', 'ch-it2'), ('Big', 'FA_CPR_AED', now() + interval '52 days', 'ch-fa2'))
+     (VALUES ('Small', 'IT', now() + interval '250 days', 'ch-it'), ('Big', 'FA_CPR_AED', now() + interval '250 days', 'ch-fa'),
+             ('Small', 'IT', now() + interval '252 days', 'ch-it2'), ('Big', 'FA_CPR_AED', now() + interval '252 days', 'ch-fa2'))
        AS d (room, fam, st, slug)
 WHERE m.slug = 'richmond-va' AND si.slug = 'henrico' AND r.site_id = si.id AND r.name = d.room AND cf.code = d.fam;
 INSERT INTO instructors (first_name, last_name, full_name, home_metro_id)
@@ -1422,6 +1422,16 @@ SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'credit
   'student credit codes may start SC-');
 SELECT pg_temp.check(EXISTS (SELECT 1 FROM permissions WHERE code = 'promo_code.manage'),
   'there is a permission for managing promo codes');
+
+-- 0041: the 12/29 test review.
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'orders' AND column_name = 'mail_zip'),
+  'an order keeps the buyer''s mailing address');
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'booking_questions_follow_up'),
+  'a yes-or-no booking question can ask for a contact on Yes');
+SELECT pg_temp.check((SELECT value::text FROM app_settings WHERE key = 'business_booking_max_seats') = '24',
+  'a business books up to 24 seats online');
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'discount_codes' AND column_name = 'stripe_promotion_code_id'),
+  'a discount code keeps its Stripe promotion code');
 
 \echo 'All schema checks passed.'
 ROLLBACK;

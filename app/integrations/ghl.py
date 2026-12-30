@@ -55,7 +55,7 @@ import os
 
 from sqlalchemy import text
 
-from .. import db
+from .. import db, online_learning
 from .http import IntegrationError, NotConfigured, request
 from .outbox import NotSent, handler, is_practice_address
 
@@ -185,6 +185,15 @@ FIELD_KEYS = {
     "booking_type": "opportunity.booking_type",
     "addons": "opportunity.addons",
     "online_learning": "opportunity.online_learning",      # 0039: the course's online learning link (Airtable)
+    # 12/29 test review: the confirmation email per course type shows the class time, the location's name
+    # (Airtable "Location Name - Static") then its full address as a Google Maps link, and a Directions button.
+    "class_time": "opportunity.class_time",
+    "location_name": "opportunity.location_name",
+    "location_address": "opportunity.location_address",
+    "directions_link": "opportunity.directions_link",
+    "confirmation_type": "opportunity.confirmation_type",  # classroom, blended, skills, virtual, instructor_training
+    "bloodborne_link": "opportunity.bloodborne_link",      # only when the Bloodborne add-on was bought
+    "zoom_link": "opportunity.zoom_link",                  # virtual classes: the Zoom link or how to join
 }
 # Contact custom fields (the invitation email reads them).
 CONTACT_FIELD_KEYS = {
@@ -290,7 +299,9 @@ FIELD_NAMES = {
     "hours": "Hours", "reg_type": "Reg Type", "class_price": "Class Price",
     "order_total": "Order Total", "delivery": "Delivery", "reg_date": "Reg Date", "booked_by": "Booked By",
     "booked_by_email": "Booked By Email", "booking_type": "Booking Type", "addons": "Addons",
-    "online_learning": "Online Learning",
+    "online_learning": "Online Learning", "class_time": "Class Time", "location_name": "Location Name",
+    "location_address": "Location Address", "directions_link": "Directions Link",
+    "confirmation_type": "Confirmation Type", "bloodborne_link": "Bloodborne Link", "zoom_link": "Zoom Link",
     "contact_invite_link": "NBC Invite Link", "contact_booked_by": "NBC Booked By",
     "contact_payment_link": "NBC Payment Link", "contact_payment_amount": "NBC Payment Amount",
     "contact_offer_link": "NBC Offer Link", "contact_offer_expires": "NBC Offer Expires",
@@ -428,7 +439,14 @@ def _custom_fields(reg: dict, reg_type: str | None) -> list[dict]:
                            f"{reg['site_state']} {reg['postal_code']}",
         "class_date": start.strftime("%Y-%m-%d"),
         "course_date": start.strftime("%m/%d/%Y"),
-        "class_time": start.strftime("%-I:%M %p"),
+        "class_time": _class_time(reg),
+        "location_name": reg["site_name"],
+        "location_address": _address(reg),
+        "directions_link": None if reg["delivery_mode"] == "virtual" else maps_link(_address(reg)),
+        "confirmation_type": online_learning.confirmation_type(reg["product_name"], reg["delivery_mode"],
+                                                               reg.get("ghl_course_code")),
+        "bloodborne_link": online_learning.bloodborne_link([a["code"] for a in reg.get("addons") or []]),
+        "zoom_link": _zoom(reg),
         "hours": f"{hours:g}",
         "product": reg["product_name"],
         "course": reg["product_name"],
@@ -451,9 +469,34 @@ def _custom_fields(reg: dict, reg_type: str | None) -> list[dict]:
 
 
 def _online_link(reg: dict) -> str | None:
-    from .. import online_learning
     return online_learning.for_booking(reg.get("product_name") or "", reg.get("short_name"),
-                                       reg.get("delivery_mode") or "")
+                                       reg.get("delivery_mode") or "",
+                                       [a["code"] for a in reg.get("addons") or []])
+
+
+def _zoom(reg: dict) -> str | None:
+    """A virtual class's Zoom link (or the instructions until it has one). Public pages never show it; the
+    confirmation does, because the student needs it."""
+    if reg.get("delivery_mode") != "virtual" or not reg.get("session_id"):
+        return None
+    from .. import virtual
+    j = virtual.join_info(reg["session_id"])
+    return j.get("url") or j.get("notes") or None
+
+
+def _address(reg: dict) -> str:
+    return f"{reg['address_line1']}, {reg['site_city']}, {reg['site_state']} {reg['postal_code']}"
+
+
+def _class_time(reg: dict) -> str:
+    """'9:00 AM – 1:00 PM EST', in the class's own time zone."""
+    from ..filters import class_time
+    return class_time(reg["starts_at"], reg["ends_at"], reg["time_zone"])
+
+
+def maps_link(address: str) -> str:
+    from urllib.parse import quote_plus
+    return "https://www.google.com/maps/dir/?api=1&destination=" + quote_plus(address)
 
 
 def booking_type(reg: dict) -> str:
@@ -475,7 +518,7 @@ def _registration(reg_id: int) -> dict | None:
                    r.order_id, o.total_cents AS order_total_cents, o.buyer_first_name, o.buyer_last_name,
                    o.buyer_email, o.buyer_person_id,
                    s.starts_at, s.ends_at, s.time_zone, s.public_id AS session_public_id, s.delivery_mode,
-                   s.airtable_lead_instructor,
+                   s.airtable_lead_instructor, s.id AS session_id,
                    si.name AS site_name, si.city AS site_city, si.address_line1, si.state_code AS site_state,
                    si.postal_code, m.market_code, m.name AS metro_name, m.slug AS metro_slug,
                    cf.slug AS course_slug, cf.name AS course_name,

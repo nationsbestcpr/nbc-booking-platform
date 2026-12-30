@@ -46,9 +46,11 @@ def _ctx(**kw) -> dict:
 def promo_codes_page():
     kind = (request.args.get("kind") or "").upper()
     make = (request.args.get("make") or "").upper()
+    who = (request.args.get("who") or "").strip()
     return render_template("admin/promo_codes.html", **_ctx(
         rows=promo_codes.listing(request.args.get("q", ""), kind), q=request.args.get("q", ""), kind=kind,
-        make=make if make in promo_codes.KINDS else "", today=date.today().isoformat()))
+        make=make if make in promo_codes.KINDS else "", today=date.today().isoformat(),
+        who=who, seats=promo_codes.seats_for_credit(who) if make == "SC" and who else []))
 
 
 @bp.post("/promo-codes/new")
@@ -67,17 +69,8 @@ def promo_codes_new():
                 red_cross_match=f.get("red_cross_match") == "yes", proof=f.get("proof", ""))
             code = made["code"]
         elif kind == "SC":
-            ref = (f.get("booking") or "").strip()
-            reg = db.fetch_one("SELECT id FROM registrations WHERE CAST(public_id AS text) = lower(:r)", r=ref)
-            if reg is None:
-                raise promo_codes.PromoError("No booking with that reference. Copy it from the booking's page.")
-            try:
-                code = selfservice.to_credit(reg["id"], staff=True, note=f.get("reason", ""))["code"]
-            except selfservice.SelfServiceError as exc:
-                raise promo_codes.PromoError(str(exc)) from exc
-            new_end = _day(f.get("expires_on"))
-            if new_end:
-                promo_codes.extend(code, new_end)
+            code = promo_codes.credit_from_seat(f.get("seat", ""), expires_on=_day(f.get("expires_on")),
+                                                reason=f.get("reason", ""))["code"]
         elif kind == "BC":
             if not (f.get("payment_ref") or "").strip():
                 raise promo_codes.PromoError("Business seats are made only once the company has paid: enter the "

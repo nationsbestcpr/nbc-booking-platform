@@ -11,9 +11,9 @@
     <label for="{{ anchor }}-city">City</label>
     <select id="{{ anchor }}-city" name="city">
       <option value="">{{ 'Near me' if f.here else 'All cities' }}</option>
-      {#- 0039: Virtual (live classes on Zoom) first, then Online (non-certification) courses, then the cities. -#}
+      {#- 0039: Virtual (live classes on Zoom) first, then Online courses (each says whether it's a certification, 0041), then the cities. -#}
       {% for c in found.cities if c.slug == 'online' %}<option value="{{ c.slug }}"{{ ' selected' if f.city == c.slug }}>Virtual (live class on Zoom)</option>{% endfor %}
-      <option value="online-courses"{{ ' selected' if found.online_chosen }}>Online (non-certification)</option>
+      <option value="online-courses"{{ ' selected' if found.online_chosen }}>Online courses</option>
       {% for c in found.cities if c.slug != 'online' %}<option value="{{ c.slug }}"{{ ' selected' if f.city == c.slug }}>{{ c.name }}, {{ c.state_code }}</option>{% endfor %}
     </select>
   </div>
@@ -52,13 +52,14 @@
 {% set tgt = (' target="' ~ link_target ~ '" rel="noopener"')|safe if link_target else '' %}
 {% if found.online_chosen %}
 <div class="online-courses">
-  <h3>Online courses <span class="muted small">(non-certification)</span></h3>
-  <p class="muted small">Self-paced courses you take online. These don't include a hands-on skills session, so most aren't a
-    certification; each course says what you get.</p>
+  <h3>Online courses</h3>
+  <p class="muted small">Self-paced courses you take online. Each course says whether it gives a certification.</p>
   {% if found.online_courses %}
   <ul class="class-rows">
     {% for o in found.online_courses %}
-    <li class="class-row"><span class="cr-what"><strong>{{ o.name }}</strong>{% if o.note %}<span class="muted small">{{ o.note }}</span>{% endif %}</span>
+    <li class="class-row"><span class="cr-what"><strong>{{ o.name }}</strong>
+      {% if o.certification is defined and o.certification is not none %}<span class="cert-badge{{ ' no' if not o.certification }}">{{ 'Certification' if o.certification else 'No certification' }}</span>{% endif %}
+      {% if o.note %}<span class="muted small">{{ o.note }}</span>{% endif %}</span>
       {% if o.price_cents is defined and o.price_cents %}<span class="cr-price"><strong class="num">{{ o.price_cents|money }}</strong></span>{% endif %}
       {% if o.url %}<a class="pill small-pill" href="{{ o.url }}" target="_blank" rel="noopener">Start <span class="arrow" aria-hidden="true">→</span></a>{% endif %}</li>
     {% endfor %}

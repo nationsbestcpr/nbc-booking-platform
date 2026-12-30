@@ -64,7 +64,7 @@ def _call(method: str, path: str, data: Any = None, *, idempotency_key: str | No
 def create_checkout_session(*, order_public_id: str, hold_public_id: str | None, line_items: list[dict],
                             customer_email: str, expires_at: int, success_url: str, cancel_url: str,
                             allow_codes: bool = True, save_card: bool = False, credit_cents: int = 0,
-                            credit_label: str = "") -> dict:
+                            credit_label: str = "", stripe_discount: dict | None = None) -> dict:
     """line_items: [{name, description, unit_amount_cents, quantity}] (seats, a friend's seat, add-ons).
     hold_public_id is None for a page that collects money without holding a seat (a transfer's price
     difference); discount codes are off there (allow_codes=False). credit_cents: an NBC credit code's amount, taken
@@ -83,7 +83,14 @@ def create_checkout_session(*, order_public_id: str, hold_public_id: str | None,
         if item.get("description"):
             data.append((f"line_items[{i}][price_data][product_data][description]", item["description"][:500]))
     summary = ", ".join(f"{it['name']} × {it['quantity']}" for it in line_items)
-    if credit_cents > 0:
+    if stripe_discount and (stripe_discount.get("promotion_code") or stripe_discount.get("coupon")):
+        # A DC- promo code that lives in Stripe (0041): Stripe takes it off and shows the code's name.
+        if stripe_discount.get("promotion_code"):
+            data.append(("discounts[0][promotion_code]", stripe_discount["promotion_code"]))
+        else:
+            data.append(("discounts[0][coupon]", stripe_discount["coupon"]))
+        allow_codes = False
+    elif credit_cents > 0:
         coupon = _call("POST", "coupons", [("amount_off", str(credit_cents)), ("currency", "usd"),
                                            ("duration", "once"), ("max_redemptions", "1"),
                                            ("name", (credit_label or "NBC credit")[:40]),
@@ -205,3 +212,46 @@ def verify_signature(payload: bytes, header: str, secret: str, now: float | None
 @handler("stripe", "expire_checkout")
 def _expire_job(job: dict) -> None:
     expire_checkout_session(job["payload"]["checkout_session_id"])
+
+
+@handler("stripe", "promo_sync")
+def _promo_sync_job(job: dict) -> None:
+    """Make Stripe match a DC- promo code (0041; the 12/29 meeting: the code is made once and lives in Stripe too).
+    An active code gets its own coupon (percent or dollars off, redeemable until the end date) and, when it isn't
+    limited to some courses, a promotion code with the same name; a changed end date makes a new pair; a stopped
+    or ended code's promotion code is switched off. The booking engine still checks every rule first."""
+    from sqlalchemy import text as sql
+
+    from .. import db
+    from datetime import datetime, timezone
+    c = db.fetch_one("SELECT * FROM discount_codes WHERE id = :i", i=job["payload"]["discount_code_id"])
+    if c is None:
+        return
+    live = c["status"] == "active" and c["expires_at"] > datetime.now(timezone.utc)
+    old_promo = c.get("stripe_promotion_code_id")
+    if not live:
+        if old_promo:
+            _call("POST", f"promotion_codes/{old_promo}", [("active", "false")],
+                  idempotency_key=f"promo-off-{old_promo}")
+        return
+    stamp = int(c["expires_at"].timestamp())
+    tag = f"{c['code']}-{stamp}-{c['max_uses'] or 0}"
+    fields = [("duration", "once"), ("redeem_by", str(stamp)), ("name", c["code"][:40]),
+              ("metadata[nbc_code]", c["code"])]
+    fields += [("percent_off", str(c["percent_off"]))] if c["percent_off"] else \
+        [("amount_off", str(c["amount_off_cents"])), ("currency", "usd")]
+    coupon = _call("POST", "coupons", fields, idempotency_key=f"dc-coupon-{tag}")
+    promo_id = None
+    if not c["course_family_ids"]:
+        if old_promo:
+            _call("POST", f"promotion_codes/{old_promo}", [("active", "false")],
+                  idempotency_key=f"promo-off-{old_promo}")
+        pf = [("coupon", coupon["id"]), ("code", c["code"]), ("expires_at", str(stamp)),
+              ("metadata[nbc_code]", c["code"])]
+        if c["max_uses"]:
+            pf.append(("max_redemptions", str(c["max_uses"])))
+        promo_id = _call("POST", "promotion_codes", pf, idempotency_key=f"dc-promo-{tag}")["id"]
+    with db.transaction() as conn:
+        conn.execute(sql("""UPDATE discount_codes SET stripe_coupon_id = :c, stripe_promotion_code_id = :p,
+                                   updated_at = now() WHERE id = :i"""),
+                     {"c": coupon["id"], "p": promo_id, "i": c["id"]})

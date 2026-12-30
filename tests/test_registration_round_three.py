@@ -17,8 +17,10 @@ def test_individual_is_one_seat_and_business_asks_for_its_details(fake, on_sale,
     page = text_of(client.get(f"/book/{on_sale['public_id']}?seats=4"))
     assert "Individual" in page and "Business" in page
     assert 'name="seats" value="1"' in page and "Seat 2" not in page                 # an individual: one seat
-    assert "Promo code" in page and "Discount will be applied on the payment page." in page
-    assert "held for 15 minutes" not in page and "charge the difference" not in page
+    assert "Promo code" in page and "press Apply to see your new total" in page
+    assert "charge the difference" not in page
+    assert "held for 15 minutes" in open("app/templates/public/book.html").read()   # 12/29 review: keep the hold note
+    assert "photo ID" not in page
     assert "The attendee's. Instructors see" not in page
     biz = text_of(client.get(f"/book/{on_sale['public_id']}?as=business&seats=1"))
     assert "Your business" in biz and "Seat 2" in biz and "Bring a friend" not in biz   # at least two seats
@@ -37,7 +39,7 @@ def test_individual_is_one_seat_and_business_asks_for_its_details(fake, on_sale,
 def test_phone_birth_date_and_terms_are_required(fake, on_sale, client, no_stripe):
     signed_in_as(client, unique_email("req"))
     for missing, says in (("buyer_phone", "mobile phone"), ("a0_dob", "date of birth"),
-                          ("agree_terms", "agree to the terms")):
+                          ("agree_terms", "agree to the terms"), ("mail_zip", "mailing address")):
         res = booking_form(client, on_sale, extra={missing: ""})
         assert res.status_code == 400 and says in text_of(res), missing
     res = client.get("/book/terms/class")
@@ -49,24 +51,45 @@ def test_two_friends_at_the_friend_price_with_their_phones_and_no_birth_dates(fa
     setting("bring_a_friend_price_cents", 7500)
     signed_in_as(client, unique_email("me"))
     page = text_of(client.get(f"/book/{on_sale['public_id']}"))
-    assert "up to 2 friends" in page and "$75" in page
-    pals = [unique_email("pal1"), unique_email("pal2")]
-    extra = {"friends": "2"}
-    for k, email in enumerate(pals, start=1):
-        extra.update({f"a{k}_first": f"Pal{k}", f"a{k}_last": "Friend", f"a{k}_email": email})
-    res = booking_form(client, on_sale, extra=extra)
-    assert res.status_code == 400 and "mobile phone" in text_of(res)              # a friend's phone is asked
-    extra.update({"a1_phone": "(757) 555-0141", "a2_phone": "(757) 555-0142"})
-    res = booking_form(client, on_sale, extra=extra)
+    assert "Bring a friend" not in page                                          # not on the seat screen
+    res = booking_form(client, on_sale)
     assert res.status_code == 303
     order = order_from(q, res.headers["Location"])
-    friends = q("SELECT * FROM registrations WHERE order_id = :o AND is_bring_a_friend ORDER BY id", o=order["id"])
-    assert [f["attendee_email"] for f in friends] == pals
-    assert [(f["unit_price_cents"] - f["discount_cents"], f["attendee_birth_date"]) for f in friends] == [(7500, None)] * 2, [(f["unit_price_cents"], f["discount_cents"], f["attendee_birth_date"]) for f in friends]
-    assert friends[0]["attendee_phone_e164"] == "+17575550141"
     done = text_of(client.get(res.headers["Location"]))
+    assert "up to 2 friends" in done and "$75" in done and "Directions" in done and "photo ID" not in done
+    path = f"/book/{on_sale['public_id']}/friend?order={order['public_id']}"
+    pals = [unique_email("pal1"), unique_email("pal2")]
+    data = {"csrf_token": csrf_from(client, path), "order": str(order["public_id"]), "friends": "2",
+            "product_id": order_product(q, order)}
+    for k, email in enumerate(pals):
+        data.update({f"a{k}_first": f"Pal{k}", f"a{k}_last": "Friend", f"a{k}_email": email})
+    res = client.post(f"/book/{on_sale['public_id']}/friend", data=data)
+    assert res.status_code == 400 and "mobile phone" in text_of(res)              # a friend's phone is asked
+    data.update({"a0_phone": "(757) 555-0141", "a1_phone": "(757) 555-0142"})
+    res = client.post(f"/book/{on_sale['public_id']}/friend", data=data)
+    assert res.status_code == 303, text_of(res)
+    friends = q("""SELECT r.* FROM registrations r JOIN orders o ON o.id = r.order_id
+                    WHERE o.parent_order_id = :o AND r.is_bring_a_friend ORDER BY r.id""", o=order["id"])
+    assert [f["attendee_email"] for f in friends] == pals
+    assert [(f["unit_price_cents"] - f["discount_cents"], f["attendee_birth_date"]) for f in friends] == [(7500, None)] * 2
+    assert friends[0]["attendee_phone_e164"] == "+17575550141"
+    done = text_of(client.get(f"/book/done?order={order['public_id']}"))
     assert "Add a friend" not in done                                            # two friends already
-    assert "Directions" in done and "photo ID" not in done
+
+
+def order_product(q, order) -> str:
+    return str(q("SELECT product_id FROM registrations WHERE order_id = :o LIMIT 1", o=order["id"])[0]["product_id"])
+
+
+def book_friend(client, q, on_sale, email, phone="(757) 555-0150"):
+    res = booking_form(client, on_sale)
+    assert res.status_code == 303
+    order = order_from(q, res.headers["Location"])
+    path = f"/book/{on_sale['public_id']}/friend?order={order['public_id']}"
+    return client.post(f"/book/{on_sale['public_id']}/friend", data={
+        "csrf_token": csrf_from(client, path), "order": str(order["public_id"]), "friends": "1",
+        "product_id": order_product(q, order), "a0_first": "Pal", "a0_last": "Friend", "a0_email": email,
+        "a0_phone": phone})
 
 
 def test_a_friend_gives_their_birth_date_when_choosing_their_password(app, fake, on_sale, client, q, setting,
@@ -75,9 +98,8 @@ def test_a_friend_gives_their_birth_date_when_choosing_their_password(app, fake,
     setting("require_birth_date", True)
     signed_in_as(client, unique_email("host"))
     pal = unique_email("pal")
-    res = booking_form(client, on_sale, extra={"friends": "1", "a1_first": "Pal", "a1_last": "Friend",
-                                               "a1_email": pal, "a1_phone": "(757) 555-0150"})
-    assert res.status_code == 303
+    res = book_friend(client, q, on_sale, pal)
+    assert res.status_code == 303, text_of(res)
     with app.app_context():
         assert account_setup.needs_birth_date(pal)
         account_setup.save_birth_date(pal, "1995-07-08")

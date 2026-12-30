@@ -30,7 +30,8 @@
       <dt>Where</dt><dd>Virtual, on Zoom</dd>
       {% if join %}<dt>How to join</dt><dd>{% if join.url %}<a href="{{ join.url }}" target="_blank" rel="noopener">{{ join.url }}</a><br>{% endif %}{{ join.notes }}</dd>{% endif %}
       {% else %}
-      <dt>Where</dt><dd>{{ order.site_name }}, {{ order.address_line1 }}, {{ order.site_city }}, {{ order.site_state }} {{ order.postal_code }}</dd>
+      {% set where = order.address_line1 ~ ', ' ~ order.site_city ~ ', ' ~ order.site_state ~ ' ' ~ order.postal_code %}
+      <dt>Where</dt><dd><strong>{{ order.site_name }}</strong><br><a href="https://www.google.com/maps/search/?api=1&query={{ where|urlencode }}" target="_blank" rel="noopener">{{ where }}</a></dd>
       {% endif %}
       <dt>Attending</dt><dd>{% for a in order.attendees %}{{ a.attendee_first_name }} {{ a.attendee_last_name }} ({{ a.short_name }}{{ ', your friend' if a.is_bring_a_friend }}){{ ', ' if not loop.last }}{% endfor %}</dd>
       {% if order.addons %}<dt>Add-ons</dt><dd>{% for a in order.addons %}{{ a.name }}{% if a.attendee_first_name %} for {{ a.attendee_first_name }}{% endif %} <span class="num">{{ a.unit_price_cents|money }}</span>{{ ', ' if not loop.last }}{% endfor %}</dd>{% endif %}
@@ -39,7 +40,7 @@
     </dl>
     {% if can_bring_friend %}
     <div class="friend-offer">
-      <span><strong>Bring a friend?</strong><br><span class="small">{% if friend.price_cents is not none %}Add a seat for a friend in this class for <span class="num">{{ friend.price_cents|money }}</span>.{% elif friend.discount_cents %}Add a seat for a friend in this class, <span class="num">{{ friend.discount_cents|money }}</span> off.{% else %}Add a seat for a friend in this same class.{% endif %}</span></span>
+      <span><strong>Bring a friend?</strong><br><span class="small">{% if friend.price_cents is not none %}Add {{ 'up to %d friends' % friends_left if friends_left > 1 else 'a seat for a friend' }} in this class for <span class="num">{{ friend.price_cents|money }}</span>{{ ' each' if friends_left > 1 }}.{% elif friend.discount_cents %}Add {{ 'up to %d friends' % friends_left if friends_left > 1 else 'a seat for a friend' }} in this class, <span class="num">{{ friend.discount_cents|money }}</span> off{{ ' each' if friends_left > 1 }}.{% else %}Add {{ 'up to %d friends' % friends_left if friends_left > 1 else 'a seat for a friend' }} in this same class.{% endif %}</span></span>
       <a class="pill red small-pill" href="{{ url_for('book.friend', public_id=order.session_public_id, order=order.public_id, product=order.attendees[0].product_id if order.attendees else None) }}">Add a friend <span class="arrow" aria-hidden="true">→</span></a>
     </div>
     {% endif %}

@@ -102,6 +102,8 @@ class FakePlatforms:
         self.ghl_created_fields: list[dict] = []           # fields made through the API
         self.ghl_refuse_field_create = False
         self.stripe_refuse_refunds = False
+        self.stripe_coupons: dict[str, dict] = {}
+        self.stripe_promotion_codes: dict[str, dict] = {}
         self.stripe_invoices: dict[str, dict] = {}          # invoice id -> fields, lines, finalized, sent
         self.ghl_refuse_second_opportunity = False
 
@@ -215,6 +217,18 @@ class FakePlatforms:
             self.stripe_invoices[m.group(1)]["finalized" if m.group(2) == "finalize" else "sent"] = True
             return Res(200, {"id": m.group(1), "status": "open",
                              "hosted_invoice_url": f"https://invoice.stripe.test/{m.group(1)}"})
+        if path == "coupons":
+            c_id = "co_" + "".join(random.choices(string.ascii_letters, k=10))
+            self.stripe_coupons[c_id] = data
+            return Res(200, {"id": c_id, **data})
+        if path == "promotion_codes":
+            p_id = "promo_" + "".join(random.choices(string.ascii_letters, k=10))
+            self.stripe_promotion_codes[p_id] = {**data, "active": "true"}
+            return Res(200, {"id": p_id, **data})
+        m = re.fullmatch(r"promotion_codes/(promo_\w+)", path)
+        if m:
+            self.stripe_promotion_codes[m.group(1)].update(data)
+            return Res(200, {"id": m.group(1), **self.stripe_promotion_codes[m.group(1)]})
         if path == "refunds":
             if self.stripe_refuse_refunds:
                 return Res(400, {"error": {"type": "invalid_request_error", "code": "charge_already_refunded",
@@ -577,14 +591,14 @@ def book(client, s, seats=2, *, buyer_email=None, others=None, product=None):
         page = client.get(path)
         product = re.search(r'name="product_id" value="(\d+)" checked', page.get_data(as_text=True)).group(1)
     data = {"csrf_token": csrf_from(client, path), "seats": seats, "product_id": product,
-            "buyer_first_name": "Dana", "buyer_last_name": "Buyer", "buyer_phone": "(757) 555-0100", "buyer_attends": "yes",
+            "buyer_first_name": "Dana", "buyer_last_name": "Buyer", "buyer_phone": "(757) 555-0100", "mail_line1": "100 Main St", "mail_city": "Richmond", "mail_state": "VA", "mail_zip": "23219", "buyer_attends": "yes",
             "agree_terms": "yes", "agree_online": "yes", "a0_dob": "1990-04-02",
             # 0039: more than one seat is a business booking
             "booking_type": "business" if seats > 1 else "individual", "business_name": "Dana's Daycare",
             "business_employees": "1-10"}
     for i, email in enumerate(others or [unique_email("guest") for _ in range(seats - 1)], start=1):
         data.update({f"a{i}_first": f"Guest{i}", f"a{i}_last": "Person", f"a{i}_email": email,
-                     f"a{i}_dob": "1991-05-03"})
+                     f"a{i}_dob": "1991-05-03", f"a{i}_phone": f"(757) 555-01{i:02d}"})
     return client.post(f"/book/{s['public_id']}", data=data)
 
 
@@ -949,6 +963,7 @@ def test_a_typed_email_cant_replace_the_accounts(fake, on_sale, client, q, monke
     data = {"csrf_token": csrf_from(client, f"/book/{on_sale['public_id']}"), "seats": 1,
             "product_id": on_sale_product(client, on_sale), "buyer_first_name": "Ann", "buyer_last_name": "Own",
             "buyer_email": "someone-else@example.test", "buyer_attends": "yes", "buyer_phone": "(757) 555-0100",
+            "mail_line1": "100 Main St", "mail_city": "Richmond", "mail_state": "VA", "mail_zip": "23219",
             "agree_terms": "yes", "agree_online": "yes", "a0_dob": "1990-04-02"}
     res = client.post(f"/book/{on_sale['public_id']}", data=data)
     order = q("SELECT * FROM orders WHERE public_id = CAST(:p AS uuid)", p=res.headers["Location"].split("order=")[1])[0]
@@ -1169,7 +1184,7 @@ def desk_booking(client, s, q, how: str, **extra):
     page = f"/console/new/{s['public_id']}"
     data = {"csrf_token": csrf_from(client, page), "how": how, "seats": "1", "product_id": pid,
             "buyer_first": "Pat", "buyer_last": "Caller", "buyer_email": unique_email("caller"),
-            "buyer_phone": "(757) 555-0142", "buyer_attends": "yes", **extra}
+            "buyer_phone": "(757) 555-0142", "mail_line1": "100 Main St", "mail_city": "Richmond", "mail_state": "VA", "mail_zip": "23219", "buyer_attends": "yes", **extra}
     return client.post(page, data=data)
 
 

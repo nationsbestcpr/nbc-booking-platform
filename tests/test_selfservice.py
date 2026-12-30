@@ -159,7 +159,7 @@ def test_a_seat_becomes_a_credit_code_that_pays_for_another_booking(app, client,
     form = f"/book/{b['public_id']}"
     res = client.post(form, data={"csrf_token": csrf_from(client, form), "product_id": str(pid), "seats": "1",
                                   "buyer_first_name": "Wren", "buyer_last_name": "Waiting", "buyer_attends": "yes",
-                                  "buyer_phone": "(804) 555-0100", "agree_terms": "yes", "agree_online": "yes",
+                                  "buyer_phone": "(804) 555-0100", "mail_line1": "100 Main St", "mail_city": "Richmond", "mail_state": "VA", "mail_zip": "23219", "agree_terms": "yes", "agree_online": "yes",
                                   "a0_dob": "1990-04-02", "credit_code": c["code"].lower().replace("-", " ")})
     assert res.status_code == 303, text_of(res)
     order = q("""SELECT o.status, o.discount_cents, o.total_cents FROM orders o
@@ -172,8 +172,8 @@ def test_a_seat_becomes_a_credit_code_that_pays_for_another_booking(app, client,
     res = client.post(form, data={"csrf_token": csrf_from(client, form), "product_id": str(pid), "seats": "1",
                                   "buyer_first_name": "Wren", "buyer_last_name": "Waiting", "buyer_attends": "no",
                                   "a0_first": "Al", "a0_last": "Other", "a0_email": f"al-{uuid.uuid4().hex[:6]}@example.test",
-                                  "a0_dob": "1990-01-01",
-                                  "buyer_phone": "(804) 555-0100", "agree_terms": "yes", "agree_online": "yes",
+                                  "a0_dob": "1990-01-01", "a0_phone": "(804) 555-0177",
+                                  "buyer_phone": "(804) 555-0100", "mail_line1": "100 Main St", "mail_city": "Richmond", "mail_state": "VA", "mail_zip": "23219", "agree_terms": "yes", "agree_online": "yes",
                                   "credit_code": c["code"]})
     assert res.status_code == 400 and "used up" in text_of(res)
 

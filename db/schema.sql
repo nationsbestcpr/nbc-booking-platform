@@ -802,8 +802,17 @@ CREATE TABLE orders (
   business_name text CHECK (business_name IS NULL OR length(trim(business_name)) BETWEEN 1 AND 200),
   business_website text CHECK (business_website IS NULL OR length(business_website) <= 300),
   business_employees text CHECK (business_employees IS NULL OR business_employees IN ('1-10', '11-50', '51-200', '201-500', '500+')),
-  CONSTRAINT orders_business_named CHECK (booking_type <> 'business' OR business_name IS NOT NULL)
+  -- 0041: the buyer's mailing address (laminated cards are mailed here; a virtual kit ships here)
+  mail_line1 text,
+  mail_line2 text,
+  mail_city  text,
+  mail_state text,
+  mail_zip   text,
+  CONSTRAINT orders_business_named CHECK (booking_type <> 'business' OR business_name IS NOT NULL),
+  CONSTRAINT orders_mail_state CHECK (mail_state IS NULL OR mail_state ~ '^[A-Z]{2}$'),
+  CONSTRAINT orders_mail_zip CHECK (mail_zip IS NULL OR mail_zip ~ '^[0-9]{5}(-[0-9]{4})?$')
 );
+COMMENT ON COLUMN orders.mail_line1 IS 'The buyer''s mailing address (0041): laminated cards are mailed here and virtual kits ship here. GHL keeps the contact''s own address.';
 COMMENT ON COLUMN orders.booking_type IS 'individual (one seat, plus Bring a Friend) or business (two seats or more, with the business''s details) (0039).';
 CREATE INDEX orders_buyer_email_idx ON orders (buyer_email);
 CREATE INDEX orders_parent_idx ON orders (parent_order_id) WHERE parent_order_id IS NOT NULL;
@@ -1183,8 +1192,10 @@ CREATE TABLE booking_questions (
   updated_by_user_id   bigint REFERENCES user_accounts (id),
   created_at           timestamptz NOT NULL DEFAULT now(),
   updated_at           timestamptz NOT NULL DEFAULT now(),
+  follow_up            text CONSTRAINT booking_questions_follow_up CHECK (follow_up IS NULL OR (follow_up = 'contact' AND kind = 'yes_no')),
   CONSTRAINT booking_questions_choices_check CHECK (kind <> 'choice' OR cardinality(choices) >= 2)
 );
+COMMENT ON COLUMN booking_questions.follow_up IS 'contact: a Yes asks for a person''s name and email (0041, the certificate copy question).';
 COMMENT ON TABLE booking_questions IS '[OWNED] Questions the booking page asks, per attendee or once per booking. Edited by staff on the Booking questions page; no course rows = every course.';
 
 CREATE TABLE booking_question_courses (
@@ -3878,11 +3889,14 @@ CREATE TABLE discount_codes (
   voided_at           timestamptz,
   created_at          timestamptz NOT NULL DEFAULT now(),
   updated_at          timestamptz NOT NULL DEFAULT now(),
+  stripe_coupon_id    text,
+  stripe_promotion_code_id text,
   CONSTRAINT discount_codes_one_kind CHECK ((percent_off IS NULL) <> (amount_off_cents IS NULL)),
   CONSTRAINT discount_codes_proof CHECK (NOT red_cross_match OR length(trim(coalesce(proof, ''))) > 0),
   CHECK (status <> 'void' OR voided_at IS NOT NULL)
 );
 COMMENT ON TABLE discount_codes IS '[OWNED] A DC- promo code (0040): percent or dollars off an order until expires_at, optionally limited to some courses and a number of uses. A Red Cross price match needs proof.';
+COMMENT ON COLUMN discount_codes.stripe_promotion_code_id IS 'The same code in Stripe (0041): checkout hands it to Stripe, which takes the discount off.';
 
 CREATE TABLE discount_code_uses (
   id                bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

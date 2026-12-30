@@ -99,7 +99,7 @@ def filters_from(args: Mapping[str, str]) -> Filters:
     return f
 
 
-ONLINE_COURSES = "online-courses"   # the "Online (non-certification)" choice in the city filter (0039)
+ONLINE_COURSES = "online-courses"   # the "Online courses" choice in the city filter (0039; each says if it certifies, 0041)
 
 
 def cities() -> list[dict]:
@@ -134,7 +134,7 @@ def search(f: Filters) -> dict[str, Any]:
     near_none, f, query} for the macros in _classes.html."""
     all_cities = cities()
     if f.city == ONLINE_COURSES:
-        # 0039 (12/29 meeting): "Online (non-certification)": the online-only courses, not classes.
+        # 0039 (12/29 meeting): "Online courses": the online-only courses, not classes; each says if it certifies (0041).
         from . import booking_setup
         listed = booking_setup.setting("online_courses", [])
         return {"classes": [], "total": 0, "page": 1, "pages": 1, "page_list": [1], "cities": all_cities,

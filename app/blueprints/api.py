@@ -765,6 +765,35 @@ def promo_create():
     return ok(made, 201)
 
 
+@bp.get("/promo-codes/student-credit/seats")
+@needs("promo_code.manage")
+def promo_credit_seats():
+    """Seats that can become an SC- student credit: `q` is the student's or payer's name or email. Each has
+    `worth_cents` (what the code will be worth) and the payer (who gets it)."""
+    from .. import promo_codes
+    rows = promo_codes.seats_for_credit(request.args.get("q", ""))
+    return ok([{"registration_id": str(r["public_id"]), "status": r["status"],
+                "attendee": f"{r['attendee_first_name']} {r['attendee_last_name']}", "attendee_email": r["attendee_email"],
+                "payer": f"{r['buyer_first_name']} {r['buyer_last_name']}", "payer_email": r["buyer_email"],
+                "course": r["course_name"], "location": r["site_name"], "starts_at": r["starts_at"].isoformat(),
+                "worth_cents": r["worth_cents"]} for r in rows])
+
+
+@bp.post("/promo-codes/student-credit")
+@needs("promo_code.manage")
+def promo_credit_create():
+    """{"registration_id", "reason", "expires_on" (optional)}: cancel the seat (if it isn't already) and make an SC-
+    code worth what it paid, for the person who paid."""
+    from .. import promo_codes
+    b = body()
+    try:
+        made = promo_codes.credit_from_seat(str(b.get("registration_id", "")), expires_on=_date_arg(b.get("expires_on")),
+                                            reason=str(b.get("reason", "")))
+    except promo_codes.PromoError as exc:
+        return refuse(400, str(exc))
+    return ok(made, 201)
+
+
 @bp.get("/promo-codes/<code>")
 @needs("promo_code.manage")
 def promo_detail(code: str):

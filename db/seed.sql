@@ -538,5 +538,9 @@ INSERT INTO app_settings (key, value, description) VALUES
   ('business_booking_min_seats', '2',
    'A business booking is for at least this many seats; an individual books one seat (plus Bring a Friend).'),
   ('online_courses', '[]',
-   'The online-only courses listed under "Online (non-certification)" in the class search: a list of {"name", "note", "price_cents", "url"}.')
+   'The online-only courses listed under "Online courses" in the class search: a list of {"name", "note", "price_cents", "url", "certification"} (certification true or false, shown on each course).'),
+  ('business_booking_max_seats', '24',
+   'A business can book up to this many seats online. Bigger groups are priced by the team (the page says to contact us).'),
+  ('business_price_tiers', '[]',
+   'Business booking price tiers: a list of {"min_seats": n, "percent_off": p} or {"min_seats": n, "off_cents": c}, the discount per seat once a business books at least n seats. Empty: business seats cost the same as individual ones.')
 ON CONFLICT (key) DO NOTHING;

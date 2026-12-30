@@ -3,19 +3,8 @@
 {% block title %}Book {{ s.course_name }}{% endblock %}
 {% block content %}
 {% set d = local_dt(s.starts_at, s.time_zone) %}
-{% macro kit_choice(n) %}{# 0033: a virtual class: buy the kit for the course, or have one already #}
-  {% set picked = form.get('a%d_kit' % n) or ('bought' if kit_ok and kits else 'own') %}
-  <fieldset class="field kit-choice">
-    <legend>Your kit</legend>
-    <div class="choice-tiles">
-      <label class="tile{{ ' is-disabled' if not (kit_ok and kits) }}"><input type="radio" name="a{{ n }}_kit" value="bought" {{ 'checked' if picked == 'bought' and kit_ok }} {{ 'disabled' if not (kit_ok and kits) }}>
-        <strong>Send me the kit{% if kits %} · <span class="num kit-price">{{ (kits.values()|list|first).price_cents|money }}</span>{% endif %}</strong>
-        <span>{% if kit_ok and kits %}Manikins and supplies for your course, shipped to you with a prepaid return label.{% else %}Not for this date: shipping takes {{ kit_days }} days. Pick a later class to get a kit.{% endif %}</span></label>
-      <label class="tile"><input type="radio" name="a{{ n }}_kit" value="own" {{ 'checked' if picked == 'own' or not kit_ok }}>
-        <strong>I already have a kit</strong><span>From an earlier class or from work.</span></label>
-    </div>
-  </fieldset>
-{% endmacro %}
+
+{% set US_STATES = "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split() %}
 <div class="wrap">
   <div class="auth book">
     <aside class="auth-side" aria-labelledby="class-title"><div class="side-stick">
@@ -109,264 +98,429 @@
     </div>
     {% else %}
     <div class="auth-form">
-      <nav class="choice-tiles booking-type" aria-label="Who is this booking for?">
-        <a class="tile{{ ' is-picked' if btype == 'individual' }}" href="{{ url_for('book.form', public_id=s.public_id, product=product_id) }}" {{ 'aria-current=true' if btype == 'individual' }}>
-          <strong>Individual</strong><span>One seat, for you or someone you're booking for.</span></a>
-        {% if s.seats_left >= biz_min %}
-        <a class="tile{{ ' is-picked' if btype == 'business' }}" href="{{ url_for('book.form', public_id=s.public_id, product=product_id, **{'as': 'business', 'seats': [seats, biz_min]|max}) }}" {{ 'aria-current=true' if btype == 'business' }}>
-          <strong>Business</strong><span>{{ biz_min }} seats or more, for your team.</span></a>
-        {% endif %}
-      </nav>
-      {% if btype == 'business' %}
-      <form method="get" action="{{ url_for('book.form', public_id=s.public_id) }}" class="seat-picker">
-        <input type="hidden" name="as" value="business">
-        <div class="field">
-          <label for="seats">How many seats?</label>
-          <div class="seat-row">
-            <select id="seats" name="seats">
-              {% for n in range(biz_min, [s.seats_left, 10]|min + 1) %}<option value="{{ n }}" {{ 'selected' if n == seats }}>{{ n }} seats</option>{% endfor %}
-            </select>
-            {% if product_id %}<input type="hidden" name="product" value="{{ product_id }}">{% endif %}
-            <button class="pill plain light-border" type="submit">Update</button>
-          </div>
-          <span class="hint">A business booking is for a business organizing a class for its team and buying more than one seat. Each person gets their own seat and certificate.</span>
-        </div>
-      </form>
-      {% endif %}
+      <ol class="stepper" aria-label="Booking steps" data-stepper>
+        {% for label in ['Class', 'Your details', "Who's attending", 'Extras', 'Review and pay'] %}
+        <li data-step-tab="{{ loop.index }}"><button type="button" data-goto="{{ loop.index }}"><span class="num">{{ loop.index }}</span><span class="step-label">{{ label }}</span></button></li>
+        {% endfor %}
+      </ol>
+      {% if testing %}<p class="notice warn" role="note"><strong>Test booking.</strong> No payment is taken: the seat is confirmed at once and recorded like a paid booking. This only happens on the test site, before card payments are switched on.</p>{% endif %}
+      {% if error or wl_error %}<p class="alert" role="alert" id="book-error">{{ error or wl_error }}</p>{% endif %}
 
-      <form method="post" action="{{ url_for('book.submit', public_id=s.public_id) }}" novalidate id="book-form">
+      <form method="post" action="{{ url_for('book.submit', public_id=s.public_id) }}" novalidate id="book-form" data-error-step="{{ error_step }}">
         {{ csrf_input() }}
         <input type="hidden" name="seats" value="{{ seats }}">
         <input type="hidden" name="booking_type" value="{{ btype }}">
-        <div class="book-form">
-          {% if testing %}<p class="notice warn" role="note"><strong>Test booking.</strong> No payment is taken: the seat is confirmed at once and recorded like a paid booking. This only happens on the test site, before card payments are switched on.</p>{% endif %}
-          {% if error or wl_error %}<p class="alert" role="alert">{{ error or wl_error }}</p>{% endif %}
+
+        {# ---------------- Step 1: the class ---------------- #}
+        <section class="step" data-step="1" aria-labelledby="step1-title">
+          <h2 id="step1-title">Who is this booking for?</h2>
+          <div class="choice-tiles booking-type" role="group" aria-label="Individual or business">
+            <a class="tile{{ ' is-picked' if btype == 'individual' }}" href="{{ url_for('book.form', public_id=s.public_id, product=product_id) }}" {{ 'aria-current=true' if btype == 'individual' }}>
+              <strong>Individual</strong><span>One seat, for you or someone you're booking for.</span></a>
+            {% if s.seats_left >= biz_min %}
+            <a class="tile{{ ' is-picked' if btype == 'business' }}" href="{{ url_for('book.form', public_id=s.public_id, product=product_id, **{'as': 'business', 'seats': [seats, biz_min]|max}) }}" {{ 'aria-current=true' if btype == 'business' }}>
+              <strong>Business</strong><span>{{ biz_min }} to {{ biz_max }} seats for your team.{% if tiers %} Lower prices from {{ tiers[0].min_seats }} seats.{% endif %}</span></a>
+            {% endif %}
+          </div>
+          {% if btype == 'business' %}
+          <div class="field seat-count">
+            <label for="seats-pick">How many seats?</label>
+            <select id="seats-pick" data-seats-pick data-base="{{ url_for('book.form', public_id=s.public_id) }}">
+              {% for n in range(biz_min, biz_max + 1) %}<option value="{{ n }}" {{ 'selected' if n == seats }}>{{ n }} seats</option>{% endfor %}
+            </select>
+            <span class="hint">Each person gets their own seat and certificate. Booking 25 or more? Email info@nationsbestcpr.com or call 434-386-7910 for group pricing.</span>
+            {% if tiers %}<p class="small tier-list"><strong>Business rates:</strong> {% for t in tiers %}{{ tier_label(t) }}{{ ' · ' if not loop.last }}{% endfor %}.</p>{% endif %}
+          </div>
+          {% endif %}
 
           <fieldset class="field">
             <legend>Course</legend>
-            <div class="choice-tiles">
+            <div class="choice-tiles course-tiles">
               {% for o in s.offers %}
-              <label class="tile"><input type="radio" name="product_id" value="{{ o.id }}" {{ 'checked' if (product_id == o.id) or (not product_id and loop.first) }} data-price="{{ o.price_cents }}" data-friend-price="{{ friend_prices[o.id] }}"{% if virtual %} data-kit-price="{{ kits[o.id].price_cents if o.id in kits else 0 }}"{% endif %} required>
-                <strong>{{ o.short_name }} · <span class="num">{{ o.price_cents|money }}</span></strong><span>{{ o.name }}</span></label>
+              <label class="tile"><input type="radio" name="product_id" value="{{ o.id }}" {{ 'checked' if (product_id == o.id) or (not product_id and loop.first) }} data-price="{{ seat_prices.get(o.id, o.price_cents) }}" data-name="{{ o.name }}"{% if virtual %} data-kit-price="{{ kits[o.id].price_cents if o.id in kits else 0 }}"{% endif %} required>
+                <strong>{{ o.short_name }} · <span class="num">{% if seat_prices.get(o.id, o.price_cents) < o.price_cents %}<s class="muted">{{ o.price_cents|money }}</s> {{ seat_prices[o.id]|money }}{% else %}{{ o.price_cents|money }}{% endif %}</span></strong><span>{{ o.name }}</span></label>
               {% endfor %}
             </div>
           </fieldset>
+          <div class="step-nav"><span></span><button type="button" class="pill red" data-next>Next: your details <span class="arrow" aria-hidden="true">→</span></button></div>
+        </section>
 
-          <h2>Your details</h2>
+        {# ---------------- Step 2: your details and the registration questions ---------------- #}
+        <section class="step" data-step="2" aria-labelledby="step2-title">
+          <h2 id="step2-title">Your details</h2>
           <div class="row-2">
             <div class="field"><label for="bf">First name</label><input type="text" id="bf" name="buyer_first_name" value="{{ form.buyer_first_name or buyer.first_name }}" autocomplete="given-name" required></div>
             <div class="field"><label for="bl">Last name</label><input type="text" id="bl" name="buyer_last_name" value="{{ form.buyer_last_name or buyer.last_name }}" autocomplete="family-name" required></div>
           </div>
           <div class="row-2">
             <div class="field"><span class="label" id="be-label">Email</span><p class="readonly" aria-labelledby="be-label">{{ buyer.email }}</p><span class="hint">Your account's email: your receipt goes here.</span></div>
-            <div class="field"><label for="bp">Mobile phone</label><input type="text" inputmode="tel" id="bp" name="buyer_phone" value="{{ form.buyer_phone or buyer.phone }}" autocomplete="tel" required><span class="hint">For class-day texts.</span></div>
+            <div class="field"><label for="bp">Mobile phone</label><input type="tel" inputmode="tel" id="bp" name="buyer_phone" value="{{ form.buyer_phone or buyer.phone }}" autocomplete="tel" required><span class="hint">For class updates and reminders.</span></div>
           </div>
+
+          <fieldset class="field address" aria-describedby="mail-hint">
+            <legend>Mailing address</legend>
+            <span class="hint" id="mail-hint">Your laminated certification card is mailed here{% if virtual %}, and your kit ships here{% endif %}.</span>
+            <div class="field"><label for="mail_line1">Street address</label><input type="text" id="mail_line1" name="mail_line1" value="{{ mail.mail_line1 or '' }}" autocomplete="address-line1" maxlength="120" required></div>
+            <div class="field"><label for="mail_line2">Apartment, suite or unit <span class="muted">(optional)</span></label><input type="text" id="mail_line2" name="mail_line2" value="{{ mail.mail_line2 or '' }}" autocomplete="address-line2" maxlength="120"></div>
+            <div class="row-city">
+              <div class="field"><label for="mail_city">City</label><input type="text" id="mail_city" name="mail_city" value="{{ mail.mail_city or '' }}" autocomplete="address-level2" maxlength="120" required></div>
+              <div class="field"><label for="mail_state">State</label>
+                <select id="mail_state" name="mail_state" autocomplete="address-level1" required><option value="">Pick…</option>
+                  {% for st in US_STATES %}<option value="{{ st }}"{{ ' selected' if (mail.mail_state or '')|upper == st }}>{{ st }}</option>{% endfor %}
+                </select></div>
+              <div class="field"><label for="mail_zip">ZIP</label><input type="text" inputmode="numeric" id="mail_zip" name="mail_zip" value="{{ mail.mail_zip or '' }}" autocomplete="postal-code" maxlength="10" pattern="[0-9]{5}(-[0-9]{4})?" required></div>
+            </div>
+          </fieldset>
+
           {% if btype == 'business' %}
-          <h2>Your business</h2>
-          <div class="row-2">
-            <div class="field"><label for="biz_name">Business name</label><input type="text" id="biz_name" name="business_name" value="{{ form.business_name or '' }}" autocomplete="organization" maxlength="200" required></div>
-            <div class="field"><label for="biz_web">Website <span class="muted">(optional)</span></label><input type="url" id="biz_web" name="business_website" value="{{ form.business_website or '' }}" placeholder="https://" maxlength="300"></div>
-          </div>
-          <div class="field"><label for="biz_size">Number of employees</label>
-            <select id="biz_size" name="business_employees" required style="max-width:16rem"><option value="">Pick one</option>
-              {% for v in ['1-10', '11-50', '51-200', '201-500', '500+'] %}<option value="{{ v }}"{{ ' selected' if form.business_employees == v }}>{{ v }}</option>{% endfor %}
-            </select></div>
+          <fieldset class="field business">
+            <legend>Your business</legend>
+            <div class="row-2">
+              <div class="field"><label for="biz_name">Business name</label><input type="text" id="biz_name" name="business_name" value="{{ form.business_name or '' }}" autocomplete="organization" maxlength="200" required></div>
+              <div class="field"><label for="biz_web">Website <span class="muted">(optional)</span></label><input type="url" id="biz_web" name="business_website" value="{{ form.business_website or '' }}" placeholder="https://" maxlength="300"></div>
+            </div>
+            <div class="row-2">
+              <div class="field"><label for="biz_size">Number of employees</label>
+                <select id="biz_size" name="business_employees" required><option value="">Pick one</option>
+                  {% for v in ['1-10', '11-50', '51-200', '201-500', '500+'] %}<option value="{{ v }}"{{ ' selected' if form.business_employees == v }}>{{ v }}</option>{% endfor %}
+                </select></div>
+              <div class="field"><span class="label">Seats</span><p class="readonly">{{ seats }} seats <button type="button" class="link-btn" data-goto="1">Change</button></p></div>
+            </div>
+          </fieldset>
           {% endif %}
 
-          <h2>Who's attending</h2>
-          <div class="notice email-rule" role="note" id="email-rule">
-            <p><strong>Each person needs their own email.</strong> The Red Cross sends each certificate to that person's address.</p>
-            <details class="show-more small"><summary>Why?</summary><p class="small">Two people can't share an email, even when one person pays for both (an employer booking a team, say). One email can take the same course once every 18 months; different courses on one email are fine.</p></details>
+          {% if questions.booking or questions.attendee %}
+          <h2>Registration questions</h2>
+          {% if questions.attendee %}<p class="small muted">{% if seats > 1 %}For the person in seat 1; the others answer theirs on the next step.{% else %}Answer for the person attending.{% endif %}</p>{% endif %}
+          <div class="questions">
+            {% for q in questions.attendee %}{{ bf.question(q, 'a0', form) }}{% endfor %}
+            {% for q in questions.booking %}{{ bf.question(q, 'b', form) }}{% endfor %}
+          </div>
+          {% endif %}
+          <div class="step-nav"><button type="button" class="pill plain light-border" data-back><span class="arrow back" aria-hidden="true">←</span> Back</button><button type="button" class="pill red" data-next>Next: who's attending <span class="arrow" aria-hidden="true">→</span></button></div>
+        </section>
+
+        {# ---------------- Step 3: who's attending ---------------- #}
+        <section class="step" data-step="3" aria-labelledby="step3-title">
+          <h2 id="step3-title">Who's attending</h2>
+          <div class="notice email-rule" role="note">
+            <p><strong>Each person needs their own email and mobile phone.</strong> The Red Cross sends each certificate to that person's own email.</p>
           </div>
           <p class="alert" role="alert" id="email-clash" hidden></p>
           {% for i in range(seats) %}
-          <fieldset class="field attendee{{ ' first-seat' if i == 0 }}">
+          <fieldset class="field attendee{{ ' first-seat' if i == 0 }}" data-seat="{{ i }}">
             <legend>Seat {{ i + 1 }}</legend>
             {% if i == 0 %}
             <div class="choice-tiles">
-              <label class="tile"><input type="radio" name="buyer_attends" value="yes" {{ 'checked' if form.get('buyer_attends', 'yes') == 'yes' }}><strong>I'm attending</strong><span>Use my details above</span></label>
+              <label class="tile"><input type="radio" name="buyer_attends" value="yes" {{ 'checked' if form.get('buyer_attends', 'yes') == 'yes' }}><strong>I'm attending</strong><span>Use my details</span></label>
               <label class="tile"><input type="radio" name="buyer_attends" value="no" {{ 'checked' if form.get('buyer_attends') == 'no' }}><strong>Someone else</strong><span>I'm booking for them</span></label>
             </div>
             {% endif %}
             <div class="someone-fields">
-              <div class="row-3">
-                <div class="field"><label for="a{{ i }}f">First name</label><input type="text" id="a{{ i }}f" name="a{{ i }}_first" value="{{ form.get('a%d_first' % i, '') }}"></div>
-                <div class="field"><label for="a{{ i }}l">Last name</label><input type="text" id="a{{ i }}l" name="a{{ i }}_last" value="{{ form.get('a%d_last' % i, '') }}"></div>
-                <div class="field"><label for="a{{ i }}e">Their own email</label><input type="email" id="a{{ i }}e" name="a{{ i }}_email" value="{{ form.get('a%d_email' % i, '') }}"></div>
+              <div class="row-2">
+                <div class="field"><label for="a{{ i }}f">First name</label><input type="text" id="a{{ i }}f" name="a{{ i }}_first" value="{{ form.get('a%d_first' % i, '') }}" data-required-when-shown data-name-part="first"></div>
+                <div class="field"><label for="a{{ i }}l">Last name</label><input type="text" id="a{{ i }}l" name="a{{ i }}_last" value="{{ form.get('a%d_last' % i, '') }}" data-required-when-shown data-name-part="last"></div>
+              </div>
+              <div class="row-2">
+                <div class="field"><label for="a{{ i }}e">Their own email</label><input type="email" id="a{{ i }}e" name="a{{ i }}_email" value="{{ form.get('a%d_email' % i, '') }}" data-required-when-shown></div>
+                <div class="field"><label for="a{{ i }}p">Their mobile phone</label><input type="tel" inputmode="tel" id="a{{ i }}p" name="a{{ i }}_phone" value="{{ form.get('a%d_phone' % i, '') }}" data-required-when-shown></div>
               </div>
               <p class="hint small invite-note">Upon registration, they'll receive their own confirmation email with the class details.</p>
             </div>
             {% if ask_birth_date %}
             <div class="field dob-field"><label for="a{{ i }}d">Date of birth</label><input type="date" id="a{{ i }}d" name="a{{ i }}_dob" value="{{ form.get('a%d_dob' % i, '') }}" autocomplete="{{ 'bday' if i == 0 else 'off' }}" required></div>
             {% endif %}
-            {% if virtual %}{{ kit_choice(i) }}{% endif %}
-            {{ bf.person_extras(questions, addons, 'a%d' % i, form) }}
+            {% if i > 0 and questions.attendee %}
+            <div class="questions seat-questions">
+              <p class="small"><strong>Their registration questions</strong></p>
+              {% for q in questions.attendee %}{{ bf.question(q, 'a%d' % i, form) }}{% endfor %}
+            </div>
+            {% endif %}
           </fieldset>
           {% endfor %}
+          {% if btype == 'individual' and friend.enabled and friend_max %}<p class="small muted">Want to bring a friend? Right after you book, you can add {{ 'up to %d friends' % friend_max if friend_max > 1 else 'a friend' }}{% if friend.price_cents is not none %} at {{ friend.price_cents|money }} each{% endif %}.</p>{% endif %}
+          <div class="step-nav"><button type="button" class="pill plain light-border" data-back><span class="arrow back" aria-hidden="true">←</span> Back</button><button type="button" class="pill red" data-next>Next: extras <span class="arrow" aria-hidden="true">→</span></button></div>
+        </section>
 
-          {% if friend_max > 0 %}
-          <fieldset class="field friend-card">
-            <legend class="sr-only">Bring a friend</legend>
-            <div class="friend-toggle"><span><strong>Bring a friend</strong>
-                <span class="small">{% if friend.price_cents is not none %}Add a seat for a friend in this class: <strong class="num">{{ friend.price_cents|money }}</strong> each{% elif friend.discount_cents %}Add a seat for a friend in this class: <strong class="num">{{ friend.discount_cents|money }}</strong> off each{% else %}Add a seat for a friend in this class{% endif %}{% if friend_max > 1 %}, up to {{ friend_max }} friends{% endif %}.</span></span>
-              <label class="sr-only" for="friends">How many friends?</label>
-              <select id="friends" name="friends" data-friends style="max-width:12rem">
-                <option value="0">No friends</option>
-                {% for n in range(1, friend_max + 1) %}<option value="{{ n }}"{{ ' selected' if form.get('friends')|string == n|string or (n == 1 and form.get('bring_friend') == 'yes') }}>{{ n }} friend{{ 's' if n > 1 }}</option>{% endfor %}
-              </select>
-            </div>
-            {% for k in range(friend_max) %}{% set i = seats + k %}
-            <div class="friend-fields" data-friend="{{ k + 1 }}">
-              <p class="small"><strong>Friend {{ k + 1 }}</strong></p>
-              <div class="row-2">
-                <div class="field"><label for="a{{ i }}f">First name</label><input type="text" id="a{{ i }}f" name="a{{ i }}_first" value="{{ form.get('a%d_first' % i, '') }}"></div>
-                <div class="field"><label for="a{{ i }}l">Last name</label><input type="text" id="a{{ i }}l" name="a{{ i }}_last" value="{{ form.get('a%d_last' % i, '') }}"></div>
-              </div>
-              <div class="row-2">
-                <div class="field"><label for="a{{ i }}e">Their own email</label><input type="email" id="a{{ i }}e" name="a{{ i }}_email" value="{{ form.get('a%d_email' % i, '') }}"></div>
-                <div class="field"><label for="a{{ i }}p">Their mobile phone</label><input type="text" inputmode="tel" id="a{{ i }}p" name="a{{ i }}_phone" value="{{ form.get('a%d_phone' % i, '') }}"></div>
-              </div>
-              <p class="hint small">Upon registration, your friend will receive their own confirmation email with the class details.</p>
-              {% if virtual %}{{ kit_choice(i) }}{% endif %}
-              {{ bf.person_extras(questions, addons, 'a%d' % i, form) }}
-            </div>
-            {% endfor %}
-          </fieldset>
+        {# ---------------- Step 4: extras (add-ons, the virtual kit last), promo code ---------------- #}
+        <section class="step" data-step="4" aria-labelledby="step4-title">
+          <h2 id="step4-title">Extras</h2>
+          {% if addons.seat %}
+          {% for i in range(seats) %}
+          <div class="addons" role="group" aria-label="Add-ons for seat {{ i + 1 }}">
+            {% if seats > 1 %}<span class="label"><span data-seat-name="{{ i }}">Seat {{ i + 1 }}</span></span>{% endif %}
+            {% for a in addons.seat %}{{ bf.addon(a, 'a%d' % i, form) }}{% endfor %}
+          </div>
+          {% endfor %}
           {% endif %}
-
-          {% if questions.booking %}
-          <h2>About this booking</h2>
-          {% for q in questions.booking %}{{ bf.question(q, 'b', form) }}{% endfor %}
-          {% endif %}
-
           {% if addons.booking %}
-          <h2>Extras</h2>
           <div class="addons" role="group" aria-label="Extras for this booking">
+            <span class="label">For the whole booking</span>
             {% for a in addons.booking %}{{ bf.addon(a, 'b', form) }}{% endfor %}
           </div>
           {% endif %}
-
-          {% if ship_on %}
-          <fieldset class="ship-to" aria-describedby="ship-hint">
-            <legend><h2 style="margin:0">Where to send the kit</h2></legend>
-            <p class="small muted" id="ship-hint">{% if virtual %}For the kit{{ 's' if seats > 1 }} you're buying. We post {{ 'them' if seats > 1 else 'it' }} right away, so {{ 'they arrive' if seats > 1 else 'it arrives' }} before class.{% else %}Only needed if you add a kit or supplies above. We post it before class.{% endif %}</p>
-            <div class="field"><label for="ship_name">Name on the package</label>
-              <input type="text" id="ship_name" name="ship_name" value="{{ form.ship_name or '' }}" autocomplete="shipping name" maxlength="120"></div>
-            <div class="field"><label for="ship_line1">Street address</label>
-              <input type="text" id="ship_line1" name="ship_line1" value="{{ form.ship_line1 or '' }}" autocomplete="shipping address-line1" maxlength="120"></div>
-            <div class="field"><label for="ship_line2">Apartment, suite <span class="muted">(optional)</span></label>
-              <input type="text" id="ship_line2" name="ship_line2" value="{{ form.ship_line2 or '' }}" autocomplete="shipping address-line2" maxlength="120"></div>
-            <div class="row-2">
-              <div class="field"><label for="ship_city">City</label>
-                <input type="text" id="ship_city" name="ship_city" value="{{ form.ship_city or '' }}" autocomplete="shipping address-level2" maxlength="120"></div>
-              <div class="row-2">
-                <div class="field"><label for="ship_state">State</label>
-                  <input type="text" id="ship_state" name="ship_state" value="{{ form.ship_state or '' }}" autocomplete="shipping address-level1" maxlength="2" placeholder="VA"></div>
-                <div class="field"><label for="ship_zip">ZIP</label>
-                  <input type="text" inputmode="numeric" id="ship_zip" name="ship_zip" value="{{ form.ship_zip or '' }}" autocomplete="shipping postal-code" maxlength="10"></div>
-              </div>
-            </div>
-          </fieldset>
-          {% endif %}
+          {% if not addons.seat and not addons.booking and not virtual %}<p class="muted">No extras for this class.</p>{% endif %}
+          {% if virtual %}{% for i in range(seats) %}{{ bf.kit_section(i, seats > 1, 'Seat %d' % (i + 1)) }}{% endfor %}{% endif %}
 
           <div class="field credit-field">
             <label for="credit_code">Promo code <span class="muted">(optional)</span></label>
-            <input type="text" id="credit_code" name="credit_code" value="{{ form.get('credit_code', '') }}" autocomplete="off" maxlength="20" style="max-width:16rem;text-transform:uppercase">
+            <div class="code-apply">
+              <input type="text" id="credit_code" name="credit_code" value="{{ form.get('credit_code', '') }}" autocomplete="off" maxlength="30" placeholder="e.g. DC-SPRING10" data-check-url="{{ url_for('book.check_code', public_id=s.public_id) }}">
+              <button type="button" class="pill plain light-border small-pill" data-apply-code>Apply</button>
+            </div>
+            <span class="hint" data-code-msg aria-live="polite">Have a discount code (DC-), a credit code (SC-) or company code (BC-)? Type it and press Apply to see your new total.</span>
           </div>
+          <div class="step-nav"><button type="button" class="pill plain light-border" data-back><span class="arrow back" aria-hidden="true">←</span> Back</button><button type="button" class="pill red" data-next>Next: review <span class="arrow" aria-hidden="true">→</span></button></div>
+        </section>
 
-          <fieldset class="field terms-agree">
-            <legend class="sr-only">Terms</legend>
-            <label class="check"><input type="checkbox" name="agree_terms" value="yes" required {{ 'checked' if form.get('agree_terms') == 'yes' }}> I have read and agree to the <a href="{{ url_for('book.terms', kind=terms.slug) }}" target="_blank" rel="noopener">{{ terms.title|lower }}</a>: refunds and transfers, arriving late and the weather policy.</label>
+        {# ---------------- Step 5: review, terms and pay ---------------- #}
+        <section class="step" data-step="5" aria-labelledby="step5-title">
+          <h2 id="step5-title">Review and pay</h2>
+          <dl class="review" data-review>
+            <div><dt>Class</dt><dd><span data-review-course>{{ s.offers[0].name if s.offers else s.course_name }}</span><br><span class="num">{{ class_date(s.starts_at, s.time_zone) }} · {{ class_time(s.starts_at, s.ends_at, s.time_zone) }}</span><br>{% if virtual %}Virtual, on Zoom{% else %}{{ s.site_name }}, {{ s.site_city }}, {{ s.site_state }}{% endif %}</dd></div>
+            <div><dt>{{ 'Seats' if seats > 1 else 'Attending' }}</dt><dd data-review-people>{{ seats }}</dd></div>
+            <div><dt>Extras</dt><dd data-review-extras>None</dd></div>
+            <div data-review-code-row hidden><dt>Promo code</dt><dd data-review-code></dd></div>
+          </dl>
+
+          <fieldset class="terms-agree">
+            <legend>Before you pay</legend>
+            <label class="check"><input type="checkbox" name="agree_terms" value="yes" required {{ 'checked' if form.get('agree_terms') == 'yes' }}><span>I have read and agree to the <a href="{{ url_for('book.terms', kind=terms.slug) }}" target="_blank" rel="noopener">class terms and conditions</a>: payment, refunds and transfers, low enrollment, arriving late and the weather policy.</span></label>
             {% if s.delivery_mode == 'blended' or virtual %}
-            <label class="check"><input type="checkbox" name="agree_online" value="yes" required {{ 'checked' if form.get('agree_online') == 'yes' }}> I understand the online learning must be completed before class. I'll get the link by email after I register, and I can't attend without it.</label>
+            <label class="check"><input type="checkbox" name="agree_online" value="yes" required {{ 'checked' if form.get('agree_online') == 'yes' }}><span>I understand the online learning must be completed before class. I'll get the link by email after I register, and I can't attend without it.</span></label>
             {% endif %}
           </fieldset>
 
-          <div class="book-submit">
+          <div class="discount-bar" data-discount-row hidden><span data-discount-label>Promo code</span><strong class="num" data-discount-amount></strong></div>
           <div class="total-bar" aria-live="polite">
             <span>Total</span>
             <strong class="num" id="book-total" data-seats="{{ seats }}">{{ (s.offers[0].price_cents * seats)|money if s.offers else '' }}</strong>
-            <span class="small muted">Discount will be applied on the payment page.</span>
           </div>
-
           {% if testing %}
-          <button class="pill red" type="submit" style="align-self:flex-start">Book (test, no payment) <span class="arrow" aria-hidden="true">→</span></button>
+          <div class="step-nav"><button type="button" class="pill plain light-border" data-back><span class="arrow back" aria-hidden="true">←</span> Back</button><button class="pill red" type="submit">Book (test, no payment) <span class="arrow" aria-hidden="true">→</span></button></div>
           {% else %}
-          <p class="small muted">Nothing is held yet.</p>
-          <button class="pill red" type="submit" style="align-self:flex-start">Continue to payment <span class="arrow" aria-hidden="true">→</span></button>
+          <p class="small muted hold-note">Nothing is held yet. When you press Continue, your seat{{ 's are' if seats > 1 else ' is' }} held for 15 minutes while you pay on Stripe's secure page.</p>
+          <div class="step-nav"><button type="button" class="pill plain light-border" data-back><span class="arrow back" aria-hidden="true">←</span> Back</button><button class="pill red" type="submit">Continue to payment <span class="arrow" aria-hidden="true">→</span></button></div>
           {% endif %}
-          </div>
-        </div>
+        </section>
       </form>
+      <script type="application/json" id="kit-items">{{ kit_items|tojson }}</script>
       <script>
         (function () {
           var form = document.getElementById('book-form');
+          if (!form) return;
           var total = document.getElementById('book-total');
-          if (!form || !total) return;
-          function friendCount() { var f = form.querySelector('[data-friends]'); return f ? parseInt(f.value, 10) || 0 : 0; }
+          var steps = Array.prototype.slice.call(form.querySelectorAll('[data-step]'));
+          var tabs = document.querySelectorAll('[data-step-tab]');
+          var current = 1, reached = 1;
+          var kitItems = {};
+          try { kitItems = JSON.parse(document.getElementById('kit-items').textContent || '{}'); } catch (e) {}
+          form.classList.add('stepped'); document.querySelector('[data-stepper]').classList.add('on');
           function money(c) { return '$' + (c / 100).toFixed(2).replace(/\.00$/, ''); }
-          function update() {
-            var p = form.querySelector('input[name="product_id"]:checked');
-            if (!p) return;
-            var seats = parseInt(total.dataset.seats, 10), sum = seats * parseInt(p.dataset.price, 10);
-            var nf = friendCount();
-            form.querySelectorAll('[data-friend]').forEach(function (el) { el.hidden = Number(el.dataset.friend) > nf; });
-            sum += nf * parseInt(p.dataset.friendPrice, 10);
-            function off(el) { var b = el.closest('[data-friend]'); return b && b.hidden; }
-            form.querySelectorAll('.addon-pick input:checked').forEach(function (a) {
-              if (off(a)) return;
-              sum += parseInt(a.dataset.price, 10);
+          function shown(el) { return !el.disabled && el.offsetParent !== null; }
+
+          // ---- moving between steps ----
+          function go(n, focus) {
+            current = Math.max(1, Math.min(steps.length, n));
+            reached = Math.max(reached, current);
+            steps.forEach(function (sec) { sec.hidden = Number(sec.dataset.step) !== current; });
+            tabs.forEach(function (t) {
+              var k = Number(t.dataset.stepTab);
+              t.classList.toggle('is-current', k === current);
+              t.classList.toggle('is-done', k < current);
+              t.querySelector('button').disabled = k > reached;
+              if (k === current) t.setAttribute('aria-current', 'step'); else t.removeAttribute('aria-current');
             });
-            // 0033: virtual kits follow the course picked; the address shows only when a kit is bought.
-            if (p.dataset.kitPrice !== undefined) {
-              var kit = parseInt(p.dataset.kitPrice, 10), bought = 0;
-              form.querySelectorAll('.kit-price').forEach(function (el) { el.textContent = money(kit); });
-              form.querySelectorAll('.kit-choice input[value="bought"]:checked').forEach(function (k) {
-                if (off(k)) return;
-                bought += 1;
-              });
-              sum += bought * kit;
-              var ship = form.querySelector('.ship-to');
-              if (ship) ship.hidden = bought === 0;
+            if (current === 5) review();
+            if (focus !== false) {
+              var h = steps[current - 1].querySelector('h2');
+              if (h) { h.setAttribute('tabindex', '-1'); h.focus({preventScroll: true}); }
+              document.querySelector('[data-stepper]').scrollIntoView({block: 'start', behavior: 'smooth'});
             }
-            total.textContent = money(sum);
+          }
+          function problem(sec, el, msg) {
+            var box = sec.querySelector('.step-error');
+            if (!box) { box = document.createElement('p'); box.className = 'alert step-error'; box.setAttribute('role', 'alert'); sec.insertBefore(box, sec.querySelector('h2').nextSibling); }
+            box.textContent = msg; box.hidden = false;
+            if (el) { el.setAttribute('aria-invalid', 'true'); el.focus(); }
+          }
+          function check(sec) {
+            var box = sec.querySelector('.step-error'); if (box) box.hidden = true;
+            sec.querySelectorAll('[aria-invalid]').forEach(function (el) { el.removeAttribute('aria-invalid'); });
+            var els = sec.querySelectorAll('input, select, textarea'), groups = {};
+            for (var i = 0; i < els.length; i++) {
+              var el = els[i];
+              if (!shown(el) || el.type === 'hidden') continue;
+              var need = el.required || el.hasAttribute('data-required-when-shown');
+              var lab = (el.labels && el.labels[0]) || (el.closest('fieldset') || {}).querySelector && el.closest('fieldset').querySelector('legend');
+              var label = ((lab && lab.textContent) || 'this field').replace(/\(optional\)/, '').trim();
+              if (el.type === 'radio') {
+                if (!need || groups[el.name]) continue;
+                groups[el.name] = true;
+                if (!form.querySelector('input[name="' + el.name + '"]:checked')) { problem(sec, el, 'Choose an answer for: ' + (el.closest('fieldset').querySelector('legend') || {}).textContent.trim()); return false; }
+              } else if (el.type === 'checkbox') {
+                if (need && !el.checked) { problem(sec, el, 'Tick the box: ' + el.closest('label').textContent.trim().slice(0, 120)); return false; }
+              } else if (need && !String(el.value || '').trim()) {
+                problem(sec, el, 'Fill in: ' + label); return false;
+              } else if (el.value && !el.checkValidity()) {
+                problem(sec, el, 'Check: ' + label + (el.type === 'email' ? ' (an email address like name@example.com)' : '')); return false;
+              }
+            }
+            if (sec.dataset.step === '3' && !checkEmails()) { problem(sec, null, document.getElementById('email-clash').textContent); return false; }
+            return true;
+          }
+          form.addEventListener('click', function (ev) {
+            var b = ev.target.closest('[data-next], [data-back]');
+            if (!b) return;
+            if (b.hasAttribute('data-back')) { go(current - 1); return; }
+            if (check(steps[current - 1])) go(current + 1);
+          });
+          document.querySelector('[data-stepper]').addEventListener('click', function (ev) {
+            var b = ev.target.closest('[data-goto]');
+            if (!b || b.disabled) return;
+            var n = Number(b.dataset.goto);
+            if (n > current) { for (var k = current; k < n; k++) { if (!check(steps[k - 1])) { go(k); return; } } }
+            go(n);
+          });
+          form.addEventListener('click', function (ev) { var b = ev.target.closest('.step [data-goto]'); if (b) go(Number(b.dataset.goto)); });
+          form.addEventListener('submit', function (ev) {
+            for (var k = 1; k <= steps.length; k++) { steps[k - 1].hidden = false; }
+            for (k = 1; k <= steps.length; k++) {
+              steps.forEach(function (sec) { sec.hidden = Number(sec.dataset.step) !== k; });
+              if (!check(steps[k - 1])) { ev.preventDefault(); go(k); return; }
+            }
+            go(steps.length, false);
+          });
+
+          // ---- business seats: reload with the new number (step 1, nothing typed yet) ----
+          var seatsPick = form.querySelector('[data-seats-pick]');
+          if (seatsPick) seatsPick.addEventListener('change', function () {
+            var p = form.querySelector('input[name="product_id"]:checked');
+            location.href = seatsPick.dataset.base + '?as=business&seats=' + seatsPick.value + (p ? '&product=' + p.value : '');
+          });
+
+          // ---- shown-when fields: the certificate copy contact, the kit checklist, the supplies acknowledgement ----
+          function toggles() {
+            form.querySelectorAll('[data-follow-for]').forEach(function (box) {
+              var yes = form.querySelector('input[name="' + box.dataset.followFor + '"][value="Yes"]');
+              box.hidden = !(yes && yes.checked);
+            });
+            form.querySelectorAll('[data-kit-have]').forEach(function (box) {
+              var own = form.querySelector('input[name="a' + box.dataset.kitHave + '_kit"][value="own"]');
+              box.hidden = !(own && own.checked);
+            });
+            form.querySelectorAll('[data-supplies-ack]').forEach(function (box) {
+              var sup = form.querySelector('[data-supplies="' + box.dataset.suppliesAck + '"]');
+              box.hidden = !!(sup && sup.checked && !sup.disabled);
+            });
+            var p = form.querySelector('input[name="product_id"]:checked');
+            if (p && kitItems[p.value]) form.querySelectorAll('[data-kit-items]').forEach(function (ul) {
+              ul.innerHTML = ''; kitItems[p.value].forEach(function (t) { var li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+            });
+            var me = form.querySelector('input[name="buyer_attends"]:checked');
+            var first = form.querySelector('.first-seat .someone-fields');
+            if (first) first.hidden = !me || me.value === 'yes';
+          }
+
+          // ---- names of the people, for the extras and review steps ----
+          function personName(i) {
+            var me = form.querySelector('input[name="buyer_attends"]:checked');
+            if (i === 0 && (!me || me.value === 'yes')) return (form.buyer_first_name.value + ' ' + form.buyer_last_name.value).trim() + ' (you)';
+            var f = form.querySelector('#a' + i + 'f'), l = form.querySelector('#a' + i + 'l');
+            var n = ((f ? f.value : '') + ' ' + (l ? l.value : '')).trim();
+            return n || 'Seat ' + (i + 1);
+          }
+          function names() { form.querySelectorAll('[data-seat-name]').forEach(function (el) { el.textContent = personName(Number(el.dataset.seatName)); }); }
+
+          // ---- the running total ----
+          function update() {
+            toggles(); names();
+            var p = form.querySelector('input[name="product_id"]:checked');
+            if (!p || !total) return;
+            var seats = parseInt(total.dataset.seats, 10), sum = seats * parseInt(p.dataset.price, 10);
+            form.querySelectorAll('.addon-pick input:checked').forEach(function (a) { if (!a.disabled) sum += parseInt(a.dataset.price, 10) || 0; });
+            if (p.dataset.kitPrice !== undefined) {
+              var kit = parseInt(p.dataset.kitPrice, 10);
+              form.querySelectorAll('.kit-price').forEach(function (el) { el.textContent = money(kit); });
+              form.querySelectorAll('.kit-section input[value="bought"]:checked').forEach(function () { sum += kit; });
+            }
+            subtotal = sum;
+            var off = Math.min(codeOff, sum);
+            var dl = document.querySelector('[data-discount-row]');
+            if (dl) { dl.hidden = !off; dl.querySelector('[data-discount-label]').textContent = codeLabel;
+                      dl.querySelector('[data-discount-amount]').textContent = '−' + money(off); }
+            total.textContent = money(sum - off);
+          }
+
+          // ---- promo code: Apply checks it now and shows it in the total (checked again when they continue) ----
+          var subtotal = 0, codeOff = 0, codeLabel = '';
+          var codeBox = form.credit_code, codeMsg = form.querySelector('[data-code-msg]');
+          function applyCode() {
+            var code = (codeBox.value || '').trim();
+            codeOff = 0; codeLabel = '';
+            if (!code) { codeMsg.textContent = 'Type the code first.'; update(); return; }
+            update();
+            var p = form.querySelector('input[name="product_id"]:checked');
+            var csrf = form.querySelector('input[name="csrf_token"]');
+            var body = new URLSearchParams({csrf_token: csrf ? csrf.value : '', code: code, subtotal_cents: subtotal,
+                                            seats: parseInt(total.dataset.seats, 10), seat_price_cents: p ? parseInt(p.dataset.price, 10) : 0});
+            fetch(codeBox.dataset.checkUrl, {method: 'POST', credentials: 'same-origin', body: body})
+              .then(function (r) { return r.json(); })
+              .then(function (j) {
+                codeMsg.textContent = j.message || '';
+                codeMsg.classList.toggle('bad', !j.ok); codeMsg.classList.toggle('good', !!j.ok);
+                if (j.ok) { codeOff = j.off_cents || 0; codeLabel = j.label || code; }
+                update();
+              })
+              .catch(function () { codeMsg.textContent = "We couldn't check the code right now. It will be checked when you continue."; });
+          }
+          var applyBtn = form.querySelector('[data-apply-code]');
+          if (applyBtn) applyBtn.addEventListener('click', applyCode);
+          if (codeBox) {
+            codeBox.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); applyCode(); } });
+            codeBox.addEventListener('input', function () { if (codeOff) { codeOff = 0; codeLabel = ''; codeMsg.textContent = 'Press Apply to check the code.'; update(); } });
+          }
+          function review() {
+            update();
+            var p = form.querySelector('input[name="product_id"]:checked');
+            var seats = parseInt(total.dataset.seats, 10);
+            var c = form.querySelector('[data-review-course]'); if (c && p) c.textContent = p.dataset.name;
+            var people = []; for (var i = 0; i < seats; i++) people.push(personName(i));
+            form.querySelector('[data-review-people]').textContent = people.join(', ');
+            var extras = [];
+            form.querySelectorAll('.addon-pick input:checked').forEach(function (a) { if (!a.disabled) extras.push(a.closest('label').querySelector('strong').textContent.trim()); });
+            form.querySelectorAll('.kit-section input[value="bought"]:checked').forEach(function () { extras.push('Virtual training kit'); });
+            var counted = {}; extras.forEach(function (x) { counted[x] = (counted[x] || 0) + 1; });
+            form.querySelector('[data-review-extras]').textContent = Object.keys(counted).map(function (k) { return k + (counted[k] > 1 ? ' × ' + counted[k] : ''); }).join(', ') || 'None';
+            var code = (form.credit_code.value || '').trim();
+            form.querySelector('[data-review-code-row]').hidden = !code;
+            form.querySelector('[data-review-code]').textContent = code.toUpperCase();
           }
           form.addEventListener('change', update);
-          update();
+          form.addEventListener('input', function (ev) { if (ev.target.dataset.namePart || ev.target.name === 'buyer_first_name' || ev.target.name === 'buyer_last_name') names(); });
 
-          // Each person needs their own email: say so as soon as two seats share one.
+          // ---- each person needs their own email ----
           var clash = document.getElementById('email-clash');
           var mine = {{ (buyer.email or '')|lower|tojson }};
-          function emails() {
-            var list = [];
-            var attends = form.querySelector('input[name="buyer_attends"]:checked');
-            if (!attends || attends.value === 'yes') list.push({el: null, v: mine, who: 'You'});
-            form.querySelectorAll('input[type="email"][name^="a"]').forEach(function (el) {
-              var fb = el.closest('[data-friend]');
-              if (fb && fb.hidden) return;
-              var seat = el.closest('.attendee');
-              if (seat && seat.classList.contains('first-seat') && (!attends || attends.value === 'yes')) return;
-              var v = (el.value || '').trim().toLowerCase();
-              if (v) list.push({el: el, v: v});
-            });
-            return list;
-          }
           function checkEmails() {
-            var seen = {}, dup = null;
-            form.querySelectorAll('input[type="email"][aria-invalid]').forEach(function (el) { el.removeAttribute('aria-invalid'); });
-            emails().forEach(function (e) {
-              if (seen[e.v]) { dup = e; if (e.el) e.el.setAttribute('aria-invalid', 'true'); if (seen[e.v].el) seen[e.v].el.setAttribute('aria-invalid', 'true'); }
-              else seen[e.v] = e;
+            var seen = {}, dup = null, me = form.querySelector('input[name="buyer_attends"]:checked');
+            if (!me || me.value === 'yes') seen[mine] = {el: null};
+            form.querySelectorAll('.attendee input[type="email"]').forEach(function (el) {
+              el.removeAttribute('aria-invalid');
+              if (!shown(el)) return;
+              var v = (el.value || '').trim().toLowerCase();
+              if (!v) return;
+              if (seen[v]) { dup = v; el.setAttribute('aria-invalid', 'true'); } else seen[v] = {el: el};
             });
             clash.hidden = !dup;
-            if (dup) clash.textContent = dup.v + ' is used for more than one person. Each person needs their own email address, because the Red Cross sends each certificate to its own email.';
+            if (dup) clash.textContent = dup + ' is used for more than one person. Each person needs their own email address, because the Red Cross sends each certificate to its own email.';
             return !dup;
           }
           form.addEventListener('input', function (ev) { if (ev.target.type === 'email') checkEmails(); });
-          form.addEventListener('change', checkEmails);
-          form.addEventListener('submit', function (ev) {
-            if (!checkEmails()) { ev.preventDefault(); clash.scrollIntoView({block: 'center'}); }
-          });
+
+          update();
+          var start = Number(form.dataset.errorStep) || 1;
+          go(start, start > 1);
         })();
       </script>
     </div>
