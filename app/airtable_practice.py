@@ -293,6 +293,13 @@ def class_today(user_id: int, instructor_email: str) -> dict:
     It's kept as a pretend Airtable edit, so syncs keep it there and "Undo" on this page puts the real time back. No
     emails: nothing about the class changes for its students except the clock."""
     _guard()
+    # Practice students on their classes first (a class can't be booked once it has started), so the class that
+    # moves has a roster to mark.
+    from .demo import _fill_instructor
+    iid = db.fetch_value("""SELECT i.id FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
+                             WHERE lower(a.email) = lower(:e)""", e=instructor_email)
+    if iid:
+        _fill_instructor(user_id, iid)
     picks = db.fetch_all("""
         SELECT s.id, s.public_id, s.starts_at, s.ends_at, s.time_zone, si.name AS site, x.id AS assignment_id,
                (SELECT count(*) FROM registrations r WHERE r.session_id = s.id AND r.status = 'confirmed') AS students
@@ -305,6 +312,7 @@ def class_today(user_id: int, instructor_email: str) -> dict:
          ORDER BY (SELECT count(*) FROM registrations r WHERE r.session_id = s.id AND r.status = 'confirmed') > 0 DESC,
                   s.starts_at
          LIMIT 10""", e=instructor_email)
+    picks = [p for p in picks if p["students"] > 0] or picks
     if not picks:
         raise TestDataError("That instructor has no upcoming class they lead (from Airtable) to move to today.")
     why = ""
