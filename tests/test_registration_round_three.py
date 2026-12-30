@@ -63,9 +63,11 @@ def test_two_friends_at_the_friend_price_with_their_phones_and_no_birth_dates(fa
             "product_id": order_product(q, order)}
     for k, email in enumerate(pals):
         data.update({f"a{k}_first": f"Pal{k}", f"a{k}_last": "Friend", f"a{k}_email": email})
+    # 12/30: a friend's phone is asked but optional (they add it at their first sign-in); a bad one is refused.
+    data.update({"a0_phone": "12", "a1_phone": ""})
     res = client.post(f"/book/{on_sale['public_id']}/friend", data=data)
-    assert res.status_code == 400 and "mobile phone" in text_of(res)              # a friend's phone is asked
-    data.update({"a0_phone": "(757) 555-0141", "a1_phone": "(757) 555-0142"})
+    assert res.status_code == 400 and "mobile phone" in text_of(res)
+    data.update({"a0_phone": "(757) 555-0141"})
     res = client.post(f"/book/{on_sale['public_id']}/friend", data=data)
     assert res.status_code == 303, text_of(res)
     friends = q("""SELECT r.* FROM registrations r JOIN orders o ON o.id = r.order_id

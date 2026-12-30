@@ -15,23 +15,7 @@
     {% if c.note %}<dt>Note</dt><dd>{{ c.note }}</dd>{% endif %}
   </dl>
 </section>
-{% if c.status == 'active' %}
-<section class="panel">
-  <div class="panel-head"><h2>Change it</h2></div>
-  <form method="post" action="{{ url_for('admin.promo_code_change', code=c.code, action='end-date') }}" class="inline-form">{{ csrf_input() }}
-    <label>New end date <input type="date" name="expires_on" required min="{{ today }}"></label>
-    <button class="btn-small" type="submit">Change end date</button></form>
-  {% if c.kind == 'BC' %}
-  <form method="post" action="{{ url_for('admin.promo_code_change', code=c.code, action='seats') }}" class="inline-form">{{ csrf_input() }}
-    <label>Seats paid for <input name="add" required inputmode="numeric" size="4"></label>
-    <label>Payment (invoice or receipt number) <input name="payment_ref" required></label>
-    <button class="btn-small" type="submit">Add seats</button></form>
-  {% endif %}
-  <form method="post" action="{{ url_for('admin.promo_code_change', code=c.code, action='stop') }}" class="inline-form">{{ csrf_input() }}
-    <label>Why <input name="why" required maxlength="300"></label>
-    <button class="btn-small danger" type="submit">Stop the code</button></form>
-</section>
-{% endif %}
+<p class="muted small">To change the end date, add paid seats or stop this code, open it in the NBC Ops Hub → Promo Codes.</p>
 <section class="panel">
   <div class="panel-head"><h2>Change history</h2></div>
   {% if c.history %}

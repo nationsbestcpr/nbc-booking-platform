@@ -79,12 +79,15 @@ def _buyer(user: auth.CurrentUser, f=None) -> dict:
             "email": user.email.lower(), "phone": (f.get("buyer_phone") or "").strip()}
 
 
-def _birth_date(f, key: str, who: str, extras: dict):
-    """(date or None, error): the seat's birth date when registration asks for it (require_birth_date, 0026)."""
+def _birth_date(f, key: str, who: str, extras: dict, *, optional: bool = False):
+    """(date or None, error): the seat's birth date when registration asks for it (require_birth_date, 0026).
+    optional: someone else's seat (12/30): they give it at their first sign-in if it's left empty here."""
     if not extras["ask_birth_date"]:
         return None, None
     from datetime import date
     raw = (f.get(key) or "").strip()
+    if optional and not raw:
+        return None, None
     try:
         d = date.fromisoformat(raw)
     except ValueError:
@@ -243,20 +246,22 @@ def _attendee(f, i: int, who: str, extras: dict, *, friend: bool = False) -> tup
     if not (first and last and checkout.EMAIL.match(email)):
         return None, f"{who}: enter {'your friend' if friend else 'the attendee'}'s first name, last name and email."
     person = checkout.Person(first, last, email, is_friend=friend)
-    # 0041: every attendee gives a mobile phone (class-day texts go to each person).
-    phone = checkout.normalise_phone(f.get(f"a{i}_phone", ""))
-    if not phone:
-        return None, f"{who}: enter {'your friend' if friend else 'the attendee'}'s mobile phone number."
+    # 12/30: someone else's mobile, date of birth and questions are optional here; whatever is left empty they give
+    # when they first sign in (the "Choose your password" window asks for the phone and date of birth).
+    raw_phone = f.get(f"a{i}_phone", "").strip()
+    phone = checkout.normalise_phone(raw_phone) if raw_phone else None
+    if raw_phone and not phone:
+        return None, f"{who}: check the mobile phone number, or leave it empty for them to add."
     person.phone_e164 = phone
     if not friend:
-        # A friend gives their date of birth when they set up their account (0039).
-        person.birth_date, error = _birth_date(f, f"a{i}_dob", who, extras)
+        person.birth_date, error = _birth_date(f, f"a{i}_dob", who, extras, optional=True)
         if error:
             return None, error
     error = _kit_choice(f, i, who, extras, person)
     if error:
         return None, error
-    person.answers, error = booking_setup.read_answers(f, extras["questions"]["attendee"], f"a{i}", who)
+    person.answers, error = booking_setup.read_answers(f, extras["questions"]["attendee"], f"a{i}", who,
+                                                       optional=True)
     person.addon_ids = booking_setup.read_addons(f, extras["addons"]["seat"], f"a{i}")
     person.addon_classes = _addon_classes(f, extras, f"a{i}", person.addon_ids)
     return person, error

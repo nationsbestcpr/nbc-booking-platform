@@ -160,6 +160,8 @@ def choose_password():
     try:
         if account_setup.needs_birth_date(user.email):          # 0039: a friend gives their own date of birth
             account_setup.save_birth_date(user.email, request.form.get("birth_date", ""))
+        if account_setup.needs_phone(user.email):               # 12/30: and their own mobile, if it was left empty
+            account_setup.save_phone(user.email, request.form.get("phone", ""))
         account_setup.choose_password(user.id, request.form.get("password", ""),
                                       request.form.get("confirm_password", ""))
     except account_setup.PasswordError as exc:

@@ -24,107 +24,157 @@ NAVY, RED, INK, MUTED = "#2c2c60", "#b60d03", "#2f3140", "#6b6f82"
 F = "font-family:Arial,Helvetica,sans-serif;"
 LOGO = "https://assets.cdn.filesafe.space/gbELlwFfRFnskBZHwnoT/media/69135ad29bbd7d1167fe80bd.png"
 
-# What each course type says. "steps" are the reminders, in Enrollware's order; "online" says how the
-# online learning row reads.
+# What each course type says: Enrollware's R25 course confirmation emails (Settings > Course Types > Course
+# Confirmation Email Body, read 12/30 for 516/514 blended, 101 BLS, 415/404 classroom, 716/714 skills, 801 instructor
+# and the $50 virtual 516/514/510), without the instructor, photo ID or Enrollware's Student Portal notes.
+# "sections" are (heading, [items]) lists or ("!", text) warnings, in Enrollware's order. {LINK} is the online
+# learning link from the class card, {SITE} the booking site.
+RCLC_STEPS = [
+    ("Step 1 - Start your online course", [
+        "Click the online learning link above to open the online course.",
+        "On the registration page, enter your first name, last name and email address, then click \"Register\".",
+        "Once registered, you'll see a confirmation page. Click \"Set Password\".",
+        "Go back to your email."]),
+    ("Step 2 - Receive your username", [
+        "Check your inbox for an email from \"no-reply\" with the subject \"Important Information...\".",
+        "Copy the username provided in this email."]),
+    ("Step 3 - Access the American Red Cross Learning Center", [
+        "Go to redcrosslearningcenter.org and click \"LOGIN\"."]),
+    ("Step 4 - Reset your password", [
+        "Enter the copied username and click \"FORGOT PASSWORD\".",
+        "Enter your email address and click \"SEND\".",
+        "Check your inbox for an email with the subject \"Reset your RCLC password\" and click the link to reset it."]),
+    ("Step 5 - Set a new password", ["Create and verify a new password, then click \"SET PASSWORD\"."]),
+    ("Step 6 - Launch your course", ["Your courses will now be displayed. Select the course and click \"LAUNCH\"."]),
+    ("Step 7 - Document completion", [
+        "When you finish the online course, take a screenshot or print the completion screen.",
+        "Or bring a copy of your completion email to the in-person class.",
+        "Look for a \"No-Reply\" email from the American Red Cross confirming completion."]),
+]
+CHILDREN = ("Please note", ["Children: no children are permitted in the training facility during scheduled classes, "
+                            "except for nursing infants."])
+CERTIFICATE = ("Certification", ["Your American Red Cross certificate is processed the same day you complete class "
+                                 "and emailed to you within a few hours."])
+FRIEND = ("P.S. Know someone who needs certification too? Add them to your class for $75 (normally $88 to $108) from "
+          "your booking page.")
+
 TYPES = {
-    "classroom": {
-        "eyebrow": "Booking confirmed",
-        "title": ("You're", "booked!"),
-        "intro": "Thank you for registering for your American Red Cross course. Everything is done in class: there "
-                 "is no online learning to complete first. Once you complete class, your certificate is processed "
-                 "the same day and emailed to you within a few hours.",
-        "online": False,
-        "steps": [
-            "Please arrive on time. Students arriving more than 15 minutes late will not be able to attend and will "
-            "need to register for another class.",
-            "Dress comfortably: the American Red Cross requires skills to be performed from the floor.",
-            "Classes are for registered students only, so please don't bring children or guests.",
-        ],
-    },
     "blended": {
-        "eyebrow": "Booking confirmed",
         "title": ("You're", "booked!"),
-        "intro": "Thank you for registering for your American Red Cross blended learning course. This course has two "
-                 "parts: online learning you complete first, then the hands-on skills session in class. Your "
-                 "certificate is processed the same day you complete class and emailed to you within a few hours.",
+        "intro": "Thank you for registering! Your class has two parts: the online coursework you complete first, and the "
+                 "hands-on skills session in class. Here's how to begin your online coursework.",
         "online": True,
-        "online_steps": [
-            "Use the online learning link above to start your coursework. You'll create a NEW login on the Red "
-            "Cross learning site; it is not the same as the one you used to book this class.",
-            "Begin your online training no less than 48 hours before class and allow 2 to 3 hours to complete it.",
-            "Bring your completion email, or a screenshot showing the last module is complete, to class. If the "
-            "online course isn't complete before class, you won't be able to attend and will need to register for "
-            "another class.",
-            "The hands-on session must be completed within 90 days of the online training.",
-        ],
-        "steps": [
-            "Please arrive on time. Students arriving more than 5 minutes late will not be able to attend and will "
-            "need to register for another class.",
-            "Dress comfortably: the American Red Cross requires skills to be performed from the floor.",
-            "Classes are for registered students only, so please don't bring children or guests.",
-        ],
+        "sections": [("Instructions to begin your online coursework", [])] + RCLC_STEPS + [CHILDREN],
+        "ps": FRIEND,
+    },
+    "classroom": {
+        "title": ("You're", "booked!"),
+        "intro": "Thank you for registering! Everything is done in class.",
+        "online": False,
+        "sections": [
+            ("Important: please review the following before your class", [
+                "All coursework is completed in class: no online pre-work is required.",
+                "Please plan to arrive on time. Timely arrival allows us to process your certification the same day.",
+                "Students arriving more than 15 minutes late will not be permitted to attend and will need to register "
+                "and pay for another session.",
+                "Email: each student must provide a unique email address for course-related information. Students who "
+                "share an email will not receive their certification until it is resolved.",
+                "Please dress comfortably: skills are performed on the floor, as required by the American Red Cross."]),
+            CERTIFICATE, CHILDREN],
+        "ps": FRIEND,
     },
     "skills": {
-        "eyebrow": "Booking confirmed",
         "title": ("Your skills session is", "booked!"),
-        "intro": "Thank you for registering for your American Red Cross skills session. A skills session is the "
-                 "hands-on part of a blended course: the online learning must be completed before you come to "
-                 "class. Your certificate is processed the same day you complete class and emailed to you within a "
-                 "few hours.",
+        "intro": "Thank you for registering for your in-person skills session.",
         "online": True,
-        "online_steps": [
-            "If you added the online coursework to your booking, we'll send the link in a separate email that "
-            "matches this session. Register at that link with the same email you booked with.",
-            "Already completed your online learning elsewhere? Bring your completion certificate to class.",
-            "Don't have the online coursework yet? You can buy it from your booking page or by calling us.",
-            "Bring your completion email, or a screenshot showing the last module is complete, to class. If the "
-            "online course isn't complete before class, you won't be able to attend and will need to register for "
-            "another class.",
-            "The skills session must be completed within 90 days of the online training.",
-        ],
-        "steps": [
-            "Please arrive on time. Students arriving more than 5 minutes late will not be able to attend and will "
-            "need to register for another class.",
-            "Dress comfortably: the American Red Cross requires skills to be performed from the floor.",
-            "Classes are for registered students only, so please don't bring children or guests.",
-        ],
+        "sections": [
+            ("Important: please review the following before your class", [
+                "This is the IN-PERSON SKILLS SESSION only. You must have already purchased and completed (or be "
+                "actively working on) the required online coursework.",
+                "If you have not purchased the online coursework yet, add it from your booking page or call us at "
+                "434-386-7910.",
+                "The hands-on skills session must be completed within 90 days of completing the required online training.",
+                "Email: each student must provide a unique email address for course-related information. Students who "
+                "share an email will not receive their certification until it is resolved."]),
+            ("Online coursework", [
+                "You must bring proof of online course completion (completion email or screenshot) to your instructor. "
+                "Without it, you will not be permitted to attend.",
+                "Begin your online training at least 48 hours before your scheduled class. Allow 2 to 3 hours to complete it."]),
+            ("!", "If you do not complete the online course before your in-person class, you will not be allowed to "
+                  "attend and will be required to register and pay for another class."),
+            ("In-person class", [
+                "Please plan to arrive on time. Timely arrival allows us to process your certification the same day.",
+                "Students arriving more than 5 minutes late will not be permitted to attend and will need to register for "
+                "another session.",
+                "Please dress comfortably: skills are performed on the floor, as required by the American Red Cross."]),
+            CERTIFICATE, CHILDREN],
     },
     "virtual": {
-        "eyebrow": "Booking confirmed",
         "title": ("Your virtual class is", "booked!"),
-        "intro": "Thank you for registering for your virtual American Red Cross blended learning course. You'll "
-                 "complete the online learning first, then join the live skills session with an instructor on "
-                 "Zoom. Class times are shown in the class's own time zone.",
+        "intro": "Thank you for registering! Virtual blended learning gives you the best of both worlds: complete a 2.5 to "
+                 "3 hour online training at your own pace, then join a live instructor on Zoom for the same hands-on "
+                 "skills session as our in-person classes.",
         "online": True,
         "zoom": True,
-        "online_steps": [
-            "Use the online learning link above to start your coursework. You'll create a NEW login on the Red "
-            "Cross learning site; it is not the same as the one you used to book this class.",
-            "Begin your online training no less than 48 hours before class. If it isn't complete before class, you "
-            "won't be able to attend and will need to register for another class.",
-            "This class, including its online training, is separate from any other class you're registered for.",
-        ],
-        "steps": [
-            "Log in to the Zoom meeting room 15 minutes before class starts, using the Zoom link above.",
-            "Have your virtual training equipment kit ready: you'll practice hands-on skills during class, and "
-            "they are required to receive your certification.",
-            "Join from a quiet place with a camera, with room to practice on the floor.",
-        ],
+        "sections": [
+            ("!", "Please note: all virtual classes are presented in Eastern Time (ET)."),
+            ("Before your class", [
+                "This is a BLENDED LEARNING course. It includes both online coursework AND a virtual skills session.",
+                "This class and its online training are completely separate from any other class you are registered for.",
+                "It has two required parts: online training AND a live Zoom skills session. Both must be completed.",
+                "The hands-on skills session must be completed within 90 days of completing the online training."]),
+            ("Online training", [
+                "Complete your online training using the online learning link above.",
+                "You will need to create a NEW login on the Red Cross learning site: it is not the same login you used to "
+                "register for this class.",
+                "Allow 2.5 to 3 hours to complete it. Start at least 48 hours before your scheduled Zoom session.",
+                "You must show proof of completion (your completion email or a screenshot showing the last module "
+                "completed) to your instructor at the start of your Zoom session. Without it, you will not be permitted "
+                "to participate."]),
+            ("!", "If you do not complete the online training before your Zoom session, you will not be allowed to attend "
+                  "and will be required to register and pay for another class."),
+            ("Troubleshooting your online course", [
+                "For tech support during business hours: 434-386-7910.",
+                "For Red Cross tech support outside business hours: 800-733-2767."]),
+            ("Equipment", [
+                "Required equipment: adult CPR manikin, infant CPR manikin, AED trainer and first aid supplies (gloves, "
+                "gauze pad, roller bandage).",
+                "Equipment is the responsibility of the student. Kits must be ordered at least 7 days before class to "
+                "allow time for shipping.",
+                "Students without the required equipment at the time of class will not be permitted to attend."]),
+            ("!", "If you do not have the required equipment for your Zoom session, you will not be allowed to attend and "
+                  "will be required to register and pay for another class."),
+            ("Your Zoom session", [
+                "Log in to Zoom at least 15 minutes before class starts to get set up and test your connection, using "
+                "the Zoom link above."]),
+            ("!", "If you are more than 5 minutes late to the Zoom session, you will not be allowed to attend and will be "
+                  "required to register and pay for another class."),
+            CERTIFICATE],
     },
     "instructor_training": {
-        "eyebrow": "Booking confirmed",
-        "title": ("Your instructor training is", "booked!"),
-        "intro": "Thank you for registering for the American Red Cross Instructor Training course.",
+        "title": ("Your Instructor Course is", "booked!"),
+        "note": "You will receive a separate email from American Red Cross/Salesforce. You may disregard that email: it is "
+                "not related to your training with Nation's Best CPR.",
+        "intro": "Thank you for registering for the American Red Cross First Aid/CPR/AED Instructor Course r.25! We are "
+                 "excited to be part of your journey to becoming a certified CPR instructor.",
         "online": False,
-        "steps": [
-            "We'll email you the voucher for the pre-class online work. If you haven't received it, please call us "
-            "right away at 434-386-7910.",
-            "Begin your online training no less than 48 hours before class and bring your certificate of completion "
-            "to class. If it isn't complete, you won't be able to attend and will need to pay the full class fee to "
-            "register for another class.",
-            "Please review the instructions for new First Aid/CPR/AED instructor candidates before class.",
-            "Please arrive on time. Students more than 15 minutes late will not be able to attend.",
-        ],
+        "sections": [
+            ("Next steps", [
+                "Review the first-time instructor candidate requirements and make sure you have completed all the "
+                "preparation steps before class: a valid base-level certificate, the assigned online learning completed "
+                "before class, and the current course materials (Instructor Manual).",
+                "Please email a copy of your current base-level certification to info@nationsbestcpr.com. This is an "
+                "American Red Cross requirement and is needed to attend class.",
+                "A separate email with instructions and links for your online coursework will be sent to you shortly. "
+                "Please use it as your guide for course preparation."]),
+            ("!", "If you do not have a valid base-level certification or have not completed the online coursework before "
+                  "class, you will not be permitted to attend and will need to register and pay for another session."),
+            ("About your instructor certification", []),
+            ("¶", "Becoming a certified CPR instructor will not only let you earn an excellent income on a flexible "
+                  "schedule: it changes the world around you in ways you may never fully realize. From the hundreds of "
+                  "students you'll teach each year, some will go on to help save lives, and in turn will help hundreds "
+                  "more. The impact of CPR is truly immeasurable!"),
+            ("Please note", ["Children are not permitted in the training facility during scheduled classes."])],
     },
 }
 
@@ -195,10 +245,12 @@ def build(kind: str, terms_title: str, terms_md: str, site: str) -> str:
         f'alt="Nation\'s Best CPR" style="display:block;width:160px;height:auto;border:0;margin:0 auto;"></td></tr>',
         f'<tr><td style="height:4px;line-height:4px;font-size:0;background-color:{RED};">&nbsp;</td></tr>',
         f'<tr><td style="padding:30px 36px 18px 36px;"><p style="{F}font-size:12px;font-weight:bold;letter-spacing:2px;'
-        f'text-transform:uppercase;color:{RED};margin:0 0 10px 0;">|&nbsp; {t["eyebrow"]} &nbsp;|</p><h1 '
+        f'text-transform:uppercase;color:{RED};margin:0 0 10px 0;">|&nbsp; Booking confirmed &nbsp;|</p><h1 '
         f'style="{F}font-size:28px;line-height:1.2;color:{NAVY};margin:0;font-weight:bold;">{a} '
         f'<span style="color:{RED};">{b}</span></h1></td></tr>',
-        f'<tr><td style="padding:0 36px 8px 36px;">{_p("Hi {{contact.first_name}},")}{_p(html.escape(t["intro"]))}'
+        f'<tr><td style="padding:0 36px 8px 36px;">'
+        + (_p(html.escape(t["note"]), 14, "#c2410c", "font-style:italic;") if t.get("note") else "")
+        + f'{_p("Hi {{contact.first_name}},")}{_p(html.escape(t["intro"]))}'
         f'</td></tr>',
         f'<tr><td style="padding:0 36px 22px 36px;"><table role="presentation" width="100%" cellpadding="0" '
         f'cellspacing="0" style="background-color:#f4f6fb;border-left:4px solid {NAVY};border-radius:10px;"><tr><td '
@@ -206,9 +258,18 @@ def build(kind: str, terms_title: str, terms_md: str, site: str) -> str:
         f'text-transform:uppercase;color:{RED};margin:0 0 6px 0;">Your class</p><table role="presentation" '
         f'width="100%" cellpadding="0" cellspacing="0">{"".join(rows)}</table></td></tr></table></td></tr>',
     ]
-    if t.get("online_steps"):
-        parts.append(_checks("Your online learning", t["online_steps"]))
-    parts.append(_checks("Before class", t["steps"]))
+    for head, body in t["sections"]:
+        if head == "!":
+            parts.append(f'<tr><td style="padding:0 36px 16px 36px;"><table width="100%" cellpadding="0" cellspacing="0" '
+                         f'style="background-color:#fbf3f2;border-left:4px solid {RED};border-radius:8px;"><tr><td style='
+                         f'"padding:12px 16px;{F}font-size:15px;line-height:1.55;color:{INK};">&#9888; {html.escape(body)}'
+                         f'</td></tr></table></td></tr>')
+        elif head == "¶":
+            parts.append(f'<tr><td style="padding:0 36px 16px 36px;">{_p(html.escape(body), 15)}</td></tr>')
+        else:
+            parts.append(_checks(html.escape(head), body))
+    if t.get("ps"):
+        parts.append(f'<tr><td style="padding:0 36px 14px 36px;">{_p(html.escape(t["ps"]), 15)}</td></tr>')
     parts.append(f'<tr><td style="padding:6px 36px 26px 36px;"><table role="presentation" cellpadding="0" '
                  f'cellspacing="0" style="margin:0 auto;"><tr>{"".join(buttons)}</tr></table></td></tr>')
     parts.append(f'<tr><td style="padding:0 36px 22px 36px;"><table role="presentation" width="100%" cellpadding="0" '

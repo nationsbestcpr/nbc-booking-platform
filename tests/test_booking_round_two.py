@@ -78,7 +78,7 @@ def test_booking_for_others_links_everyone_in_ghl_and_invites_them(fake, on_sale
     staff1, staff2 = unique_email("staff"), unique_email("staff")
     signed_in_as(client, buyer)
     page = text_of(client.get(f"/book/{on_sale['public_id']}?seats=2&as=business"))
-    assert "Each person needs their own email and mobile phone." in page and "Your business" in page
+    assert "Each person needs their own email." in page and "Your business" in page
     assert "they'll receive their own confirmation email with the class details" in page
     res = booking_form(client, on_sale, seats=2, attends="no", others=[("Sam", staff1), ("Lee", staff2)])
     assert res.status_code == 303
@@ -346,11 +346,12 @@ def test_bring_a_friend_after_paying(fake, on_sale, client, q, app, setting):
     assert "Bring a friend?" in done and "Add a friend" in done and "up to 2 friends" in done
     path = f"/book/{on_sale['public_id']}/friend?order={order['public_id']}"
     form = text_of(client.get(path))
-    assert "Bring up to 2 friends" in form and "How many friends?" in form and "date of birth" not in form
+    assert "Bring up to 2 friends" in form and "How many friends?" in form and "Date of birth</label>" not in form
     res = client.post(f"/book/{on_sale['public_id']}/friend", data={
         "csrf_token": csrf_from(client, path), "order": str(order["public_id"]), "friends": "1",
-        "product_id": on_sale_product(client, on_sale), "a0_first": "Pal", "a0_last": "Friend", "a0_email": pal})
-    assert res.status_code == 400 and "mobile phone" in text_of(res)
+        "product_id": on_sale_product(client, on_sale), "a0_first": "Pal", "a0_last": "Friend", "a0_email": pal,
+        "a0_phone": "123"})
+    assert res.status_code == 400 and "mobile phone" in text_of(res)      # optional (12/30), but a bad one is refused
     res = client.post(f"/book/{on_sale['public_id']}/friend", data={
         "csrf_token": csrf_from(client, path), "order": str(order["public_id"]), "friends": "1",
         "product_id": on_sale_product(client, on_sale), "a0_first": "Pal", "a0_last": "Friend", "a0_email": pal,

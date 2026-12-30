@@ -324,3 +324,36 @@ def credit_from_seat(registration_public_id: str, *, expires_on: date | None, re
     if expires_on:
         extend(code, expires_on)
     return detail(code)
+
+
+# --- BC- business seats: the companies to generate a code for ------------------------------------------------------
+
+def companies(q: str = "") -> list[dict]:
+    """Companies the Ops Hub can generate a business seats code for (12/30): every company that has booked as a
+    business (its latest contact) and every company that already has a code, newest first. `q` matches the company,
+    contact name or email."""
+    like = f"%{(q or '').strip()}%"
+    return db.fetch_all("""
+        WITH booked AS (
+            SELECT DISTINCT ON (lower(o.business_name)) o.business_name AS name, o.buyer_first_name AS first_name,
+                   o.buyer_last_name AS last_name, o.buyer_email AS email, o.created_at AS last_at
+              FROM orders o
+             WHERE o.booking_type = 'business' AND o.business_name IS NOT NULL
+               AND o.status IN ('paid', 'partially_refunded', 'awaiting_payment')
+             ORDER BY lower(o.business_name), o.created_at DESC),
+        coded AS (
+            SELECT DISTINCT ON (lower(c.company_name)) c.company_name AS name, split_part(u.display_name, ' ', 1) AS first_name,
+                   nullif(substr(u.display_name, length(split_part(u.display_name, ' ', 1)) + 2), '') AS last_name,
+                   u.email::text AS email, c.created_at AS last_at
+              FROM corporate_codes c JOIN user_accounts u ON u.id = c.poc_user_id
+             ORDER BY lower(c.company_name), c.created_at DESC),
+        allc AS (SELECT * FROM booked UNION ALL SELECT * FROM coded)
+        SELECT DISTINCT ON (lower(a.name)) a.name, a.first_name, a.last_name, a.email, a.last_at,
+               (SELECT count(*) FROM corporate_codes c WHERE lower(c.company_name) = lower(a.name)) AS codes,
+               (SELECT count(*) FROM registrations r JOIN orders o ON o.id = r.order_id
+                 WHERE o.booking_type = 'business' AND lower(o.business_name) = lower(a.name)
+                   AND r.status IN ('confirmed', 'attended')) AS seats_booked
+          FROM allc a
+         WHERE :empty OR a.name ILIKE :q OR a.email ILIKE :q OR (a.first_name || ' ' || coalesce(a.last_name, '')) ILIKE :q
+         ORDER BY lower(a.name), a.last_at DESC
+         LIMIT 100""", q=like, empty=not (q or "").strip())

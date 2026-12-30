@@ -172,6 +172,16 @@ def sign_out() -> None:
 
 # --- Creating an account ----------------------------------------------------------
 
+def _made_for_them(email: str) -> bool:
+    """An account the engine made for someone booked by another person, never signed in to with a way of its own."""
+    from . import account_setup
+    uid = db.fetch_value("SELECT id FROM user_accounts WHERE email = lower(:e)", e=email)
+    if not uid:
+        return False
+    with db.transaction() as conn:
+        return not account_setup.can_sign_in(conn, uid)
+
+
 class SignUpError(ValueError):
     """A problem with the sign-up form, worded for the person filling it in."""
 
@@ -215,6 +225,14 @@ def create_account(*, first_name: str, last_name: str, email: str, password: str
                 account_setup.queue_message(conn, "welcome", uid, key=str(uid))
     except IntegrityError as exc:
         if "user_accounts_email_key" in str(exc.orig) or "user_identities_provider_subject_key" in str(exc.orig):
+            if _made_for_them(email):
+                # 12/30: the account was made when someone booked a class for this email, and it has no password of
+                # its own yet. Send a "choose your password" link to that inbox (that proves it's theirs) instead of
+                # a dead end.
+                from . import desk_actions
+                desk_actions.password_reset(email, by_staff=False)
+                raise SignUpError("email", "Your account was already made when your class was booked. We've emailed "
+                                           "you a link to choose your password: check your inbox.") from None
             raise SignUpError("email", "There's already an account with this email. Sign in instead.") from None
         raise
     _start_session(uid)

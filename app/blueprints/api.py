@@ -765,6 +765,17 @@ def promo_create():
     return ok(made, 201)
 
 
+@bp.get("/promo-codes/companies")
+@needs("promo_code.manage")
+def promo_companies():
+    """Companies to generate a BC- business seats code for: `q` matches the company, contact name or email."""
+    from .. import promo_codes
+    rows = promo_codes.companies(request.args.get("q", ""))
+    return ok([{"company": r["name"], "contact_first_name": r["first_name"], "contact_last_name": r["last_name"] or "",
+                "contact_email": r["email"], "last_activity": r["last_at"].isoformat(), "codes": r["codes"],
+                "seats_booked": r["seats_booked"]} for r in rows])
+
+
 @bp.get("/promo-codes/student-credit/seats")
 @needs("promo_code.manage")
 def promo_credit_seats():

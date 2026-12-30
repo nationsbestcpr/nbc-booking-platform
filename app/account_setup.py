@@ -159,6 +159,7 @@ def init_app(app: Flask) -> None:
             from . import auth
             user = auth.current_user()
             out["window_needs_birth_date"] = bool(user and needs_birth_date(user.email))
+            out["window_needs_phone"] = bool(user and needs_phone(user.email))
         return out
 
 
@@ -188,3 +189,26 @@ def save_birth_date(email: str, raw: str) -> None:
                               FROM sessions s WHERE s.id = r.session_id AND lower(r.attendee_email) = lower(:e)
                                AND r.attendee_birth_date IS NULL AND r.status IN ('confirmed', 'awaiting_payment')
                                AND s.starts_at > now()"""), {"d": d, "e": email})
+
+
+def needs_phone(email: str) -> bool:
+    """12/30: someone booked by another person may have no mobile on their seat yet; they give it at first sign-in."""
+    return bool(db.fetch_value("""SELECT 1 FROM registrations r JOIN sessions s ON s.id = r.session_id
+                                   WHERE lower(r.attendee_email) = lower(:e) AND r.attendee_phone_e164 IS NULL
+                                     AND r.status IN ('confirmed', 'awaiting_payment') AND s.starts_at > now()
+                                   LIMIT 1""", e=email))
+
+
+def save_phone(email: str, raw: str) -> None:
+    """Their mobile onto their upcoming seats that have none (12/30); GHL hears of it with the next seat update."""
+    from .integrations import checkout
+    phone = checkout.normalise_phone(raw or "")
+    if not phone:
+        raise PasswordError("phone", "Enter your mobile phone number.")
+    with db.transaction() as conn:
+        conn.execute(text("""UPDATE registrations r SET attendee_phone_e164 = :p
+                              FROM sessions s WHERE s.id = r.session_id AND lower(r.attendee_email) = lower(:e)
+                               AND r.attendee_phone_e164 IS NULL AND r.status IN ('confirmed', 'awaiting_payment')
+                               AND s.starts_at > now()"""), {"p": phone, "e": email})
+        conn.execute(text("UPDATE people SET phone_e164 = COALESCE(phone_e164, :p) WHERE lower(email) = lower(:e)"),
+                     {"p": phone, "e": email})

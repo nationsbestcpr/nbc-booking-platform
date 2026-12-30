@@ -204,7 +204,7 @@
         <section class="step" data-step="3" aria-labelledby="step3-title">
           <h2 id="step3-title">Who's attending</h2>
           <div class="notice email-rule" role="note">
-            <p><strong>Each person needs their own email and mobile phone.</strong> The Red Cross sends each certificate to that person's own email.</p>
+            <p><strong>Each person needs their own email.</strong> The Red Cross sends each certificate to that person's own email. For anyone you book for, only their name and email are needed now: they add their mobile phone{{ ' and date of birth' if ask_birth_date }} when they first sign in.</p>
           </div>
           <p class="alert" role="alert" id="email-clash" hidden></p>
           {% for i in range(seats) %}
@@ -223,16 +223,16 @@
               </div>
               <div class="row-2">
                 <div class="field"><label for="a{{ i }}e">Their own email</label><input type="email" id="a{{ i }}e" name="a{{ i }}_email" value="{{ form.get('a%d_email' % i, '') }}" data-required-when-shown></div>
-                <div class="field"><label for="a{{ i }}p">Their mobile phone</label><input type="tel" inputmode="tel" id="a{{ i }}p" name="a{{ i }}_phone" value="{{ form.get('a%d_phone' % i, '') }}" data-required-when-shown></div>
+                <div class="field"><label for="a{{ i }}p">Their mobile phone <span class="muted">(optional)</span></label><input type="tel" inputmode="tel" id="a{{ i }}p" name="a{{ i }}_phone" value="{{ form.get('a%d_phone' % i, '') }}"></div>
               </div>
               <p class="hint small invite-note">Upon registration, they'll receive their own confirmation email with the class details.</p>
             </div>
             {% if ask_birth_date %}
-            <div class="field dob-field"><label for="a{{ i }}d">Date of birth</label><input type="date" id="a{{ i }}d" name="a{{ i }}_dob" value="{{ form.get('a%d_dob' % i, '') }}" autocomplete="{{ 'bday' if i == 0 else 'off' }}" required></div>
+            <div class="field dob-field"><label for="a{{ i }}d">{% if i == 0 %}<span data-dob-mine>Date of birth</span><span data-dob-theirs hidden>Their date of birth <span class="muted">(optional)</span></span>{% else %}Their date of birth <span class="muted">(optional)</span>{% endif %}</label><input type="date" id="a{{ i }}d" name="a{{ i }}_dob" value="{{ form.get('a%d_dob' % i, '') }}" autocomplete="{{ 'bday' if i == 0 else 'off' }}" {{ 'required data-dob-me' if i == 0 }}></div>
             {% endif %}
             {% if i > 0 and questions.attendee %}
             <div class="questions seat-questions">
-              <p class="small"><strong>Their registration questions</strong></p>
+              <p class="small"><strong>Their registration questions</strong> <span class="muted">(optional: they can answer later)</span></p>
               {% for q in questions.attendee %}{{ bf.question(q, 'a%d' % i, form) }}{% endfor %}
             </div>
             {% endif %}
@@ -316,6 +316,33 @@
           var kitItems = {};
           try { kitItems = JSON.parse(document.getElementById('kit-items').textContent || '{}'); } catch (e) {}
           form.classList.add('stepped'); document.querySelector('[data-stepper]').classList.add('on');
+
+          // ---- keep what was typed when the page reloads for a new seat count or Individual/Business (12/30 bug) ----
+          var draftKey = 'nbc-book-' + form.action;
+          var SKIP = {csrf_token: 1, seats: 1, booking_type: 1};
+          function saveDraft() {
+            var d = {};
+            Array.prototype.forEach.call(form.elements, function (el) {
+              if (!el.name || SKIP[el.name] || el.type === 'file' || el.type === 'submit' || el.type === 'button') return;
+              if (el.type === 'checkbox' || el.type === 'radio') { if (el.checked) d[el.name + '=' + el.value] = 1; }
+              else if (el.value) d[el.name] = el.value;
+            });
+            try { sessionStorage.setItem(draftKey, JSON.stringify({at: Date.now(), d: d})); } catch (e) {}
+          }
+          (function restoreDraft() {
+            var saved = null;
+            try { saved = JSON.parse(sessionStorage.getItem(draftKey) || 'null'); sessionStorage.removeItem(draftKey); } catch (e) {}
+            if (!saved || Date.now() - saved.at > 30 * 60 * 1000) return;
+            var d = saved.d;
+            Array.prototype.forEach.call(form.elements, function (el) {
+              if (!el.name || SKIP[el.name] || el.readOnly) return;
+              if (el.type === 'checkbox' || el.type === 'radio') {
+                if (el.name === 'product_id') { if (d[el.name + '=' + el.value]) el.checked = true; return; }
+                el.checked = !!d[el.name + '=' + el.value];
+              } else if (d[el.name] !== undefined) el.value = d[el.name];
+            });
+          })();
+          document.querySelectorAll('.booking-type a.tile').forEach(function (a) { a.addEventListener('click', saveDraft); });
           function money(c) { return '$' + (c / 100).toFixed(2).replace(/\.00$/, ''); }
           function shown(el) { return !el.disabled && el.offsetParent !== null; }
 
@@ -392,9 +419,10 @@
             go(steps.length, false);
           });
 
-          // ---- business seats: reload with the new number (step 1, nothing typed yet) ----
+          // ---- business seats: reload with the new number; what was typed comes back (saveDraft above) ----
           var seatsPick = form.querySelector('[data-seats-pick]');
           if (seatsPick) seatsPick.addEventListener('change', function () {
+            saveDraft();
             var p = form.querySelector('input[name="product_id"]:checked');
             location.href = seatsPick.dataset.base + '?as=business&seats=' + seatsPick.value + (p ? '&product=' + p.value : '');
           });
@@ -420,6 +448,11 @@
             var me = form.querySelector('input[name="buyer_attends"]:checked');
             var first = form.querySelector('.first-seat .someone-fields');
             if (first) first.hidden = !me || me.value === 'yes';
+            // Seat 1's date of birth is required only when it's the booker's own seat (12/30).
+            var mine = !me || me.value === 'yes', dob = form.querySelector('[data-dob-me]');
+            if (dob) dob.required = mine;
+            form.querySelectorAll('[data-dob-mine]').forEach(function (el) { el.hidden = !mine; });
+            form.querySelectorAll('[data-dob-theirs]').forEach(function (el) { el.hidden = mine; });
           }
 
           // ---- names of the people, for the extras and review steps ----

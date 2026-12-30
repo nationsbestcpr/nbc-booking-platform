@@ -129,9 +129,11 @@ def addons_for(session: Mapping) -> dict[str, list[dict]]:
     return {"seat": [a for a in rows if a["per"] == "seat"], "booking": [a for a in rows if a["per"] == "booking"]}
 
 
-def read_answers(form: Mapping[str, str], questions: list[dict], suffix: str, who: str) -> tuple[dict[int, str], str | None]:
+def read_answers(form: Mapping[str, str], questions: list[dict], suffix: str, who: str, *,
+                 optional: bool = False) -> tuple[dict[int, str], str | None]:
     """Answers named q<id>_<suffix> in the form. Returns ({question id: answer}, error or None).
-    `who` names the person in the error ("Seat 2", "Your friend", "This booking")."""
+    `who` names the person in the error ("Seat 2", "Your friend", "This booking"). optional: someone else's seat
+    (12/30), where a required question may be left for them."""
     answers: dict[int, str] = {}
     for q in questions:
         raw = (form.get(f"q{q['id']}_{suffix}") or "").strip()
@@ -140,7 +142,7 @@ def read_answers(form: Mapping[str, str], questions: list[dict], suffix: str, wh
         if q["kind"] == "choice" and raw and raw not in (q["choices"] or []):
             raw = ""
         if not raw:
-            if q["is_required"]:
+            if q["is_required"] and not optional:
                 return answers, f"{who}: answer “{q['label']}”."
             continue
         if q.get("follow_up") == "contact" and raw == "Yes":

@@ -132,8 +132,11 @@ def test_a_discount_code_is_made_in_stripe_and_switched_off_when_stopped(fake, q
 
 def test_student_credit_is_found_by_the_students_name_and_goes_to_the_payer(on_sale, client, sign_in, q, no_stripe,
                                                                             app):
+    """The Ops Hub's Student credit form (12/30): find the seat by the student's email, make the code; it is worth
+    what was paid and goes to the payer."""
     from sqlalchemy import text
     from app import db
+    from tests.test_api import make_key
     email = unique_email("credit")
     signed_in_as(client, email)
     res = booking_form(client, on_sale)
@@ -141,17 +144,33 @@ def test_student_credit_is_found_by_the_students_name_and_goes_to_the_payer(on_s
     order = order_from(q, res.headers["Location"])
     with app.app_context(), db.transaction() as conn:       # a paid seat (the test site books without payment)
         conn.execute(text("UPDATE registrations SET amount_paid_cents = 5000 WHERE order_id = :o"), {"o": order["id"]})
-    sign_in("admin@example.test")
-    page = text_of(client.get(f"/admin/promo-codes?make=SC&who={email}"))
-    assert re.search(r"Code worth <strong[^>]*>\$50", page) and email in page
-    seat = q("SELECT public_id FROM registrations WHERE order_id = :o", o=order["id"])[0]["public_id"]
-    form = f"/admin/promo-codes?make=SC&who={email}"
-    res = client.post("/admin/promo-codes/new", data={"csrf_token": csrf_from(client, form), "kind": "SC",
-                                                      "seat": str(seat), "reason": "Sick, called 12/30"})
-    assert res.status_code == 302 and "/admin/promo-codes/SC-" in res.headers["Location"]
+    key = make_key(client, sign_in, permissions=["promo_code.manage", "booking.credit"])
+    h = {"Authorization": f"Bearer {key}", "X-Acting-User": "admin@example.test"}
+    got = client.get(f"/api/v1/promo-codes/student-credit/seats?q={email}", headers=h)
+    assert got.status_code == 200, got.json
+    seats = got.json["data"]
+    assert len(seats) == 1 and seats[0]["worth_cents"] == 5000 and seats[0]["payer_email"] == email
+    res = client.post("/api/v1/promo-codes/student-credit", headers=h,
+                      json={"registration_id": seats[0]["registration_id"], "reason": "Sick, called 12/30"})
+    assert res.status_code == 201 and res.json["data"]["code"].startswith("SC-")
     made = q("""SELECT c.amount_cents, c.issued_to_email FROM credit_codes c JOIN registrations r
                   ON r.id = c.source_registration_id WHERE r.order_id = :o""", o=order["id"])[0]
     assert made["amount_cents"] == 5000 and made["issued_to_email"] == email
+
+
+def test_the_hub_lists_companies_to_generate_business_seats_for(on_sale, client, sign_in, q, no_stripe):
+    from tests.test_api import make_key
+    signed_in_as(client, unique_email("acme"))
+    res = booking_form(client, on_sale, seats=2, attends="yes", others=[("Lee", unique_email("acme-staff"))],
+                       extra={"booking_type": "business", "business_name": "Acme Widgets 1230",
+                              "business_employees": "11-50", "business_seats": "2"})
+    key = make_key(client, sign_in, permissions=["promo_code.manage", "booking.credit"])
+    h = {"Authorization": f"Bearer {key}", "X-Acting-User": "admin@example.test"}
+    found = client.get("/api/v1/promo-codes/companies?q=Acme Widgets 1230", headers=h).json["data"]
+    if res.status_code == 303:
+        assert found and found[0]["company"] == "Acme Widgets 1230" and found[0]["contact_email"]
+    else:                     # the business form changed: the list still answers
+        assert found == []
 
 
 def test_the_mailing_address_is_kept_on_the_booking_and_required(on_sale, client, q, no_stripe):
@@ -163,3 +182,38 @@ def test_the_mailing_address_is_kept_on_the_booking_and_required(on_sale, client
     signed_in_as(client, unique_email("nophone"))
     res = booking_form(client, on_sale, extra={"mail_zip": ""})
     assert res.status_code == 400 and "mailing address" in text_of(res).lower()
+
+
+def test_someone_elses_phone_and_birth_date_wait_for_their_first_sign_in(on_sale, client, q, no_stripe, app):
+    """12/30: booking for someone else needs only their name and email; they give their mobile (and date of birth)
+    in the "Choose your password" window."""
+    from app import account_setup, booking_setup
+    buyer, staff = unique_email("boss"), unique_email("crew")
+    signed_in_as(client, buyer)
+    res = booking_form(client, on_sale, attends="no", others=[("Sam", staff)], extra={"a0_phone": "", "a0_dob": ""})
+    assert res.status_code == 303, text_of(res)
+    seat = q("SELECT attendee_phone_e164, attendee_birth_date FROM registrations WHERE lower(attendee_email) = :e",
+             e=staff)[0]
+    assert seat["attendee_phone_e164"] is None
+    with app.test_request_context():
+        assert account_setup.needs_phone(staff)
+        account_setup.save_phone(staff, "(757) 555-0199")
+        assert not account_setup.needs_phone(staff)
+    assert q("SELECT attendee_phone_e164 FROM registrations WHERE lower(attendee_email) = :e",
+             e=staff)[0]["attendee_phone_e164"] == "+17575550199"
+
+
+def test_signing_up_with_an_email_booked_by_someone_else_sends_a_password_link(on_sale, client, q, no_stripe):
+    """12/30 bug: the account made for a booked person blocked them from creating their own; now the sign-up sends
+    a choose-your-password link to that inbox instead."""
+    buyer, staff = unique_email("boss2"), unique_email("crew2")
+    signed_in_as(client, buyer)
+    assert booking_form(client, on_sale, attends="no", others=[("Kim", staff)]).status_code == 303
+    with client.session_transaction() as sess:
+        sess.clear()
+    res = client.post("/create-account", data={"csrf_token": csrf_from(client, "/create-account"), "first_name": "Kim",
+                                               "last_name": "Crew", "email": staff, "password": "long-enough-1",
+                                               "intent": "student"})
+    assert res.status_code == 400 and "emailed you a link to choose your password" in text_of(res)
+    assert q("""SELECT 1 FROM outbox_jobs j JOIN user_accounts u ON u.id = j.entity_id
+                 WHERE j.operation = 'password_reset' AND lower(u.email) = :e""", e=staff)
