@@ -302,7 +302,19 @@ def push(site: str) -> None:
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from app import create_app
     from app.integrations import ghl
+    import requests
+
+    def _call(method: str, path: str, *, params=None, json_body=None) -> dict:
+        """Like ghl._call, but prints GHL's own message when it refuses (a 422 says what's wrong)."""
+        res = requests.request(method, f"{ghl.API}{path}", params=params, json=json_body, timeout=60,
+                               headers={"Authorization": f"Bearer {ghl.token()}", "Version": ghl.API_VERSION,
+                                        "Accept": "application/json"})
+        if res.status_code >= 400:
+            sys.exit(f"GHL {method} {path}: {res.status_code} {res.text[:3000]}")
+        return res.json() if res.content else {}
+
     with create_app().app_context():
+        ghl._call = _call            # this script only
         loc = ghl.location_id()
         flows = ghl._call("GET", "/workflows/", params={"locationId": loc}).get("workflows") or []
         by_name = {f.get("name"): f for f in flows}
