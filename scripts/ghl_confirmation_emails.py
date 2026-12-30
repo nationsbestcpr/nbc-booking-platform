@@ -306,7 +306,8 @@ def push(site: str) -> None:
 
     def _call(method: str, path: str, *, params=None, json_body=None) -> dict:
         """Like ghl._call, but prints GHL's own message when it refuses (a 422 says what's wrong)."""
-        params = {"locationId": ghl.location_id(), **(params or {})}     # the workflows API wants it on every call
+        if path.startswith("/workflows"):            # the workflows API wants locationId on every call
+            params = {"locationId": ghl.location_id(), **(params or {})}
         res = requests.request(method, f"{ghl.API}{path}", params=params, json=json_body, timeout=60,
                                headers={"Authorization": f"Bearer {ghl.token()}", "Version": ghl.API_VERSION,
                                         "Accept": "application/json"})
