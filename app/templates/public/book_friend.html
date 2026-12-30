@@ -85,7 +85,7 @@
         </fieldset>
         {% endfor %}
         <p class="hint small">Upon registration, your friend will receive their own confirmation email with the class details.</p>
-        <p class="small muted">Nothing is held yet. When you press Continue, the seats are held for 15 minutes while you pay on Stripe's secure page.</p>
+        {% if not testing %}<p class="small muted">Nothing is held yet. When you press Continue, the seats are held for 15 minutes while you pay on Stripe's secure page.</p>{% endif %}
         <button class="pill red" type="submit" style="align-self:flex-start">{{ 'Book (test, no payment)' if testing else 'Continue to payment' }} <span class="arrow" aria-hidden="true">→</span></button>
       </form>
       <script>
