@@ -284,3 +284,58 @@ def lay_over(records: list[dict], m: dict) -> int:
                 r["fields"][actual] = value
         n += 1
     return n
+
+
+def class_today(user_id: int, instructor_email: str) -> dict:
+    """12/31: move one of a testing instructor's classes to today, under way now, so the class-day screens can be tried
+    (attendance, verify roster, class over, finish). Their next class they lead with students is moved to the top of
+    the current hour today in its own time zone, keeping its length, room and students; the assignment stays confirmed.
+    It's kept as a pretend Airtable edit, so syncs keep it there and "Undo" on this page puts the real time back. No
+    emails: nothing about the class changes for its students except the clock."""
+    _guard()
+    picks = db.fetch_all("""
+        SELECT s.id, s.public_id, s.starts_at, s.ends_at, s.time_zone, si.name AS site, x.id AS assignment_id,
+               (SELECT count(*) FROM registrations r WHERE r.session_id = s.id AND r.status = 'confirmed') AS students
+          FROM assignments x JOIN instructors i ON i.id = x.instructor_id JOIN user_accounts a ON a.id = i.user_account_id
+          JOIN sessions s ON s.id = x.session_id JOIN sites si ON si.id = s.site_id
+         WHERE lower(a.email) = lower(:e) AND x.role = 'lead' AND x.status = 'assigned' AND s.status = 'scheduled'
+           AND s.starts_at > now()
+           AND EXISTS (SELECT 1 FROM session_airtable_records sar WHERE sar.session_id = s.id)
+           AND NOT EXISTS (SELECT 1 FROM airtable_practice_changes c WHERE c.session_id = s.id)
+         ORDER BY (SELECT count(*) FROM registrations r WHERE r.session_id = s.id AND r.status = 'confirmed') > 0 DESC,
+                  s.starts_at
+         LIMIT 10""", e=instructor_email)
+    if not picks:
+        raise TestDataError("That instructor has no upcoming class they lead (from Airtable) to move to today.")
+    why = ""
+    for s in picks:
+        try:
+            with db.transaction() as conn:
+                row = conn.execute(text("""
+                    UPDATE sessions s
+                       SET starts_at = date_trunc('hour', now() AT TIME ZONE s.time_zone) AT TIME ZONE s.time_zone,
+                           ends_at = (date_trunc('hour', now() AT TIME ZONE s.time_zone) AT TIME ZONE s.time_zone)
+                                     + (s.ends_at - s.starts_at)
+                     WHERE s.id = :s
+                 RETURNING s.starts_at, s.ends_at, (s.starts_at AT TIME ZONE s.time_zone) AS local_start"""),
+                                   {"s": s["id"]}).mappings().first()
+                conn.execute(text("UPDATE assignments SET confirmed_at = COALESCE(confirmed_at, now()) WHERE id = :a"),
+                             {"a": s["assignment_id"]})
+                fields = {"date": row["local_start"].date().isoformat(),
+                          "start_time": row["local_start"].strftime("%-I:%M %p")}
+                for rid in _records(conn, s["id"]):
+                    conn.execute(text("""
+                        INSERT INTO airtable_practice_changes (airtable_record_id, session_id, fields, made_by_user_id)
+                        VALUES (:r, :s, CAST(:f AS jsonb), :u)
+                        ON CONFLICT (airtable_record_id) DO UPDATE
+                           SET fields = airtable_practice_changes.fields || EXCLUDED.fields, made_by_user_id = :u,
+                               updated_at = now()"""), {"r": rid, "s": s["id"], "f": json.dumps(fields), "u": user_id})
+                audit.record(conn, "test_data.class_today", "session", s["id"],
+                             before={"starts_at": s["starts_at"].isoformat()},
+                             after={"starts_at": row["starts_at"].isoformat(), "instructor": instructor_email})
+            return {"public_id": str(s["public_id"]), "site": s["site"], "students": s["students"],
+                    "was": s["starts_at"], "starts_at": row["starts_at"], "ends_at": row["ends_at"],
+                    "time_zone": s["time_zone"]}
+        except Exception as exc:  # noqa: BLE001 - the room or the instructor is busy today: try their next class
+            why = str(getattr(exc, "orig", exc)).splitlines()[0][:200]
+    raise TestDataError(f"None of their classes could move to today ({why}).")

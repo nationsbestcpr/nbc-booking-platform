@@ -946,6 +946,14 @@ def test_data_post():
             flash(("Testing accounts ready. Added " + added + "." if added else "Testing accounts ready: nothing was "
                    "missing.") + f" {len(r['instructors'])} instructor and {r['demo_sign_ins']} demo sign-ins use the "
                   f"same password; {r['refunds_added']} more refunds are waiting for approval.", "ok")
+        elif do == "class_today":
+            from .. import airtable_practice
+            from ..filters import local_dt
+            r = airtable_practice.class_today(user.id, request.form.get("instructor", ""))
+            flash(f"Moved to today: the class at {r['site']} ({r['students']} students) now runs "
+                  f"{local_dt(r['starts_at'], r['time_zone']):%-I:%M %p} to {local_dt(r['ends_at'], r['time_zone']):%-I:%M %p} "
+                  f"today (was {local_dt(r['was'], r['time_zone']):%a %b %-d}). Open it as the instructor: "
+                  f"/teach/classes/{r['public_id']}. Undo it under Try an Airtable change.", "ok")
         elif do in ("airtable_change", "airtable_undo", "airtable_reset"):
             from .. import airtable_practice
             from ..filters import local_dt
