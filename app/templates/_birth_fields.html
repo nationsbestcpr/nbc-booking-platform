@@ -1,0 +1,20 @@
+{#- 0043: birth month and year, asked once on the account (never on a booking form). -#}
+{% macro birth_fields(form={}, errors={}, id_prefix='b') %}
+<fieldset class="field birth-fields">
+  <legend>Birth month and year</legend>
+  <div class="row-2">
+    <div class="field"><label for="{{ id_prefix }}-month" class="sr-only">Month</label>
+      <select id="{{ id_prefix }}-month" name="birth_month" autocomplete="bday-month" required{% if errors.birth_month %} aria-invalid="true"{% endif %}>
+        <option value="">Month…</option>
+        {% for m in birth_months %}<option value="{{ loop.index }}"{{ ' selected' if (form.get('birth_month') or '')|string == loop.index|string }}>{{ m }}</option>{% endfor %}
+      </select></div>
+    <div class="field"><label for="{{ id_prefix }}-year" class="sr-only">Year</label>
+      <select id="{{ id_prefix }}-year" name="birth_year" autocomplete="bday-year" required{% if errors.birth_year %} aria-invalid="true"{% endif %}>
+        <option value="">Year…</option>
+        {% for y in birth_years %}<option value="{{ y }}"{{ ' selected' if (form.get('birth_year') or '')|string == y|string }}>{{ y }}</option>{% endfor %}
+      </select></div>
+  </div>
+  <span class="hint">The Red Cross needs it for students under 18. We only ask once.</span>
+  {% if errors.birth_month or errors.birth_year %}<span class="error" role="alert">{{ errors.birth_month or errors.birth_year }}</span>{% endif %}
+</fieldset>
+{% endmacro %}

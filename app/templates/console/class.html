@@ -5,6 +5,17 @@
 {% block subhead %}<p><span class="num">{{ class_time(s.starts_at, s.ends_at, s.time_zone) }}</span> · {{ s.site_name }}, {{ s.city_name }} ·
   {% if s.status == 'cancelled' %}<span class="status bad">Cancelled</span>{% elif s.status == 'completed' %}<span class="status ok">Finished</span>{% else %}<span class="num">{{ s.sold_seats }} of {{ s.seat_limit }}</span> seats sold{% if s.waitlist_count %} · <span class="num">{{ s.waitlist_count }}</span> waiting{% endif %}{% endif %}</p>{% endblock %}
 {% block panel %}
+{% if changes %}{# 12/30 meeting: a time/date change links the old and the new class, with each student's answer #}
+<section class="panel" aria-labelledby="chg-title">
+  <h2 id="chg-title">Time or date change</h2>
+  {% for c in changes %}
+  <p class="small">{% if c.from_class|string == s.public_id|string %}Replaced by <a href="{{ url_for('console.class_page', public_id=c.to_class) }}">the new class</a>{% else %}Replaces <a href="{{ url_for('console.class_page', public_id=c.from_class) }}">the original class</a>{% endif %} ({{ c.what_changed }}, {{ c.created_at|office_time }}{% if c.changed_by %} by {{ c.changed_by }}{% endif %}).
+    {% set st = c.students or [] %}
+    <strong class="num">{{ st|selectattr('answer', 'equalto', 'accepted')|list|length }}</strong> of {{ st|length }} moved ·
+    {{ st|selectattr('answer', 'equalto', 'waiting')|list|length }} waiting · {{ st|selectattr('answer', 'equalto', 'declined')|list|length }} kept their class or are transferring.</p>
+  {% endfor %}
+</section>
+{% endif %}
 <p class="small"><a href="{{ url_for('console.find') }}">← Find a student</a>{% if current_user.has_permission('class.view') %} · <a href="{{ url_for('admin.classes_detail', sid=s.id) }}">Seats and instructors →</a>{% endif %}</p>
 
 {% if s.status == 'cancelled' %}

@@ -6,14 +6,22 @@
 <p class="small"><a href="{{ url_for('teach.class_day', public_id=s.public_id) }}">← Back to the class</a></p>
 <section class="panel">
   {% if mine and mine.notice %}
-  <p>NBC already has your notice for this class.</p>
+  <p>You've already been unassigned from this class.</p>
   {% else %}
-  <p class="small">NBC finds another instructor and updates the schedule. Until they do, the class stays on your list and you're still its instructor, so tell them as early as you can. For a class in the next two days, please also call the operations team.</p>
+  <p><strong>The class will be immediately removed from your schedule.</strong></p>
+  <div class="notice warn" role="note">
+    <p>You will be immediately unassigned from this class. Repeated last minute cancellations could impact future assignments. For a class within 48 hours, please be sure to contact our vendor relations team at <a href="tel:+14342008442">434-200-8442</a> urgently.</p>
+  </div>
   <form method="post" class="stack">{{ csrf_input() }}
-    <div class="field"><label for="reason">Why can't you teach it?</label>
-      <textarea id="reason" name="reason" rows="3" required minlength="3" maxlength="2000" placeholder="e.g. Family emergency; I'm away that weekend">{{ reason }}</textarea>
+    <div class="field"><label for="reason_choice">Reason</label>
+      <select id="reason_choice" name="reason_choice" required>
+        <option value="">Choose a reason…</option>
+        {% for r in reasons %}<option{{ ' selected' if r == reason_choice }}>{{ r }}</option>{% endfor %}
+      </select></div>
+    <div class="field"><label for="reason">Details <span class="muted">(optional)</span></label>
+      <textarea id="reason" name="reason" rows="3" maxlength="2000" placeholder="Anything our vendor relations team should know">{{ reason }}</textarea>
       {% if error %}<span class="error" role="alert">{{ error }}</span>{% endif %}</div>
-    <button class="pill red" type="submit" style="align-self:flex-start">Tell NBC <span class="arrow" aria-hidden="true">→</span></button>
+    <button class="pill red" type="submit" style="align-self:flex-start">Confirm unassignment <span class="arrow" aria-hidden="true">→</span></button>
   </form>
   {% endif %}
 </section>

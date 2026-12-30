@@ -268,7 +268,7 @@ def sign_ins() -> list[dict]:
         rows.append({"who": "Instructor", "email": lead["email"], "ok": True,
                      "shows": "Classes, open classes to request, requests, pay"})
     if helper:
-        rows.append({"who": "Helper instructor", "email": helper["email"], "ok": True,
+        rows.append({"who": "Co-instructor", "email": helper["email"], "ok": True,
                      "shows": "A helper class won from a request"})
     return rows
 

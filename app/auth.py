@@ -192,7 +192,7 @@ class SignUpError(ValueError):
 
 
 def create_account(*, first_name: str, last_name: str, email: str, password: str, intent: str,
-                   welcome: bool = True) -> int:
+                   welcome: bool = True, birth: tuple[int, int] | None = None) -> int:
     first_name, last_name, email = first_name.strip(), last_name.strip(), email.strip().lower()
     if not first_name:
         raise SignUpError("first_name", "Enter your first name.")
@@ -208,9 +208,10 @@ def create_account(*, first_name: str, last_name: str, email: str, password: str
     try:
         with db.transaction() as conn:
             uid = conn.execute(text("""
-                INSERT INTO user_accounts (email, display_name, status, signup_intent)
-                VALUES (:email, :name, 'active', :intent) RETURNING id
-            """), {"email": email, "name": f"{first_name} {last_name}", "intent": intent}).scalar_one()
+                INSERT INTO user_accounts (email, display_name, status, signup_intent, birth_year, birth_month)
+                VALUES (:email, :name, 'active', :intent, :by, :bm) RETURNING id
+            """), {"email": email, "name": f"{first_name} {last_name}", "intent": intent,
+                   "by": birth[0] if birth else None, "bm": birth[1] if birth else None}).scalar_one()
             conn.execute(text("""
                 INSERT INTO user_identities (user_account_id, provider, subject, password_hash, password_changed_at)
                 VALUES (:uid, 'password', :email, :hash, now())

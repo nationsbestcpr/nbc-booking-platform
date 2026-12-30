@@ -222,6 +222,7 @@ def roster(uid: int, f: dict) -> dict:
     seats = db.fetch_all(f"""
         SELECT r.session_id, r.public_id, r.status, r.attendee_first_name, r.attendee_last_name, r.attendee_email,
                r.attendee_phone_e164, r.amount_paid_cents, r.amount_refunded_cents, r.checked_in_at,
+               r.certificate_url,
                o.channel, o.buyer_email, o.buyer_first_name, o.buyer_last_name, o.public_id AS order_public_id,
                p.short_name AS product_name,
                EXISTS (SELECT 1 FROM refunds f WHERE f.registration_id = r.id
@@ -675,8 +676,10 @@ def class_page(public_id: str):
         SELECT q.id, q.first_name, q.last_name, q.party_size, q.status, q.position, q.joined_at
           FROM waitlist_queue q WHERE q.session_id = :s ORDER BY q.position
     """, s=s["id"]) if user.can("waitlist.view", s["metro_id"]) else None
+    from .. import class_changes
+    changes = class_changes.changes_for(user, public_id) if user.can("class.view", s["metro_id"]) else []
     return render_template("console/class.html", s=s, can=can, students=attendance.roster(s["id"]),
-                           marks=attendance.MARKS, moves=moves, waiting=waiting, **_ctx())
+                           marks=attendance.MARKS, moves=moves, waiting=waiting, changes=changes, **_ctx())
 
 
 @bp.post("/classes/<public_id>/attendance")

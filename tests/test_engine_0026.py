@@ -603,6 +603,6 @@ def test_instructors_search_every_open_class_by_zip_and_miles(client, sign_in, r
     zip_code = q("SELECT postal_code FROM sites WHERE latitude IS NOT NULL AND postal_code IS NOT NULL LIMIT 1")
     if zip_code:
         res = text_of(client.get(f"/teach/open-classes?zip={zip_code[0]['postal_code']}&miles=50"))
-        assert "Open classes" in res and "Just the ones I can request" in res
+        assert "Every open class" in res and "Just the ones open to me" in res
     unknown = text_of(client.get("/teach/open-classes?zip=99999"))
     assert "don't have locations near ZIP 99999" in unknown

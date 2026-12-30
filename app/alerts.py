@@ -23,7 +23,8 @@ Kinds (and the group each goes to by default):
     roster_missing               class_processing  a class still not finished roster_missing_hours after it ended
     instructor_drop_after_hours  class_processing  an instructor dropped a class outside business hours
     class_cancelled_location     customer_service  a cancelled class: email the location (handled = emailed)
-    co_instructor_released       vendor_relations  a helper instructor released at the cutoff (low enrollment)
+    co_instructor_released       vendor_relations  a co-instructor released at the cutoff (low enrollment)
+    class_change_low_moves       customer_service  too few students moved to a time/date change's new class: cancel it
 """
 
 from __future__ import annotations
@@ -50,7 +51,8 @@ KINDS = {
     "roster_missing": ("class_processing", "Roster not closed"),
     "instructor_drop_after_hours": ("class_processing", "Instructor dropped a class after hours"),
     "class_cancelled_location": ("customer_service", "Class cancelled: tell the location"),
-    "co_instructor_released": ("vendor_relations", "Helper instructor released"),
+    "co_instructor_released": ("vendor_relations", "Co-instructor released"),
+    "class_change_low_moves": ("customer_service", "Too few students moved: cancel the new class"),
 }
 
 

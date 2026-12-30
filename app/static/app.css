@@ -744,3 +744,21 @@ a.kind-card:hover { border-color: var(--navy, #2c2c60); }
 /* 12/30: anything marked hidden stays hidden, even where a class sets display (the booking steps, the shown-when
    fields, the friend blocks). Without this, every step of the booking showed at once. */
 [hidden] { display: none !important; }
+
+/* 0043 (12/30 meeting): the terms boxes on the last booking step: one tidy box per tick, the legend on its own line */
+.terms-agree > legend { float: none; display: block; margin-bottom: 2px; }
+.terms-agree .check { background: #fff; border: 1px solid var(--line, #dfe3ea); border-radius: 12px; padding: 12px 14px; margin: 0; }
+.terms-agree .check input[type="checkbox"] { margin-top: 3px; }
+.notice.ship-to { margin: 4px 0 14px; }
+.notice.ship-to p { margin: 0 0 4px; }
+.birth-fields .row-2 { gap: 10px; }
+/* 12/30 meeting: the instructor dashboard */
+.panel.urgent { border: 2px solid var(--red, #c8102e); background: #fff5f5; }
+.panel.urgent h2 { color: var(--red, #c8102e); }
+.dash-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.dash-tabs a { padding: 8px 16px; border-radius: 999px; border: 1px solid var(--line); font-weight: 700; color: var(--navy); text-decoration: none; background: #fff; }
+.dash-tabs a[aria-current="page"] { background: var(--navy); color: #fff; border-color: var(--navy); }
+.panel.big-list .list li { padding: 14px 0; }
+.promo-card .code-chip { display: inline-block; padding: 2px 10px; border-radius: 8px; background: var(--mist); font-family: ui-monospace, monospace; letter-spacing: .5px; }
+.hours-table select { min-width: 110px; }
+.check-inline { display: inline-flex; gap: 6px; align-items: center; font-weight: 400; }

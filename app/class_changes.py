@@ -14,7 +14,13 @@ Accept link (nbc-class-change, /change/<token>): accepting moves them to the new
 original, and "Keep my original class" says no. class_change_seats keeps each answer (waiting, accepted, declined)
 for customer service. The class's instructors are told too (nbc-instructor-class-change).
 
-Helper instructors: co_cutoff() releases the helper slot co_instructor_cutoff_hours (36) before class when fewer than
+Too few move (12/30 meeting): a time or date change needs a new class (its Red Cross listing has its own
+registration link). low_moves() tells the team when fewer than class_change_min_students (or the course's own
+minimum) of the old class's students have moved once they've all answered, or two days before the new class: they
+cancel the new class in Airtable (the engine doesn't change the schedule itself). class_changes links the two
+classes for history.
+
+Co-instructors: co_cutoff() releases the helper slot co_instructor_cutoff_hours (36) before class when fewer than
 the course's co_instructor_min_enrollment students are booked: an open helper request closes, an assigned helper is
 released, the seat limit goes back to one instructor's maximum (never below the seats sold), both instructors are
 told (nbc-helper-released) and vendor relations gets a team alert.
@@ -24,7 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import DBAPIError
@@ -248,7 +254,46 @@ def changes_for(user, class_public_id: str) -> list[dict]:
     """, p=class_public_id, uid=user.id)
 
 
-# --- Helper-instructor cutoff -----------------------------------------------------------------------------------
+def low_moves(limit: int = 50) -> int:
+    """Tell the team about changed classes whose new class got too few of the old class's students."""
+    from . import alerts
+    from .filters import class_date
+    raised = 0
+    with db.transaction() as conn:
+        rows = conn.execute(text("""
+            SELECT cc.id, cc.to_session_id, ts.public_id AS to_public_id, ts.starts_at, ts.time_zone, ts.metro_id,
+                   cf.name AS course_name, si.name AS site_name,
+                   GREATEST(coalesce((SELECT (value #>> '{}')::int FROM app_settings
+                                       WHERE key = 'class_change_min_students'), 3),
+                            coalesce(cf.min_students_to_run, 0)) AS need,
+                   count(cs.id) AS asked,
+                   count(cs.id) FILTER (WHERE cs.status = 'accepted') AS moved,
+                   count(cs.id) FILTER (WHERE cs.status = 'waiting') AS waiting
+              FROM class_changes cc
+              JOIN sessions ts ON ts.id = cc.to_session_id
+              JOIN course_families cf ON cf.id = ts.course_family_id
+              JOIN sites si ON si.id = ts.site_id
+              JOIN class_change_seats cs ON cs.class_change_id = cc.id
+             WHERE ts.status = 'scheduled' AND ts.starts_at > now() AND cc.created_at > now() - interval '60 days'
+             GROUP BY cc.id, ts.id, cf.id, si.id
+             LIMIT :n
+        """), {"n": limit}).mappings().all()
+        for r in rows:
+            decided = r["waiting"] == 0 or r["starts_at"] < datetime.now(timezone.utc) + timedelta(days=2)
+            if not decided or r["moved"] >= r["need"]:
+                continue
+            made = alerts.raise_alert(
+                conn, "class_change_low_moves", f"class_change_low_moves:{r['id']}",
+                f"Only {r['moved']} of {r['asked']} moved to the new {r['course_name']} class",
+                detail=f"{class_date(r['starts_at'], r['time_zone'])} · {r['site_name']}. It needs {r['need']}. "
+                       "Cancel the new class in Airtable and help the students who moved pick another date.",
+                metro_id=r["metro_id"], session_id=r["to_session_id"],
+                link_path=f"/console/classes/{r['to_public_id']}")
+            raised += bool(made)
+    return raised
+
+
+# --- Co-instructor cutoff ---------------------------------------------------------------------------------------
 
 def co_cutoff(limit: int = 50) -> int:
     """Release helper slots co_instructor_cutoff_hours before class where enrollment is below the course minimum."""
@@ -298,7 +343,7 @@ def co_cutoff(limit: int = 50) -> int:
                         entity_type="assignment", entity_id=aid, payload={"assignment_id": aid, "kind": "helper_released"})
             alerts.raise_alert(
                 conn, "co_instructor_released", f"co_instructor_released:{s['id']}",
-                f"Helper instructor released: {s['course_name']} at {s['site_name']}",
+                f"Co-instructor released: {s['course_name']} at {s['site_name']}",
                 detail=f"{class_date(s['starts_at'], s['time_zone'])}. {s['booked']} booked, {need} needed to keep a "
                        f"helper. Seat limit now {new_cap}; both instructors told.",
                 metro_id=s["metro_id"], session_id=s["id"])

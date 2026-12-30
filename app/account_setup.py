@@ -153,14 +153,61 @@ def init_app(app: Flask) -> None:
         return None
 
     @app.context_processor
+    def _birth_lists():
+        return {"birth_months": MONTHS, "birth_years": birth_years()}
+
+    @app.context_processor
     def _window():
         out = {"must_choose_password": bool(g.get("must_choose_password"))}
         if out["must_choose_password"]:
             from . import auth
             user = auth.current_user()
-            out["window_needs_birth_date"] = bool(user and needs_birth_date(user.email))
+            out["window_needs_birth"] = bool(user and needs_birth(user.id))
             out["window_needs_phone"] = bool(user and needs_phone(user.email))
         return out
+
+
+# --- Birth month and year (0043, the 12/30 meeting) -----------------------------------------------
+# Asked once, on the account, when it is set up: at sign-up, in the "Choose your password" window (an account made
+# at booking: a friend, an employee), on an invite, or on the dashboard for an older account that has none. Never on
+# a registration form, so an employer or a friend's booker never enters it. The roster's Under 18 flag reads it.
+
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+          "November", "December"]
+
+
+def birth_years() -> list[int]:
+    from datetime import date
+    this = date.today().year
+    return list(range(this - 8, this - 101, -1))
+
+
+def needs_birth(uid: int | None) -> bool:
+    if not uid:
+        return False
+    return bool(db.fetch_value("""SELECT 1 FROM user_accounts u JOIN user_roles r ON r.user_account_id = u.id
+                                   WHERE u.id = :u AND u.birth_year IS NULL AND r.role_code = 'student'""", u=uid))
+
+
+def read_birth(form) -> tuple[int, int]:
+    """(year, month) from the form's birth_month and birth_year, or a PasswordError worded for the person."""
+    from datetime import date
+    try:
+        month, year = int(form.get("birth_month") or 0), int(form.get("birth_year") or 0)
+    except (TypeError, ValueError):
+        month = year = 0
+    if not 1 <= month <= 12:
+        raise PasswordError("birth_month", "Choose the month you were born.")
+    today = date.today()
+    if not today.year - 110 <= year <= today.year or (year, month) > (today.year, today.month):
+        raise PasswordError("birth_year", "Choose the year you were born.")
+    return year, month
+
+
+def save_birth(uid: int, year: int, month: int) -> None:
+    with db.transaction() as conn:
+        conn.execute(text("UPDATE user_accounts SET birth_year = :y, birth_month = :m, updated_at = now() "
+                          "WHERE id = :u"), {"y": year, "m": month, "u": uid})
 
 
 def needs_birth_date(email: str) -> bool:

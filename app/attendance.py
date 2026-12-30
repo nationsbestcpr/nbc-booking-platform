@@ -77,8 +77,9 @@ def access(s: dict) -> dict:
     can_mark = s["status"] != "cancelled" and class_day and (office or (teaches and instructor_window))
     return {"office": office, "assignment": assignment, "class_day": class_day, "can_mark": can_mark,
             "teaches": teaches or office, "can_finish": can_mark and s["status"] == "scheduled",
-            "can_export": user.can("class.roster_export", s["metro_id"]) or
-            (teaches and user.has_permission("own.roster_export")),
+            # 12/30 meeting: the Red Cross CSV is for super admins (bulk certificate upload), not instructors, who
+            # might print it and use it as a roster.
+            "can_export": user.can("class.roster_export", s["metro_id"]),
             "contacts": user.can("student.view", s["metro_id"]), "opens_on": s["local_date"]}
 
 
@@ -87,10 +88,17 @@ def roster(session_id: int) -> list[dict]:
         SELECT r.id, r.public_id, r.status, r.attendee_first_name, r.attendee_last_name, r.attendee_email,
                r.attendee_phone_e164, r.checked_in_at, r.completed_at, p.short_name AS product_name,
                o.channel, o.status AS order_status,
-               -- 0026: under 18 on the class date, when the birth date was asked at registration
-               (r.attendee_birth_date IS NOT NULL
-                AND r.attendee_birth_date > ((SELECT (s.starts_at AT TIME ZONE s.time_zone)::date FROM sessions s
-                                               WHERE s.id = r.session_id) - interval '18 years')) AS under_18,
+               -- Under 18 on the class date: from the birth month and year on the student's account (0043), or an
+               -- older seat's full birth date (0026). Born in the class's month 18 years before counts as 18.
+               coalesce((SELECT (EXTRACT(YEAR FROM cd.d) * 12 + EXTRACT(MONTH FROM cd.d))
+                                 - (ua.birth_year * 12 + ua.birth_month) < 216
+                           FROM user_accounts ua,
+                                (SELECT (s.starts_at AT TIME ZONE s.time_zone)::date AS d FROM sessions s
+                                  WHERE s.id = r.session_id) cd
+                          WHERE ua.email = r.attendee_email AND ua.birth_year IS NOT NULL),
+                        r.attendee_birth_date > ((SELECT (s.starts_at AT TIME ZONE s.time_zone)::date FROM sessions s
+                                                   WHERE s.id = r.session_id) - interval '18 years'),
+                        false) AS under_18,
                (SELECT json_build_object('mark', am.mark, 'at', am.marked_at,
                                          'by', COALESCE(ua.display_name, iu.display_name))
                   FROM attendance_marks am
@@ -153,7 +161,7 @@ def mark(s: dict, registration_public_id: str, what: str) -> dict:
 # --- The class-day checklist and "Finalize the Class" (0034, build checklist item 8) -----------------------------
 
 REVIEW = {"delivered": "The class was delivered according to American Red Cross guidelines",
-          "roster": "The roster is complete",
+          "roster": "All student signatures verified",
           "graded": "Every student is graded"}
 
 
@@ -322,6 +330,25 @@ def export_csv(s: dict) -> str:
         conn.execute(text("UPDATE sessions SET roster_exported_at = now() WHERE id = :s"), {"s": s["id"]})
         audit.record(conn, "class.roster_export", "session", s["id"], after={"rows": len(rows)})
     return out.getvalue()
+
+
+def unfinished_for_instructor(instructor_id: int) -> list[dict]:
+    """12/30 meeting: past classes this instructor leads that aren't finished yet (no pay until they are), oldest
+    first. A co-instructor's classes are the lead's to finish."""
+    return db.fetch_all("""
+        SELECT a.role, s.public_id, s.starts_at, s.ends_at, s.time_zone, s.local_date, cf.name AS course_name,
+               si.name AS site_name, m.name AS city_name,
+               (SELECT count(*) FROM registrations r WHERE r.session_id = s.id
+                   AND r.status IN ('confirmed', 'awaiting_payment')) AS unmarked
+          FROM assignments a
+          JOIN sessions s ON s.id = a.session_id
+          JOIN sites si ON si.id = s.site_id
+          JOIN metros m ON m.id = s.metro_id
+          JOIN course_families cf ON cf.id = s.course_family_id
+         WHERE a.instructor_id = :iid AND a.status = 'assigned' AND a.role = 'lead'
+           AND s.status = 'scheduled' AND s.ends_at < now() AND s.starts_at > now() - interval '120 days'
+         ORDER BY s.starts_at
+    """, iid=instructor_id)
 
 
 def recent_for_instructor(instructor_id: int) -> list[dict]:

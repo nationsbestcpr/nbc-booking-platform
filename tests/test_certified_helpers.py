@@ -151,5 +151,5 @@ def test_a_certified_helper_sees_the_class_but_not_its_class_list(client, sign_i
     assert "Certified helper" in body and "You're the certified helper" in body and "Class list" not in body
     for sub in ("sign", "signed-roster", "class-list.csv"):
         assert client.get(f"/teach/classes/{it['public_id']}/{sub}").status_code in (404, 405)
-    home = text_of(client.get("/teach"))
-    assert "As certified helper" in home
+    home = text_of(client.get("/teach?tab=assignments"))
+    assert "Certified helper" in home                       # each upcoming class says the instructor's role

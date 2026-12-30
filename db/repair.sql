@@ -1110,14 +1110,16 @@ INSERT INTO alert_routes (kind, group_code, urgent, email) VALUES
   ('roster_missing', 'class_processing', false, true),
   ('instructor_drop_after_hours', 'class_processing', true, true),
   ('class_cancelled_location', 'customer_service', false, true),
-  ('co_instructor_released', 'vendor_relations', false, true)
+  ('co_instructor_released', 'vendor_relations', false, true),
+  ('class_change_low_moves', 'customer_service', false, true)
 ON CONFLICT DO NOTHING;
 
 
 ALTER TABLE team_alerts DROP CONSTRAINT IF EXISTS team_alerts_kind_check;
 ALTER TABLE team_alerts ADD CONSTRAINT team_alerts_kind_check CHECK (kind IN (
   'instructor_unconfirmed', 'instructor_cant_teach', 'paid_without_seat', 'certificate_late', 'waitlist_skipped',
-  'roster_missing', 'instructor_drop_after_hours', 'class_cancelled_location', 'co_instructor_released'));
+  'roster_missing', 'instructor_drop_after_hours', 'class_cancelled_location', 'co_instructor_released',
+  'class_change_low_moves'));
 ALTER TABLE team_alerts DROP CONSTRAINT IF EXISTS team_alerts_desk_check;
 ALTER TABLE team_alerts ADD CONSTRAINT team_alerts_desk_check CHECK (desk IN (
   'vendor_relations', 'customer_service', 'va_manager', 'class_processing'));
@@ -1665,4 +1667,28 @@ END $$;
 INSERT INTO app_settings (key, value, description) VALUES
   ('virtual_join_url', '""',
    'Online classes: the Zoom link students get when their class has no link of its own (NBC''s shared Zoom room, as Enrollware sent it). Blank: they get the how-to-join text until the instructor adds a link.')
+ON CONFLICT (key) DO NOTHING;
+
+-- 0043: birth month and year on the account; the business seat caps and the instructor renewal code.
+ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS birth_year smallint;
+ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS birth_month smallint;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_accounts_birth_year') THEN
+    ALTER TABLE user_accounts ADD CONSTRAINT user_accounts_birth_year CHECK (birth_year BETWEEN 1900 AND 2100);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_accounts_birth_month') THEN
+    ALTER TABLE user_accounts ADD CONSTRAINT user_accounts_birth_month CHECK (birth_month BETWEEN 1 AND 12);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_accounts_birth_both') THEN
+    ALTER TABLE user_accounts ADD CONSTRAINT user_accounts_birth_both CHECK ((birth_year IS NULL) = (birth_month IS NULL));
+  END IF;
+END $$;
+INSERT INTO app_settings (key, value, description) VALUES
+  ('business_booking_max_seats_bls', '9', 'A business can book up to this many BLS seats online.'),
+  ('instructor_renewal_promo_code', '"DC-NBCVNDR"',
+   'The promo code shown on the instructor dashboard for renewing their base certification (Enrollware''s NBCVNDR: 40% off for active NBC vendors and 1099 instructors). Empty: not shown.')
+ON CONFLICT (key) DO NOTHING;
+INSERT INTO app_settings (key, value, description) VALUES
+  ('class_change_min_students', '3',
+   'A class changed to a new date or time: when fewer than this many of its students move to the new class (or the course''s own minimum, if higher), the team is told to cancel the new class.')
 ON CONFLICT (key) DO NOTHING;

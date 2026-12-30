@@ -1,7 +1,7 @@
 {% extends "dash/layout.html" %}
 {% block title %}Pay{% endblock %}
 {% block heading %}Your <span class="accent">Pay</span>{% endblock %}
-{% block subhead %}<p>One record per finished class, at your rate for that class.</p>{% endblock %}
+{% block subhead %}<p>One record per finished class, at your rate for that class. Pay goes out on the 1st and the 15th: the 1st pays classes from the 1st to the 15th of the month before, the 15th pays the 16th to the end of that month.</p>{% endblock %}
 {% block panel %}
 {% set labels = {'pending': ('wait', 'Waiting for approval'), 'approved': ('ok', 'Approved'), 'exported': ('ok', 'Sent to bookkeeping'), 'paid': ('ok', 'Paid'), 'void': ('off', 'Void')} %}
 {% if totals %}
@@ -16,7 +16,8 @@
     <tbody>{% for r in rows %}
       <tr><td><strong>{{ r.course_name }}</strong><br><span class="muted small num">{{ class_date(r.starts_at, r.time_zone) }} · {{ r.site_name }}</span></td>
         <td>{{ r.role|teaching_role }}</td><td class="num">{{ r.amount_cents|money }}</td>
-        <td><span class="status {{ labels[r.status][0] }}">{{ labels[r.status][1] }}</span></td></tr>
+        <td>{% if r.status in ('pending', 'approved', 'exported') %}<span class="status {{ 'wait' if r.status == 'pending' else 'ok' }}">{{ r.period.label }}</span>{% if r.status == 'pending' %}<br><span class="small muted">Waiting for approval</span>{% endif %}
+          {% else %}<span class="status {{ labels[r.status][0] }}">{{ labels[r.status][1] }}</span>{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table></div>
   {% else %}

@@ -161,7 +161,7 @@ def class_trail(session_id: int, audience: str = "instructor") -> list[dict]:
             SELECT a.awarded_at, a.created_at, a.released_at, a.role, a.confirmed_at,
                    i.first_name || ' ' || i.last_name AS name
               FROM assignments a JOIN instructors i ON i.id = a.instructor_id WHERE a.session_id = :s""", s=session_id):
-        role = "helper instructor" if a["role"] != "lead" else "instructor"
+        role = "co-instructor" if a["role"] != "lead" else "instructor"
         add(a["awarded_at"] or a["created_at"], f"{a['name']} assigned as {role}")
         add(a["confirmed_at"], f"{a['name']} confirmed")
         add(a["released_at"], f"{a['name']} released")

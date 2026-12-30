@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_birth_fields.html" as bfd with context %}
 {% import "account/_ways_in.html" as ways with context %}
 {% block title %}{{ 'Your class invite' if invite else 'Invite link' }}{% endblock %}
 {% macro field_error(name) %}{% if errors[name] %}<span class="error" id="{{ name }}-error">{{ errors[name] }}</span>{% endif %}{% endmacro %}
@@ -56,6 +57,7 @@
             <input type="text" id="last_name" name="last_name" value="{{ form.last_name }}" autocomplete="family-name" required {{ invalid('last_name') }}>{{ field_error('last_name') }}</div>
         </div>
         <div class="field"><span class="label" id="inv-email">Email</span><p class="readonly" aria-labelledby="inv-email">{{ invite.attendee_email }}</p></div>
+        {{ bfd.birth_fields(form, errors, 'inv') }}
         <div class="field"><label for="password">Password</label>
           <input type="password" id="password" name="password" autocomplete="new-password" required {{ invalid('password') }}>{{ field_error('password') }}</div>
         <button class="pill red" type="submit" style="align-self:flex-start">Make my account <span class="arrow" aria-hidden="true">→</span></button>

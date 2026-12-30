@@ -512,8 +512,11 @@ def _sync_assignments(rows: dict[int, dict], run_id: int, stats: dict) -> None:
                     removed += 1
             if not row["lead"] or sid not in live or any(a["instructor_id"] == row["lead"] for a in current):
                 continue
+            # 12/30 meeting: an instructor who unassigned themselves ("I can't teach it") isn't put back while
+            # Airtable still names them; the team names someone else there (or they reinstate themselves).
             if conn.execute(text("""SELECT 1 FROM assignments WHERE session_id = :s AND instructor_id = :i
-                                       AND status IN ('assigned', 'completed')"""),
+                                       AND (status IN ('assigned', 'completed')
+                                            OR (status = 'released' AND released_by = 'instructor'))"""),
                             {"s": sid, "i": row["lead"]}).first():
                 continue
             try:

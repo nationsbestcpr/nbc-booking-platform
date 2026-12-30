@@ -4,6 +4,15 @@
 {% block heading %}Your <span class="accent">Classes</span>{% endblock %}
 {% block subhead %}<p>Hi, {{ current_user.first_name }}. Your booked classes, waiting lists and certificates, all in one place.</p>{% endblock %}
 {% block panel %}
+{% if needs_birth %}{% import "_birth_fields.html" as bfd with context %}
+<section class="panel attention" aria-labelledby="birth-title">
+  <h2 id="birth-title">One quick detail</h2>
+  <form method="post" action="{{ url_for('account.save_birth') }}" class="toolbar">{{ csrf_input() }}
+    {{ bfd.birth_fields({}, {}, 'dash') }}
+    <button class="btn-small primary" type="submit">Save</button>
+  </form>
+</section>
+{% endif %}
 <section class="panel" aria-labelledby="up-title">
   <div class="panel-head">
     <h2 id="up-title">Upcoming classes</h2>

@@ -9,6 +9,7 @@ Each test makes its own class (tests/test_desk.py's helpers), so the demo classe
 from __future__ import annotations
 
 import io
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -50,17 +51,25 @@ def test_the_instructor_confirms_a_class_and_can_say_they_cant_teach_one(client,
     post(client, page, f"{page}/confirm", {})
     assert q("SELECT confirmed_at FROM assignments WHERE id = :a", a=aid)[0]["confirmed_at"]
     assert "Confirmed" in text_of(client.get(page))
-    # Something came up: the notice goes to NBC; the class stays theirs until NBC changes it in Airtable.
-    res = post(client, f"{page}/cant-teach", f"{page}/cant-teach", {"reason": "x"})
-    assert res.status_code == 400 and "in a few words" in text_of(res)
-    post(client, f"{page}/cant-teach", f"{page}/cant-teach", {"reason": "Family emergency"})
+    # 12/30 meeting: "I can't teach it" needs a reason, unassigns them at once and tells the team.
+    form = text_of(client.get(f"{page}/cant-teach"))
+    assert "The class will be immediately removed from your schedule." in form and "Confirm unassignment" in form
+    assert "434-200-8442" in form
+    res = post(client, f"{page}/cant-teach", f"{page}/cant-teach", {"reason": ""})
+    assert res.status_code == 400 and "give a reason" in text_of(res)
+    post(client, f"{page}/cant-teach", f"{page}/cant-teach", {"reason_choice": "Illness or emergency",
+                                                              "reason": "Family emergency"})
     req = q("SELECT * FROM instructor_requests WHERE assignment_id = :a", a=aid)[0]
-    assert (req["kind"], req["status"], req["reason"]) == ("cant_teach", "open", "Family emergency")
-    a = q("SELECT status, confirmed_at FROM assignments WHERE id = :a", a=aid)[0]
-    assert a == {"status": "assigned", "confirmed_at": None}
-    assert "You told NBC you can't teach it" in text_of(client.get(page))
-    post(client, page, f"/teach/requests/{req['id']}/withdraw", {"back": page})
+    assert (req["kind"], req["status"], req["reason"]) == ("cant_teach", "open", "Illness or emergency: Family emergency")
+    a = q("SELECT status, released_by, confirmed_at FROM assignments WHERE id = :a", a=aid)[0]
+    assert a == {"status": "released", "released_by": "instructor", "confirmed_at": None}
+    assert q("SELECT 1 FROM team_alerts WHERE kind = 'instructor_cant_teach' AND session_id = :s", s=c["id"])
+    assert client.get(page).status_code == 404                          # off their schedule
+    home = text_of(client.get("/teach?tab=requests"))
+    assert "Reinstate me as the instructor" in home
+    post(client, "/teach?tab=requests", f"/teach/requests/{req['id']}/reinstate", {})
     assert q("SELECT status FROM instructor_requests WHERE id = :r", r=req["id"])[0]["status"] == "withdrawn"
+    assert q("SELECT status FROM assignments WHERE id = :a", a=aid)[0]["status"] == "assigned"
     # Another instructor can't open the class, and the database refuses a notice for a class not theirs.
     sign_in("marcus.hale@example.test")
     assert client.get(page).status_code == 404
@@ -80,8 +89,10 @@ def test_an_availability_change_cant_quietly_drop_an_assigned_class(client, sign
     other_days = [d for d in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun") if d != weekday]
     sign_in("priya.raman@example.test")
     note = f"New job on that day {uuid.uuid4().hex[:6]}"
-    form = {"days": other_days, "times": ["Morning", "Afternoon", "Evening"], "classes_per_month": "4",
-            "notice_needed": "1 week", "note": note}
+    # 12/30 meeting: a start and end time for each day (Airtable's Mon Start .. Sun End).
+    form = {"classes_per_month": "4", "notice_needed": "1 week", "note": note, f"{weekday}_off": "yes"}
+    for d in other_days:
+        form.update({f"{d}_start": "8:00 AM", f"{d}_end": "8:00 PM"})
     res = post(client, "/teach/availability", "/teach/availability", form)
     page = text_of(res)
     assert res.status_code == 400 and "clashes with" in page and f'name="class_{aid}"' in page
@@ -92,15 +103,20 @@ def test_an_availability_change_cant_quietly_drop_an_assigned_class(client, sign
                SELECT i.id, 'availability', CAST(:d AS jsonb), i.user_account_id FROM instructors i
                  JOIN user_accounts u ON u.id = i.user_account_id WHERE u.email = 'priya.raman@example.test'""",
             d=f'{{"available_days": {list(other_days)!r}}}'.replace("'", '"'))
+    others = {f"class_{k}": "keep" for k in set(re.findall(r'name="class_(\d+)"', res.get_data(as_text=True)))
+              if int(k) != aid}                    # other classes of hers on that day (from other tests) she keeps
     res = post(client, "/teach/availability", "/teach/availability",
-               {**form, f"class_{aid}": "cant_teach", f"reason_{aid}": "New job"})
-    assert res.status_code == 302
+               {**form, **others, f"class_{aid}": "cant_teach", f"reason_{aid}": "New job"})
+    assert res.status_code == 302, re.findall(r'notice error" role="alert">([^<]+)', res.get_data(as_text=True))
     change = q("SELECT * FROM instructor_requests WHERE details ->> 'note' = :n", n=note)[0]
-    assert change["kind"] == "availability" and change["details"]["classes"] == {str(aid): "cant_teach"}
+    assert change["kind"] == "availability" and change["details"]["classes"][str(aid)] == "cant_teach"
     notice = q("SELECT * FROM instructor_requests WHERE availability_request_id = :r", r=change["id"])[0]
     assert (notice["kind"], notice["assignment_id"], notice["reason"]) == ("cant_teach", aid, "New job")
     assert q("SELECT status FROM assignments WHERE id = :a", a=aid)[0]["status"] == "assigned"   # NBC decides
-    assert "With NBC" in text_of(client.get("/teach"))
+    assert "Waiting for approval" in text_of(client.get("/teach?tab=requests"))
+    change = q("SELECT details FROM instructor_requests WHERE id = :r", r=change["id"])[0]["details"]
+    assert change["weekly_hours"][weekday] == "NOT AVAILABLE" and change["weekly_hours"][other_days[0]] == \
+        ["8:00 AM", "8:00 PM"]
 
 
 # --- Students sign the roster ---------------------------------------------------------------
@@ -150,18 +166,18 @@ def test_the_ops_hub_sees_and_closes_instructors_requests(client, sign_in, api, 
     aid = assign(run, c["id"], "priya.raman@example.test")
     sign_in("priya.raman@example.test")
     page = f"/teach/classes/{c['public_id']}"
-    post(client, f"{page}/cant-teach", f"{page}/cant-teach", {"reason": "Car trouble"})
+    post(client, f"{page}/cant-teach", f"{page}/cant-teach", {"reason_choice": "Other", "reason": "Car trouble"})
     rid = q("SELECT id FROM instructor_requests WHERE assignment_id = :a AND status = 'open'", a=aid)[0]["id"]
     key = make_key(client, sign_in)
     res = api("GET", "/instructor-requests?kind=cant_teach", key, who="ops@example.test")
     assert res.status_code == 200, res.json
     row = next(r for r in res.json["data"] if r["id"] == rid)
-    assert row["reason"] == "Car trouble" and row["class"]["id"] == c["public_id"] and \
+    assert row["reason"] == "Other: Car trouble" and row["class"]["id"] == c["public_id"] and \
         row["instructor"]["name"].startswith("Priya")
     cls = api("GET", f"/classes?from={(datetime.now() + timedelta(days=1)).date()}", key,
               who="ops@example.test").json["data"]
     mine = next(x for x in cls if x["public_id"] == c["public_id"])
-    assert mine["instructors"][0]["cant_teach"]["reason"] == "Car trouble"
+    assert not any(i.get("name", "").startswith("Priya") for i in mine["instructors"] or [])   # unassigned at once
     assert api("POST", f"/instructor-requests/{rid}/close", key, who="ops@example.test",
                json={"outcome": "dismissed"}).status_code == 400                      # needs a note for the instructor
     res = api("POST", f"/instructor-requests/{rid}/close", key, who="ops@example.test",
@@ -170,7 +186,7 @@ def test_the_ops_hub_sees_and_closes_instructors_requests(client, sign_in, api, 
                                          r=rid)[0] == {"status": "done", "handled_note": "Marcus covers it"}
     assert api("GET", "/instructor-requests", key, who="cs@example.test").status_code == 403
     sign_in("priya.raman@example.test")
-    assert "Marcus covers it" in text_of(client.get("/teach"))
+    assert "Marcus covers it" in text_of(client.get("/teach?tab=requests"))
 
 
 # --- The student portal -------------------------------------------------------------------------

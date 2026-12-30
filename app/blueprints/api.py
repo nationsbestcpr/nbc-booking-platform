@@ -522,7 +522,8 @@ def booking(public_id: str):
         "public_id", "status", "attendee_first_name", "attendee_last_name", "attendee_email", "attendee_phone_e164",
         "order_public_id", "channel", "order_status", "buyer_first_name", "buyer_last_name", "buyer_email",
         "buyer_phone_e164", "session_public_id", "starts_at", "ends_at", "time_zone", "class_status",
-        "course_name", "course_code", "site_name", "city_name", "product_name", "seats_left", "transfers_used")}
+        "course_name", "course_code", "site_name", "city_name", "product_name", "seats_left", "transfers_used",
+        "certificate_url")}
     if p["show_money"]:
         seat.update({k: r[k] for k in ("amount_paid_cents", "amount_refunded_cents", "total_cents")})
     pay = p["pay"]

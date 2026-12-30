@@ -374,7 +374,11 @@ def test_the_instructor_marks_finishes_and_gets_a_pay_record(client, sign_in, to
     assert q("SELECT status FROM sessions WHERE id = :s", s=s["id"])[0]["status"] == "completed"
     pay = q("SELECT amount_cents, role FROM pay_records WHERE session_id = :s", s=s["id"])
     assert pay == [{"amount_cents": 9000, "role": "lead"}]
-    csv = client.get(f"/teach/classes/{s['public_id']}/class-list.csv")
+    # 12/30 meeting: the Red Cross CSV is for super admins only (instructors might use it as a roster).
+    assert client.get(f"/teach/classes/{s['public_id']}/class-list.csv").status_code == 403
+    assert "Red Cross list (CSV)" not in text_of(client.get(page))
+    sign_in("admin@example.test")
+    csv = client.get(f"/console/classes/{s['public_id']}/class-list.csv")
     body = csv.get_data(as_text=True)
     assert csv.mimetype == "text/csv" and body.splitlines()[0].startswith("First Name,Last Name,Email")
     assert "Successful" in body and "No Show" in body

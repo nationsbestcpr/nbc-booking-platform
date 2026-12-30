@@ -53,14 +53,14 @@ def office_time(value: datetime | None) -> str:
     return d.strftime("%b %-d, %Y %-I:%M %p").replace("AM", "am").replace("PM", "pm") + " ET"
 
 
-_STAFF_WORDS = [("Co-instructor", "Helper instructor"), ("co-instructor", "helper instructor"),
-                ("co instructor", "helper instructor"), ("HUB metros", "Hub cities"), ("metros", "cities"),
+_STAFF_WORDS = [("Helper instructor", "Co-instructor"), ("helper instructor", "co-instructor"),
+                ("co instructor", "co-instructor"), ("HUB metros", "Hub cities"), ("metros", "cities"),
                 ("metro", "city"), ("ghl", "GHL"), ("otl", "OTL")]
 
 
 def plain(value: str | None) -> str:
     """Staff-facing wording for text that comes from the database (setting
-    descriptions): 'helper instructor', not 'co-instructor'; 'city', not 'metro'."""
+    descriptions): 'co-instructor' (12/30 meeting; "helper" is a separate, non-certified role); 'city', not 'metro'."""
     out = value or ""
     for old, new in _STAFF_WORDS:
         out = out.replace(old, new)
@@ -68,7 +68,7 @@ def plain(value: str | None) -> str:
 
 
 def setting_label(key: str) -> str:
-    """'co_instructor_pay_cents' -> 'Helper instructor pay'."""
+    """'co_instructor_pay_cents' -> 'Co-instructor pay'."""
     words = key.replace("_", " ")
     for suffix in (" cents",):
         if words.endswith(suffix):
@@ -88,11 +88,11 @@ def cert_label(cert_type: str) -> str:
     return out[:1].upper() + out[1:]
 
 
-TEACHING_ROLES = {"lead": "Lead instructor", "co": "Helper instructor", "certified_helper": "Certified helper"}
+TEACHING_ROLES = {"lead": "Lead instructor", "co": "Co-instructor", "certified_helper": "Certified helper"}
 
 
 def teaching_role(role: str) -> str:
-    """An assignment's role in the words staff and instructors use ('co' -> 'Helper instructor')."""
+    """An assignment's role in the words staff and instructors use ('co' -> 'Co-instructor')."""
     return TEACHING_ROLES.get(role, role)
 
 

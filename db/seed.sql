@@ -438,7 +438,8 @@ INSERT INTO alert_routes (kind, group_code, urgent, email) VALUES
   ('roster_missing', 'class_processing', false, true),
   ('instructor_drop_after_hours', 'class_processing', true, true),
   ('class_cancelled_location', 'customer_service', false, true),
-  ('co_instructor_released', 'vendor_relations', false, true);
+  ('co_instructor_released', 'vendor_relations', false, true),
+  ('class_change_low_moves', 'customer_service', false, true);
 
 -- 0027: corporate codes
 INSERT INTO permissions (code, area, description, own_records_only) VALUES
@@ -539,8 +540,13 @@ INSERT INTO app_settings (key, value, description) VALUES
    'A business booking is for at least this many seats; an individual books one seat (plus Bring a Friend).'),
   ('online_courses', '[]',
    'The online-only courses listed under "Online courses" in the class search: a list of {"name", "note", "price_cents", "url", "certification"} (certification true or false, shown on each course).'),
-  ('business_booking_max_seats', '24',
-   'A business can book up to this many seats online. Bigger groups are priced by the team (the page says to contact us).'),
+  ('business_booking_max_seats', '12',
+   'A business can book up to this many seats online (9 for BLS: business_booking_max_seats_bls). Bigger groups are priced by the team (the page says to contact us).'),
+  ('business_booking_max_seats_bls', '9', 'A business can book up to this many BLS seats online.'),
+  ('class_change_min_students', '3',
+   'A class changed to a new date or time: when fewer than this many of its students move to the new class (or the course''s own minimum, if higher), the team is told to cancel the new class.'),
+  ('instructor_renewal_promo_code', '"DC-NBCVNDR"',
+   'The promo code shown on the instructor dashboard for renewing their base certification (Enrollware''s NBCVNDR: 40% off for active NBC vendors and 1099 instructors). Empty: not shown.'),
   ('business_price_tiers', '[]',
    'Business booking price tiers: a list of {"min_seats": n, "percent_off": p} or {"min_seats": n, "off_cents": c}, the discount per seat once a business books at least n seats. Empty: business seats cost the same as individual ones.')
 ON CONFLICT (key) DO NOTHING;

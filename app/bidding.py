@@ -38,7 +38,7 @@ from .integrations import outbox
 
 ET = ZoneInfo("America/New_York")
 CLOSED_BY_STAFF = "Closed by NBC staff"
-ROLE_LABEL = {"lead": "Lead instructor", "co": "Helper instructor"}
+ROLE_LABEL = {"lead": "Lead instructor", "co": "Co-instructor"}
 REQUEST_LABEL = {"pending": "Requested", "chosen": "Chosen (being confirmed)", "awarded": "You got this class",
                  "declined": "Not chosen", "withdrawn": "Withdrawn", "closed": "Closed"}
 
@@ -138,7 +138,7 @@ def close_stale(conn: Connection) -> int:
                                                          AND a.role = 'lead' AND a.status = 'assigned')
                       THEN 'The class has no lead instructor any more.'
                     WHEN o.role = 'co' AND coalesce(trim(s.airtable_co_instructor), '') <> ''
-                      THEN 'A helper instructor is named in Airtable.'
+                      THEN 'A co-instructor is named in Airtable.'
                END AS why
           FROM class_offers o
           JOIN sessions s ON s.id = o.session_id
@@ -426,7 +426,7 @@ def choose(offer_id: int, request_id: int) -> dict:
         msg = (f"Chosen. Waiting for Airtable: put {who['name']} in ASSIGN INSTRUCTOR for this class. "
                "The next sync assigns them and they're told they got it.")
     else:
-        msg = f"{who['name']} is the helper instructor for this class."
+        msg = f"{who['name']} is the co-instructor for this class."
     return {"offer_id": offer_id, "status": state, "instructor": who["name"], "message": msg}
 
 

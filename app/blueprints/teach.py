@@ -21,31 +21,42 @@ bp = Blueprint("teach", __name__, url_prefix="/teach")
 @bp.get("")
 @auth.permission_required("own.classes_view")
 def home():
+    """The instructor dashboard (12/30 meeting): unfinished past classes first, with a warning that they aren't
+    paid until they're finished; then three tabs: classes open for bidding (kept large), your requests and your
+    assignments (one list of upcoming classes, each marked lead or co); finished past classes at the bottom."""
     user = auth.current_user()
     instructor = db.fetch_one("""
         SELECT i.id, i.first_name, i.status, hm.name AS hub_city
           FROM instructors i LEFT JOIN metros hm ON hm.id = i.hub_metro_id
          WHERE i.user_account_id = :id
     """, id=user.id)
-    classes, certs, recent, requests_ = [], [], [], []
+    classes, certs, recent, requests_, unfinished, offers, bids = [], [], [], [], [], [], []
     window = portal.confirm_days()
     if instructor:
         everything = attendance.recent_for_instructor(instructor["id"])
         classes = [c for c in everything if not c["past"] and c["status"] == "scheduled"]
-        recent = [c for c in everything if c["past"]]
+        unfinished = attendance.unfinished_for_instructor(instructor["id"])
+        late = {str(u["public_id"]) for u in unfinished}
+        recent = [c for c in everything if c["past"] and str(c["public_id"]) not in late]
         certs = db.fetch_all("""
             SELECT cert_type, expires_on, (expires_on - current_date) AS days_left, verified_at
               FROM instructor_certs WHERE instructor_id = :iid ORDER BY expires_on
         """, iid=instructor["id"])
         requests_ = portal.my_requests(instructor["id"])
-    open_count = len(bidding.open_for(instructor["id"])) if instructor and user.has_permission("own.offers_request") else 0
+        if user.has_permission("own.offers_request"):
+            offers = bidding.open_for(instructor["id"])
+            bids = bidding.my_bids(instructor["id"])
     now = datetime.now(timezone.utc)
     to_confirm = [c for c in classes if c["assignment_status"] == "assigned" and not c["confirmed_at"]
                   and not c["notice"] and c["days_away"] <= window and c["starts_at"] > now]   # not one already under way
+    from .. import booking_setup
+    promo = (booking_setup.setting("instructor_renewal_promo_code", "") or "").strip()
+    tab = request.args.get("tab") if request.args.get("tab") in ("bidding", "requests", "assignments") else \
+        ("bidding" if offers else "assignments")
     return render_template("teach/home.html", instructor=instructor, classes=classes, certs=certs,
                            recent=recent, to_confirm=to_confirm, requests=requests_, window=window,
-                           open_count=open_count,
-                           tabs=areas.tabs_for(user))
+                           unfinished=unfinished, offers=offers, bids=bids, roles=bidding.ROLE_LABEL, tab=tab,
+                           promo=promo, open_count=len(offers), tabs=areas.tabs_for(user))
 
 
 def _my_instructor_id() -> int | None:
@@ -81,8 +92,10 @@ def pay():
          ORDER BY s.starts_at DESC
     """, iid=iid) if iid else []
     totals = {}
+    from ..filters import local_dt
     for r in rows:
         totals[r["status"]] = totals.get(r["status"], 0) + r["amount_cents"]
+        r["period"] = portal.pay_period(local_dt(r["starts_at"], r["time_zone"]).date())   # 12/30 meeting
     return render_template("teach/pay.html", linked=iid is not None, rows=rows, totals=totals,
                            tabs=areas.tabs_for(auth.current_user()))
 
@@ -105,22 +118,28 @@ def _my_class(public_id: str, teaching: bool = False) -> tuple[dict, dict]:
 @auth.permission_required("own.classes_view")
 def class_day(public_id: str):
     s, can = _my_class(public_id)
-    students = attendance.roster(s["id"]) if can["teaches"] else []     # a certified helper sees no class list
+    # 12/30 meeting: the lead owns the roster; a co-instructor sees seats, max and waiting, and the lead's contacts.
+    lead_view = can["teaches"] and (can["office"] or can["assignment"]["role"] == "lead")
+    students = attendance.roster(s["id"]) if lead_view else []          # a certified helper sees no class list
     signed = portal.signatures(s["id"])
     for r in students:
         r["signed"] = signed.get(r["id"])
     # The other instructor on the class (lead or helper instructor), with their phone, and a helper released at the
     # cutoff (0026, Build checklist e9).
     team = db.fetch_all("""
-        SELECT a.role, a.status, a.release_reason, i.first_name, i.last_name, i.phone_e164
+        SELECT a.role, a.status, a.release_reason, i.first_name, i.last_name, i.phone_e164, i.email
           FROM assignments a JOIN instructors i ON i.id = a.instructor_id
          WHERE a.session_id = :s AND a.role IN ('lead', 'co') AND a.id <> :me
            AND (a.status = 'assigned' OR (a.role = 'co' AND a.release_reason = 'low_enrollment'))
          ORDER BY a.role DESC, a.status""", s=s["id"], me=can["assignment"]["id"]) if can["teaches"] else []
     from .. import class_changes, virtual
     join = virtual.join_info(s["id"]) if s["delivery_mode"] == "virtual" else None
-    day = attendance.checklist(s, students) if can["teaches"] else None
+    day = attendance.checklist(s, students) if lead_view else None
+    by_course = {}
+    for r in students:                                   # 12/30 meeting: one roster per certification
+        by_course.setdefault(r["product_name"], []).append(r)
     return render_template("teach/class.html", s=s, can=can, students=students, marks=attendance.MARKS, join=join,
+                           lead_view=lead_view, by_course=by_course,
                            day=day, trail=history.class_trail(s["id"], "instructor") if can["teaches"] else [],
                            mine=portal.assignment_for(s), window=portal.confirm_days(),
                            days_away=(s["local_date"] - portal.today_in(s["time_zone"])).days, team=team,
@@ -161,20 +180,36 @@ def class_confirm(public_id: str):
 @bp.route("/classes/<public_id>/cant-teach", methods=["GET", "POST"])
 @auth.permission_required("own.class_release")
 def class_cant_teach(public_id: str):
-    """Tell NBC you can't teach a class. It stays yours until NBC finds someone and changes it in Airtable."""
+    """12/30 meeting: "I can't teach it" unassigns the instructor at once and tells the team; a reason is needed."""
     s, _ = _my_class(public_id)
     error = None
     if request.method == "POST":
+        reason = request.form.get("reason_choice", "")
+        detail = (request.form.get("reason", "") or "").strip()
+        reason = f"{reason}: {detail}" if reason and detail else (reason or detail)
         try:
-            portal.cant_teach(s, request.form.get("reason", ""))
-            flash("Sent. NBC will find another instructor and let you know; the class stays on your list until "
-                  "they do.", "ok")
-            return redirect(url_for("teach.class_day", public_id=public_id))
+            portal.cant_teach(s, reason)
+            flash("You're unassigned from this class, and our vendor relations team has been told. Changed your "
+                  "mind? Use “Reinstate me as the instructor” below while nobody else has the class.", "ok")
+            return redirect(url_for("teach.home", tab="requests"))
         except portal.PortalError as exc:
             error = str(exc)
     return render_template("teach/cant_teach.html", s=s, mine=portal.assignment_for(s), error=error,
-                           reason=request.form.get("reason", ""), tabs=areas.tabs_for(auth.current_user())), \
-        (400 if error else 200)
+                           reasons=portal.CANT_TEACH_REASONS, reason=request.form.get("reason", ""),
+                           reason_choice=request.form.get("reason_choice", ""),
+                           tabs=areas.tabs_for(auth.current_user())), (400 if error else 200)
+
+
+@bp.post("/requests/<int:request_id>/reinstate")
+@auth.permission_required("own.classes_view")
+def request_reinstate(request_id: int):
+    try:
+        done = portal.reinstate(request_id)
+        flash("You're the instructor for this class again.", "ok")
+        return redirect(url_for("teach.class_day", public_id=done["public_id"]))
+    except portal.PortalError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("teach.home", tab="requests"))
 
 
 @bp.post("/requests/<int:request_id>/withdraw")
@@ -219,10 +254,12 @@ def open_class_request(offer_id: int):
         abort(404)
     try:
         bidding.request_class(iid, offer_id)
-        flash("Requested. NBC chooses who teaches each class; you'll see the answer here and by email.", "ok")
+        flash("Requested. NBC chooses who teaches each class; you'll see the answer under Your requests and by "
+              "email.", "ok")
     except bidding.BidError as exc:
         flash(str(exc), "error")
-    return redirect(url_for("teach.open_classes"))
+    return redirect(auth.safe_next(request.form.get("back")) if request.form.get("back") else
+                    url_for("teach.open_classes"))
 
 
 @bp.post("/bids/<int:request_id>/withdraw")
@@ -236,7 +273,8 @@ def bid_withdraw(request_id: int):
         flash("Your request is withdrawn.", "ok")
     except bidding.BidError as exc:
         flash(str(exc), "error")
-    return redirect(url_for("teach.open_classes"))
+    return redirect(auth.safe_next(request.form.get("back")) if request.form.get("back") else
+                    url_for("teach.open_classes"))
 
 
 @bp.route("/availability", methods=["GET", "POST"])
@@ -247,21 +285,27 @@ def availability():
     me = portal.my_instructor()
     if not me:
         return render_template("teach/availability.html", me=None, tabs=areas.tabs_for(auth.current_user()))
-    form = {"days": me["available_days"] or [], "times": me["available_times"] or [],
-            "classes_per_month": me["classes_per_month"] or "", "notice_needed": me["notice_needed"] or "",
-            "locations_to_avoid": me["locations_to_avoid"] or "", "away_from": "", "away_to": "", "note": ""}
+    hours = me.get("weekly_hours") or {}
+    form = {"classes_per_month": me["classes_per_month"] or "", "notice_needed": me["notice_needed"] or "",
+            "away_from": "", "away_to": "", "note": ""}
+    for d in portal.DAYS:                    # 12/30 meeting: a start and end time per day, as in Airtable
+        v = hours.get(d)
+        form[f"{d}_start"], form[f"{d}_end"] = (v[0] or "", v[1] or "") if isinstance(v, list) else ("", "")
+        form[f"{d}_off"] = "yes" if v == "NOT AVAILABLE" else ""
     clashing, error, decisions, reasons = [], None, {}, {}
     if request.method == "POST":
-        form = {"days": request.form.getlist("days"), "times": request.form.getlist("times"),
-                **{k: request.form.get(k, "") for k in ("classes_per_month", "notice_needed", "locations_to_avoid",
-                                                        "away_from", "away_to", "note")}}
+        form = {k: request.form.get(k, "") for k in ("classes_per_month", "notice_needed", "away_from", "away_to",
+                                                     "note")}
+        for d in portal.DAYS:
+            for part in ("start", "end", "off"):
+                form[f"{d}_{part}"] = request.form.get(f"{d}_{part}", "")
         decisions = {k[len("class_"):]: v for k, v in request.form.items() if k.startswith("class_")}
         reasons = {k[len("reason_"):]: v for k, v in request.form.items() if k.startswith("reason_")}
         try:
             rid, clashing = portal.request_availability(me["id"], form, decisions, reasons)
             if rid:
-                flash("Sent to NBC. Your availability changes once the operations team updates it; you'll see it "
-                      "here.", "ok")
+                flash("Sent for approval. Kim on the operations team reviews it, and your availability here changes "
+                      "once it's approved.", "ok")
                 return redirect(url_for("teach.availability"))
             error = (f"This change clashes with {len(clashing)} class{'es' if len(clashing) != 1 else ''} you're "
                      "assigned to. For each one, say whether you'll still teach it, or that you can't (NBC is told "
@@ -271,7 +315,7 @@ def availability():
     requests_ = [r for r in portal.my_requests(me["id"]) if r["kind"] == "availability"]
     return render_template("teach/availability.html", me=me, form=form, clashing=clashing, error=error,
                            decisions=decisions, reasons=reasons, requests=requests_, days=portal.DAYS,
-                           times=portal.TIMES, notice=portal.NOTICE, tabs=areas.tabs_for(auth.current_user())), \
+                           hours=portal.hour_choices(), notice=portal.NOTICE, tabs=areas.tabs_for(auth.current_user())), \
         (400 if error else 200)
 
 

@@ -1,7 +1,7 @@
 {% extends "dash/layout.html" %}
-{% block title %}Open classes{% endblock %}
-{% block heading %}Open <span class="accent">Classes</span>{% endblock %}
-{% block subhead %}<p>Classes in your cities that still need an instructor. Request the ones you'd like.</p>{% endblock %}
+{% block title %}Classes open for bidding{% endblock %}
+{% block heading %}Classes Open for <span class="accent">Bidding</span>{% endblock %}
+{% block subhead %}<p>Classes in your cities that still need an instructor. Request to teach the ones you'd like.</p>{% endblock %}
 {% block help %}<p>You see classes for the courses you're certified to teach, in the cities you teach in. NBC chooses who teaches each class and lets you know. You can withdraw a request until then.</p>{% endblock %}
 {% block panel %}
 {% if not linked %}
@@ -10,7 +10,7 @@
 </section>
 {% else %}
 <section class="panel" aria-labelledby="open-title">
-  <h2 id="open-title">{{ 'Open classes' if browse else 'You can request' }}</h2>
+  <h2 id="open-title">{{ 'Every open class' if browse else 'Classes open for bidding' }}</h2>
   <form method="get" class="toolbar class-finder" role="search" aria-label="Find open classes">
     <div class="field"><label for="zip">ZIP code</label><input type="text" inputmode="numeric" id="zip" name="zip" value="{{ zip_code }}" maxlength="5" placeholder="e.g. 23233" autocomplete="postal-code"></div>
     <div class="field"><label for="miles">Within</label>
@@ -18,7 +18,7 @@
         {% for m in miles_choices %}<option value="{{ m }}" {{ 'selected' if miles == m }}>{{ m }} miles</option>{% endfor %}
       </select></div>
     <button class="btn-small primary" type="submit">Search</button>
-    {% if browse %}<a class="btn-small plain" href="{{ url_for('teach.open_classes') }}">Just the ones I can request</a>
+    {% if browse %}<a class="btn-small plain" href="{{ url_for('teach.open_classes') }}">Just the ones open to me</a>
     {% else %}<a class="btn-small plain" href="{{ url_for('teach.open_classes', all=1) }}">See every open class</a>{% endif %}
   </form>
   {% if zip_unknown %}<p class="notice warn small" role="status">We don't have locations near ZIP {{ zip_code }}, so classes are shown by date.</p>{% endif %}
@@ -35,7 +35,7 @@
         <span class="small muted" style="max-width:240px;text-align:right">{{ o.blocked }}</span>
         {% else %}
         <form method="post" action="{{ url_for('teach.open_class_request', offer_id=o.offer_id) }}">{{ csrf_input() }}
-          <button class="btn-small primary" type="submit">Request this class</button></form>
+          <button class="btn-small primary" type="submit">Request to teach this class</button></form>
         {% endif %}
       </span>
     </li>

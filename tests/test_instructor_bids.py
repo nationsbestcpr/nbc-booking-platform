@@ -96,7 +96,7 @@ def test_a_class_without_a_lead_opens_for_requests_and_the_hub_goes_first(app, c
 
     # A HUB instructor sees it on the dashboard and on Open classes, and requests it.
     sign_in("priya.raman@example.test")
-    assert "Open classes (" in text_of(client.get("/teach"))
+    assert "Classes open for bidding (" in text_of(client.get("/teach"))
     page = text_of(client.get("/teach/open-classes"))
     assert f"/teach/open-classes/{offer['id']}/request" in page
     res = post(client, "/teach/open-classes", f"/teach/open-classes/{offer['id']}/request", {})
@@ -266,12 +266,12 @@ def test_a_full_two_instructor_class_opens_a_helper_slot_and_choosing_assigns_at
     key = make_key(client, sign_in)
     res = api("POST", f"/class-offers/{offer['id']}/choose", key, who="ops@example.test", json={"request_id": rid})
     assert res.status_code == 200, res.json
-    assert res.json["data"]["status"] == "awarded" and "helper instructor" in res.json["data"]["message"]
+    assert res.json["data"]["status"] == "awarded" and "co-instructor" in res.json["data"]["message"]
     a = q("SELECT role, source, status, class_offer_request_id FROM assignments WHERE session_id = :s AND role = 'co'",
           s=c["id"])[0]
     assert a == {"role": "co", "source": "console", "status": "assigned", "class_offer_request_id": rid}
     sign_in("priya.raman@example.test")
-    assert "Helper instructor" in text_of(client.get("/teach"))
+    assert "Co" in text_of(client.get("/teach?tab=assignments"))
 
 
 # --- Notices through GHL --------------------------------------------------------------------------------

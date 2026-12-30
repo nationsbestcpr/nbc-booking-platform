@@ -84,7 +84,11 @@ CREATE TABLE user_accounts (
   email_verified_at timestamptz,
   last_sign_in_at   timestamptz,
   created_at        timestamptz NOT NULL DEFAULT now(),
-  updated_at        timestamptz NOT NULL DEFAULT now()
+  updated_at        timestamptz NOT NULL DEFAULT now(),
+  -- 0043: birth month and year, asked once when the account is set up (the roster's Under 18 flag).
+  birth_year        smallint CONSTRAINT user_accounts_birth_year CHECK (birth_year BETWEEN 1900 AND 2100),
+  birth_month       smallint CONSTRAINT user_accounts_birth_month CHECK (birth_month BETWEEN 1 AND 12),
+  CONSTRAINT user_accounts_birth_both CHECK ((birth_year IS NULL) = (birth_month IS NULL))
 );
 COMMENT ON TABLE user_accounts IS '[OWNED] One row per person who can sign in: customer, instructor or staff. Roles say what they may do.';
 
@@ -3418,7 +3422,8 @@ CREATE TABLE team_alerts (
   kind                text NOT NULL CONSTRAINT team_alerts_kind_check CHECK (kind IN (
                         'instructor_unconfirmed', 'instructor_cant_teach', 'paid_without_seat', 'certificate_late',
                         'waitlist_skipped', 'roster_missing', 'instructor_drop_after_hours',
-                        'class_cancelled_location', 'co_instructor_released')),       -- 0026: the last four
+                        'class_cancelled_location', 'co_instructor_released',          -- 0026: the last four
+                        'class_change_low_moves')),                                       -- 0043
   desk                text NOT NULL CONSTRAINT team_alerts_desk_check CHECK (desk IN (
                         'vendor_relations', 'customer_service', 'va_manager', 'class_processing')),
   title               text NOT NULL CHECK (length(trim(title)) > 0),

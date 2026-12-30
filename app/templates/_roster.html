@@ -1,9 +1,9 @@
 {# The class roster with attendance buttons. mark_endpoint: where a mark is posted (console or teach). #}
-{% macro roster(s, students, can, mark_endpoint, show_contacts=false, link_bookings=false) %}
+{% macro roster(s, students, can, mark_endpoint, show_contacts=false, link_bookings=false, title='Class list', anchor='roster') %}
 {% set statuses = {'confirmed': ('wait', 'Booked'), 'awaiting_payment': ('wait', 'Booked (invoice)'),
                    'completed': ('ok', 'Complete'), 'no_show': ('bad', 'No show'), 'displaced': ('bad', 'Needs a new date')} %}
-<section class="panel" id="roster" aria-labelledby="roster-title">
-  <div class="panel-head"><h2 id="roster-title">Class list</h2>
+<section class="panel" id="{{ anchor }}" aria-labelledby="{{ anchor }}-title">
+  <div class="panel-head"><h2 id="{{ anchor }}-title">{{ title }}</h2>
     {% set done = students|selectattr('status', 'in', ['completed', 'no_show'])|list|length %}
     <span class="small muted num">{{ students|length }} student{{ 's' if students|length != 1 }} · {{ done }} marked · {{ students|selectattr('checked_in_at')|list|length }} checked in</span></div>
   {% if not can.class_day %}

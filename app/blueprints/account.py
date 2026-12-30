@@ -52,9 +52,12 @@ def create_account():
     form = {"first_name": "", "last_name": "", "email": request.args.get("email", "").strip()[:200],
             "intent": request.args.get("as", "student")}
     if request.method == "POST":
-        form = {k: request.form.get(k, "") for k in ("first_name", "last_name", "email", "intent")}
+        form = {k: request.form.get(k, "") for k in ("first_name", "last_name", "email", "intent", "birth_month",
+                                                     "birth_year")}
         try:
-            auth.create_account(password=request.form.get("password", ""), **form)
+            birth = _birth_for_signup(form)
+            auth.create_account(password=request.form.get("password", ""), birth=birth,
+                                **{k: v for k, v in form.items() if not k.startswith("birth_")})
             if next_url:
                 return redirect(auth.safe_next(next_url))
             return redirect(url_for("public.home", welcome=1))
@@ -62,6 +65,32 @@ def create_account():
             errors[exc.field] = exc.message
     return render_template("account/create_account.html", form=form, errors=errors,
                            **_page_args(next_url)), (400 if errors else 200)
+
+
+def _birth_for_signup(form: dict):
+    """0043: a student gives their birth month and year when they make their account (never on a booking form)."""
+    from .. import account_setup
+    if form.get("intent") == "instructor" or not (form.get("birth_month") or form.get("birth_year")):
+        return None                         # the form asks for it; an account without it is asked on the dashboard
+    try:
+        return account_setup.read_birth(form)
+    except account_setup.PasswordError as exc:
+        raise auth.SignUpError(exc.field, exc.message) from None
+
+
+@bp.post("/account/birth")
+def save_birth():
+    """0043: an account made before birth month and year were asked gives them on the dashboard."""
+    from .. import account_setup
+    user = auth.current_user()
+    if user is None:
+        return redirect(url_for("account.sign_in"))
+    try:
+        account_setup.save_birth(user.id, *account_setup.read_birth(request.form))
+        flash("Thanks, saved.", "ok")
+    except account_setup.PasswordError as exc:
+        flash(exc.message, "error")
+    return redirect(auth.safe_next(request.form.get("next")) or url_for("me.home"))
 
 
 @bp.get("/sign-in/<provider>")
@@ -113,10 +142,12 @@ def invite(token: str):
     errors: dict[str, str] = {}
     form = {"first_name": found["attendee_first_name"], "last_name": found["attendee_last_name"]}
     if request.method == "POST" and not found["account_id"]:
-        form = {k: request.form.get(k, "") for k in ("first_name", "last_name")}
+        form = {k: request.form.get(k, "") for k in ("first_name", "last_name", "birth_month", "birth_year")}
         try:
             uid = auth.create_account(email=found["attendee_email"], intent="student", welcome=False,
-                                      password=request.form.get("password", ""), **form)
+                                      password=request.form.get("password", ""),
+                                      birth=_birth_for_signup({**form, "intent": "student"}),
+                                      first_name=form["first_name"], last_name=form["last_name"])
             if invites.claim(found, uid):
                 return claimed()
         except auth.SignUpError as exc:
@@ -158,12 +189,12 @@ def choose_password():
         return redirect(url_for("account.sign_in"))
     back = auth.safe_next(request.form.get("next")) or url_for("me.home")
     try:
-        if account_setup.needs_birth_date(user.email):          # 0039: a friend gives their own date of birth
-            account_setup.save_birth_date(user.email, request.form.get("birth_date", ""))
         if account_setup.needs_phone(user.email):               # 12/30: and their own mobile, if it was left empty
             account_setup.save_phone(user.email, request.form.get("phone", ""))
         account_setup.choose_password(user.id, request.form.get("password", ""),
                                       request.form.get("confirm_password", ""))
+        if account_setup.needs_birth(user.id) and (request.form.get("birth_month") or request.form.get("birth_year")):
+            account_setup.save_birth(user.id, *account_setup.read_birth(request.form))   # 0043: once, on the account
     except account_setup.PasswordError as exc:
         flash(exc.message, "error")
         return redirect(back)

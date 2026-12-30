@@ -1428,14 +1428,20 @@ SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE tabl
   'an order keeps the buyer''s mailing address');
 SELECT pg_temp.check(EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'booking_questions_follow_up'),
   'a yes-or-no booking question can ask for a contact on Yes');
-SELECT pg_temp.check((SELECT value::text FROM app_settings WHERE key = 'business_booking_max_seats') = '24',
-  'a business books up to 24 seats online');
+SELECT pg_temp.check((SELECT value::text FROM app_settings WHERE key = 'business_booking_max_seats') = '12',
+  'a business books up to 12 seats online (0043; 9 for BLS)');
 SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'discount_codes' AND column_name = 'stripe_promotion_code_id'),
   'a discount code keeps its Stripe promotion code');
 
 -- 0042: NBC's shared Zoom room.
 SELECT pg_temp.check(EXISTS (SELECT 1 FROM app_settings WHERE key = 'virtual_join_url'),
   'online classes can fall back to NBC''s Zoom room');
+
+-- 0043: birth month and year on the account, the business seat caps.
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'user_accounts'
+                               AND column_name = 'birth_month'), 'accounts keep a birth month and year');
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM app_settings WHERE key = 'business_booking_max_seats_bls'),
+  'business BLS bookings have their own cap');
 
 \echo 'All schema checks passed.'
 ROLLBACK;

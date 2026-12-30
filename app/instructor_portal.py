@@ -40,9 +40,25 @@ def my_instructor() -> dict | None:
     return db.fetch_one("""
         SELECT i.id, i.first_name, i.full_name, i.status, i.available_days, i.available_times, i.classes_per_month,
                i.notice_needed, i.locations_to_avoid, i.availability_notes, i.availability_updated_on,
-               i.travel_radius_miles
+               i.travel_radius_miles, i.weekly_hours
           FROM instructors i WHERE i.user_account_id = :u
     """, u=user.id)
+
+
+def pay_period(class_day: date) -> dict:
+    """12/30 meeting: when a class is paid. Pay goes out on the 1st and the 15th for the month before: the 1st pays
+    classes from the 1st to the 15th of the month before, the 15th pays the 16th to the end of that month."""
+    import calendar
+    y, m = (class_day.year + 1, 1) if class_day.month == 12 else (class_day.year, class_day.month + 1)
+    if class_day.day <= 15:
+        paid, start, end = date(y, m, 1), date(class_day.year, class_day.month, 1), date(class_day.year,
+                                                                                          class_day.month, 15)
+    else:
+        last = calendar.monthrange(class_day.year, class_day.month)[1]
+        paid, start, end = date(y, m, 15), date(class_day.year, class_day.month, 16), date(class_day.year,
+                                                                                            class_day.month, last)
+    return {"paid_on": paid, "start": start, "end": end,
+            "label": f"Paid {paid:%b} {paid.day} (for classes {start:%b} {start.day} to {end.day})"}
 
 
 def confirm_days() -> int:
@@ -81,29 +97,74 @@ def confirm(s: dict) -> None:
 
 # --- "I can't teach this class" ----------------------------------------------------------------
 
+CANT_TEACH_REASONS = ("Illness or emergency", "Schedule conflict", "Travel or distance", "Personal reasons", "Other")
+
+
 def cant_teach(s: dict, reason: str) -> int:
+    """12/30 meeting: "I can't teach it" takes the instructor off the class at once (their assignment is released by
+    them) and tells the team, who find someone else and update Airtable. Until Airtable names someone else, the
+    sync doesn't put them back (app/integrations/airtable_instructors.py). They can take it back with
+    reinstate() while nobody else has the class."""
     a = assignment_for(s)
     reason = (reason or "").strip()
     if not a or a["status"] != "assigned":
-        raise PortalError("You can only send this for a class you're assigned to.")
+        raise PortalError("You can only do this for a class you're assigned to.")
     if a["notice"]:
-        raise PortalError("NBC already has your notice for this class.")
+        raise PortalError("You've already been unassigned from this class.")
     if len(reason) < 3:
-        raise PortalError("Tell NBC why, in a few words (they'll find another instructor).")
+        raise PortalError("Please give a reason.")
     try:
         with db.transaction() as conn:
             rid = conn.execute(text("""
                 INSERT INTO instructor_requests (instructor_id, kind, assignment_id, reason, created_by_user_id)
                 VALUES (:i, 'cant_teach', :a, :why, :u) RETURNING id
             """), {"i": a["instructor_id"], "a": a["id"], "why": reason[:2000], "u": auth.current_user().id}).scalar_one()
-            conn.execute(text("UPDATE assignments SET confirmed_at = NULL, confirmed_by_user_id = NULL WHERE id = :a"),
-                         {"a": a["id"]})
+            conn.execute(text("""UPDATE assignments SET status = 'released', released_at = now(), released_by = 'instructor',
+                                        release_reason = :why, confirmed_at = NULL, confirmed_by_user_id = NULL
+                                  WHERE id = :a"""), {"a": a["id"], "why": "Unassigned themselves: " + reason[:300]})
             audit.record(conn, "instructor_request.cant_teach", "instructor_request", rid,
-                         after={"session_id": s["id"], "reason": reason[:200]})
+                         after={"session_id": s["id"], "reason": reason[:200], "unassigned": True})
             _cant_teach_alert(conn, rid)
     except DBAPIError as exc:
         raise PortalError(_db_message(exc)) from None
     return rid
+
+
+def reinstate(request_id: int) -> dict:
+    """Take back "I can't teach it": the instructor is the class's instructor again, if the class is still on and
+    nobody else has taken their place. Returns the class's public id."""
+    user = auth.current_user()
+    try:
+        with db.transaction() as conn:
+            r = conn.execute(text("""
+                SELECT r.id, r.assignment_id, a.session_id, a.role, a.status, a.released_by, s.public_id,
+                       s.status AS class_status, s.starts_at
+                  FROM instructor_requests r JOIN instructors i ON i.id = r.instructor_id
+                  JOIN assignments a ON a.id = r.assignment_id JOIN sessions s ON s.id = a.session_id
+                 WHERE r.id = :r AND i.user_account_id = :u AND r.kind = 'cant_teach' AND r.status = 'open'
+                 FOR NO KEY UPDATE OF r, a
+            """), {"r": request_id, "u": user.id}).mappings().first()
+            if r is None:
+                raise PortalError("That can't be taken back any more.")
+            if r["class_status"] != "scheduled" or r["starts_at"] <= datetime.now(r["starts_at"].tzinfo):
+                raise PortalError("The class isn't on any more, so you can't be put back on it.")
+            if r["status"] == "released" and r["released_by"] == "instructor":
+                if conn.execute(text("""SELECT 1 FROM assignments WHERE session_id = :s AND role = :role
+                                          AND status = 'assigned'"""), {"s": r["session_id"], "role": r["role"]}).first():
+                    raise PortalError("Another instructor has this class now. Call vendor relations at 434-200-8442.")
+                conn.execute(text("""UPDATE assignments SET status = 'assigned', released_at = NULL, released_by = NULL,
+                                            release_reason = NULL WHERE id = :a"""), {"a": r["assignment_id"]})
+            conn.execute(text("UPDATE instructor_requests SET status = 'withdrawn' WHERE id = :r"), {"r": r["id"]})
+            audit.record(conn, "instructor_request.reinstate", "instructor_request", r["id"],
+                         after={"session_id": r["session_id"]})
+            from . import alerts
+            alerts.raise_alert(conn, "instructor_cant_teach", f"instructor_reinstated:{r['id']}",
+                               "An instructor took back their unassignment",
+                               detail="They're the class's instructor again; nothing to find.",
+                               session_id=r["session_id"])
+    except DBAPIError as exc:
+        raise PortalError(_db_message(exc)) from None
+    return {"public_id": str(r["public_id"])}
 
 
 def _cant_teach_alert(conn, request_id: int) -> None:
@@ -170,13 +231,46 @@ def my_requests(instructor_id: int) -> list[dict]:
 
 # --- Availability ------------------------------------------------------------------------------
 
+def hour_choices() -> list[str]:
+    """Half-hour steps from 6:00 AM to 10:00 PM, as Airtable's Mon Start .. Sun End hold them ("8:00 AM")."""
+    out = []
+    for minutes in range(6 * 60, 22 * 60 + 1, 30):
+        h, m = divmod(minutes, 60)
+        out.append(f"{(h - 1) % 12 + 1}:{m:02d} {'AM' if h < 12 else 'PM'}")
+    return out
+
+
+def _minutes(label: str) -> int:
+    t = datetime.strptime(label.strip().upper(), "%I:%M %p")
+    return t.hour * 60 + t.minute
+
+
 def _clean(form: dict) -> dict:
-    days = [d for d in DAYS if d in form.get("days", [])]
-    times = [t for t in TIMES if t in form.get("times", [])]
+    """12/30 meeting: availability is a start and end time for each day of the week, as in Airtable's instructor
+    table (Mon Start .. Sun End), not morning / afternoon / evening; no locations to avoid. The days and times of
+    day are worked out from the hours, for the database's check against assigned classes."""
+    choices = set(hour_choices())
+    weekly, days, times = {}, [], set()
+    for d in DAYS:
+        start, end = (form.get(f"{d}_start") or "").strip(), (form.get(f"{d}_end") or "").strip()
+        if form.get(f"{d}_off") == "yes" or not (start or end):
+            weekly[d] = "NOT AVAILABLE"
+            continue
+        if start not in choices or end not in choices:
+            raise PortalError(f"{d}: choose a start and an end time, or tick Not available.")
+        a, b = _minutes(start), _minutes(end)
+        if b <= a:
+            raise PortalError(f"{d}: the end time must be after the start time.")
+        weekly[d] = [start, end]
+        days.append(d)
+        if a < 12 * 60:
+            times.add("Morning")
+        if a < 17 * 60 and b > 12 * 60:
+            times.add("Afternoon")
+        if b > 17 * 60:
+            times.add("Evening")
     if not days:
-        raise PortalError("Tick at least one day you can teach.")
-    if not times:
-        raise PortalError("Tick at least one time of day you can teach.")
+        raise PortalError("Give at least one day with a start and an end time.")
     per_month = (form.get("classes_per_month") or "").strip()
     if per_month and not re.fullmatch(r"\d{1,2}", per_month):
         raise PortalError("Classes per month is a number, like 4.")
@@ -193,9 +287,8 @@ def _clean(form: dict) -> dict:
         raise PortalError("Enter the first day you're away.")
     if f and t and t < f:
         raise PortalError("The last day away is before the first.")
-    return {"available_days": days, "available_times": times,
+    return {"weekly_hours": weekly, "available_days": days, "available_times": [x for x in TIMES if x in times],
             "classes_per_month": int(per_month) if per_month else None, "notice_needed": notice or None,
-            "locations_to_avoid": (form.get("locations_to_avoid") or "").strip()[:1000] or None,
             "away_from": f.isoformat() if f else None, "away_to": (t or f).isoformat() if f else None,
             "note": (form.get("note") or "").strip()[:2000] or None}
 

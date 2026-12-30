@@ -429,7 +429,7 @@ def instructor_picks() -> list[tuple[str, str]]:
          WHERE a.email LIKE :d AND a.status = 'active' AND x.role = 'co' AND x.status = 'assigned' AND s.starts_at > now()
          ORDER BY s.starts_at LIMIT 1""", d="%@" + INSTRUCTOR_DOMAIN)
     if helper:
-        picks.append(("Helper instructor", helper["email"]))
+        picks.append(("Co-instructor", helper["email"]))
     online = db.fetch_one("""
         SELECT a.email FROM assignments x JOIN instructors i ON i.id = x.instructor_id
           JOIN user_accounts a ON a.id = i.user_account_id JOIN sessions s ON s.id = x.session_id

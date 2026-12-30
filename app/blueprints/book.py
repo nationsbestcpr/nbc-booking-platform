@@ -118,13 +118,21 @@ def _biz_min() -> int:
         return 2
 
 
-def _biz_max(seats_left: int) -> int:
-    """Most seats a business can book online (0041: 24; 25 or more is priced by the team)."""
+def _biz_cap(s: dict) -> int:
+    """Most seats a business can book online for this course (0043, 12/30 meeting: 9 for BLS, 12 for every other
+    course); bigger groups are priced by the team."""
+    bls = db.fetch_value("SELECT code = 'BLS' FROM course_families WHERE id = :f", f=s.get("course_family_id"))
+    key, default = ("business_booking_max_seats_bls", 9) if bls else ("business_booking_max_seats", 12)
     try:
-        most = int(booking_setup.setting("business_booking_max_seats", 24))
+        return int(booking_setup.setting(key, default))
     except (TypeError, ValueError):
-        most = 24
-    return max(_biz_min(), min(most, checkout.MAX_SEATS_PER_ORDER, max(seats_left, 1)))
+        return default
+
+
+def _biz_max(s: dict, seats_left: int | None = None) -> int:
+    """Most seats this business booking can take: the course's cap, the seats left, the order limit."""
+    left = s["seats_left"] if seats_left is None else seats_left
+    return max(_biz_min(), min(_biz_cap(s), checkout.MAX_SEATS_PER_ORDER, max(left, 1)))
 
 
 def _friend_max(s: dict, btype: str, seats: int, extras: dict) -> int:
@@ -138,14 +146,14 @@ def _friend_max(s: dict, btype: str, seats: int, extras: dict) -> int:
     return max(0, min(most, s["seats_left"] - seats))
 
 
-def _seats_for(btype: str, raw, seats_left: int) -> int:
+def _seats_for(btype: str, raw, s: dict, seats_left: int | None = None) -> int:
     if btype == "individual":
         return 1
     try:
         n = int(raw or _biz_min())
     except ValueError:
         n = _biz_min()
-    return max(_biz_min(), min(n, _biz_max(seats_left)))
+    return max(_biz_min(), min(n, _biz_max(s, seats_left)))
 
 
 # 0041 (12/29 test review): what a student must have when they already own a virtual kit, by course.
@@ -167,11 +175,35 @@ def _extras(s: dict, btype: str = "individual") -> dict:
             "kit_ok": online and virtual.can_ship_kit(s["starts_at"]), "kit_days": virtual.kit_days() if online else 0,
             "kit_items": {o["id"]: KIT_ITEMS.get(o.get("short_name") or "", KIT_ITEMS["A&P"]) for o in s["offers"]}
             if online else {}, "supplies": supplies,
-            "questions": booking_setup.questions_for(s), "addons": booking_setup.addons_for(s),
-            # 0041: date of birth on individual bookings; a business's people give theirs when they set up their account.
-            "ask_birth_date": bool(booking_setup.setting("require_birth_date", False)) and btype == "individual",
+            **_questions(s, btype), "addons": booking_setup.addons_for(s),
+            # 0043 (12/30 meeting): no date of birth on any registration form; each student gives their birth month
+            # and year once, when they set up their account (app/account_setup.py).
+            "ask_birth_date": False,
             "friend": baf, "friend_prices": {o["id"]: booking_setup.friend_price(o["price_cents"])
                                              for o in s["offers"]}}
+
+
+def _questions(s: dict, btype: str) -> dict:
+    """The registration questions, and on a business booking the certificate copy question taken out (0043, 12/30
+    meeting): the employer is recorded as a certificate recipient for every student they register, and those
+    students aren't asked. -> {"questions": {...}, "copy_question": the question or None}."""
+    q = booking_setup.questions_for(s)
+    copy_q = next((x for x in q["attendee"] + q["booking"] if x.get("follow_up") == "contact"), None)
+    if btype == "business" and copy_q:
+        q = {k: [x for x in v if x["id"] != copy_q["id"]] for k, v in q.items()}
+    return {"questions": q, "copy_question": copy_q if btype == "business" else None}
+
+
+def _employer_copy(extras: dict, buyer: dict, business: dict | None, people: list) -> None:
+    """A business booking: every student's certificate copy goes to the person who registered them."""
+    q = extras.get("copy_question")
+    if not q:
+        return
+    who = f"{buyer['first_name']} {buyer['last_name']}".strip()
+    if business and business.get("name"):
+        who = f"{who}, {business['name']}"
+    for p in people:
+        p.answers = {**(p.answers or {}), q["id"]: f"Yes: {who} <{buyer['email']}>"}
 
 
 def _error_step(error: str | None) -> int:
@@ -207,7 +239,7 @@ def _render(s: dict, *, seats: int, form, buyer: dict, error: str | None, produc
     user = auth.current_user()
     mail = form if form else {f"mail_{k[5:]}": v for k, v in _last_address(user.id if user else None).items()}
     return render_template("public/book.html", s=s, seats=seats, form=form, buyer=buyer, error=error,
-                           error_step=_error_step(error or wl_error), mail=mail, biz_max=_biz_max(s["seats_left"]),
+                           error_step=_error_step(error or wl_error), mail=mail, biz_max=_biz_max(s), biz_cap=_biz_cap(s),
                            card_note=replacing_enrollware(),
                            product_id=product_id, online=checkout.online_booking(),
                            testing=checkout.test_checkout(), wait=waitlist.terms(s), wl_form=wl_form or {},
@@ -234,7 +266,7 @@ def form(public_id: str):
     btype = _booking_type(request.args.get("as"))
     if btype == "business" and s["seats_left"] < _biz_min():
         btype = "individual"
-    seats = _seats_for(btype, request.args.get("seats"), s["seats_left"])
+    seats = _seats_for(btype, request.args.get("seats"), s)
     return _render(s, seats=seats, form={}, buyer=_buyer(user) if user else {}, error=None,
                    product_id=request.args.get("product", type=int), btype=btype)
 
@@ -246,22 +278,20 @@ def _attendee(f, i: int, who: str, extras: dict, *, friend: bool = False) -> tup
     if not (first and last and checkout.EMAIL.match(email)):
         return None, f"{who}: enter {'your friend' if friend else 'the attendee'}'s first name, last name and email."
     person = checkout.Person(first, last, email, is_friend=friend)
-    # 12/30: someone else's mobile, date of birth and questions are optional here; whatever is left empty they give
-    # when they first sign in (the "Choose your password" window asks for the phone and date of birth).
+    # 0043 (12/30 meeting): a phone number for every attendee, extra seats and friends included. No date of birth:
+    # they give their birth month and year when they set up their account.
     raw_phone = f.get(f"a{i}_phone", "").strip()
     phone = checkout.normalise_phone(raw_phone) if raw_phone else None
-    if raw_phone and not phone:
-        return None, f"{who}: check the mobile phone number, or leave it empty for them to add."
+    if not phone:
+        return None, (f"{who}: enter {'your friend' if friend else 'the attendee'}'s phone number."
+                      if not raw_phone else f"{who}: check the phone number.")
     person.phone_e164 = phone
-    if not friend:
-        person.birth_date, error = _birth_date(f, f"a{i}_dob", who, extras, optional=True)
-        if error:
-            return None, error
     error = _kit_choice(f, i, who, extras, person)
     if error:
         return None, error
-    person.answers, error = booking_setup.read_answers(f, extras["questions"]["attendee"], f"a{i}", who,
-                                                       optional=True)
+    # A friend answers the registration questions themselves when they set up their account (12/30 meeting).
+    person.answers, error = ({}, None) if friend else booking_setup.read_answers(
+        f, extras["questions"]["attendee"], f"a{i}", who, optional=True)
     person.addon_ids = booking_setup.read_addons(f, extras["addons"]["seat"], f"a{i}")
     person.addon_classes = _addon_classes(f, extras, f"a{i}", person.addon_ids)
     return person, error
@@ -305,7 +335,7 @@ def submit(public_id: str):
     f = request.form
     btype = _booking_type(f.get("booking_type"))
     extras = _extras(s, btype)
-    seats = _seats_for(btype, f.get("seats"), checkout.MAX_SEATS_PER_ORDER)
+    seats = _seats_for(btype, f.get("seats"), s, checkout.MAX_SEATS_PER_ORDER)
     buyer = _buyer(user, f)
     business = None
     mailing = None
@@ -342,9 +372,7 @@ def submit(public_id: str):
     if not error:
         for i in range(seats):
             if i == 0 and f.get("buyer_attends", "yes") == "yes":
-                me.birth_date, error = _birth_date(f, "a0_dob", "You", extras)
-                if not error:
-                    me.answers, error = booking_setup.read_answers(f, extras["questions"]["attendee"], "a0", "You")
+                me.answers, error = booking_setup.read_answers(f, extras["questions"]["attendee"], "a0", "You")
                 if not error:
                     me.addon_ids = booking_setup.read_addons(f, extras["addons"]["seat"], "a0")
                     me.addon_classes = _addon_classes(f, extras, "a0", me.addon_ids)
@@ -358,6 +386,8 @@ def submit(public_id: str):
                     attendees.append(person)
             if error:
                 break
+    if not error and btype == "business":
+        _employer_copy(extras, buyer, business, attendees)
     if not error and f.get("agree_terms") != "yes":
         error = "Read and agree to the terms to book."
     elif not error and (s.get("delivery_mode") == "blended" or extras["virtual"]) and f.get("agree_online") != "yes":

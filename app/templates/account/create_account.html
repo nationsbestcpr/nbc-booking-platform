@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "account/_ways_in.html" as ways with context %}
+{% import "_birth_fields.html" as bfd with context %}
 {% block title %}Create an account{% endblock %}
 {% macro field_error(name) %}{% if errors[name] %}<span class="error" id="{{ name }}-error">{{ errors[name] }}</span>{% endif %}{% endmacro %}
 {% macro invalid(name) %}{% if errors[name] %}aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}{% endmacro %}
@@ -57,12 +58,23 @@
         <span class="hint">Classes someone else booked for this email show up once Google or Microsoft confirm it's yours.</span>
         {{ field_error('email') }}
       </div>
+      <div data-birth-for-students>{{ bfd.birth_fields(form, errors) }}</div>
       <div class="field">
         <label for="password">Password</label>
         <input type="password" id="password" name="password" autocomplete="new-password" minlength="{{ config.PASSWORD_MIN_LENGTH }}" required {{ invalid('password') }}>
         <span class="hint">At least {{ config.PASSWORD_MIN_LENGTH }} characters.</span>
         {{ field_error('password') }}
       </div>
+      <script>
+        (function () {
+          var box = document.querySelector('[data-birth-for-students]');
+          function show() { var t = document.querySelector('input[name="intent"]:checked');
+            var student = !t || t.value !== 'instructor'; box.hidden = !student;
+            box.querySelectorAll('select').forEach(function (s) { s.required = student; s.disabled = !student; }); }
+          document.querySelectorAll('input[name="intent"]').forEach(function (r) { r.addEventListener('change', show); });
+          show();
+        })();
+      </script>
       <button class="pill red" type="submit" style="align-self:flex-start">Create account <span class="arrow" aria-hidden="true">→</span></button>
       <p class="small">Already have an account? <a href="{{ url_for('account.sign_in', next=next or None) }}"><strong>Sign in</strong></a></p>
     </form>

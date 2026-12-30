@@ -1,7 +1,8 @@
 """12/29 meeting (Bre, Jennifer): individual or business bookings, Bring a Friend for up to two friends at $75,
 required phone, date of birth and terms, credits paused, the 5-hour online cutoff, Enrollware's questions."""
-
 from __future__ import annotations
+
+import pytest
 
 import re
 
@@ -38,8 +39,8 @@ def test_individual_is_one_seat_and_business_asks_for_its_details(fake, on_sale,
 
 def test_phone_birth_date_and_terms_are_required(fake, on_sale, client, no_stripe):
     signed_in_as(client, unique_email("req"))
-    for missing, says in (("buyer_phone", "mobile phone"), ("a0_dob", "date of birth"),
-                          ("agree_terms", "agree to the terms"), ("mail_zip", "mailing address")):
+    for missing, says in (("buyer_phone", "mobile phone"), ("agree_terms", "agree to the terms"),
+                          ("mail_zip", "mailing address")):
         res = booking_form(client, on_sale, extra={missing: ""})
         assert res.status_code == 400 and says in text_of(res), missing
     res = client.get("/book/terms/class")
@@ -63,11 +64,14 @@ def test_two_friends_at_the_friend_price_with_their_phones_and_no_birth_dates(fa
             "product_id": order_product(q, order)}
     for k, email in enumerate(pals):
         data.update({f"a{k}_first": f"Pal{k}", f"a{k}_last": "Friend", f"a{k}_email": email})
-    # 12/30: a friend's phone is asked but optional (they add it at their first sign-in); a bad one is refused.
-    data.update({"a0_phone": "12", "a1_phone": ""})
+    # 12/30 meeting: every friend needs a phone number, and a bad one is refused.
+    data.update({"a0_phone": "12", "a1_phone": "(757) 555-0142"})
     res = client.post(f"/book/{on_sale['public_id']}/friend", data=data)
-    assert res.status_code == 400 and "mobile phone" in text_of(res)
-    data.update({"a0_phone": "(757) 555-0141"})
+    assert res.status_code == 400 and "check the phone number" in text_of(res)
+    data.update({"a0_phone": "(757) 555-0141", "a1_phone": ""})
+    res = client.post(f"/book/{on_sale['public_id']}/friend", data=data)
+    assert res.status_code == 400 and "phone number" in text_of(res)
+    data.update({"a0_phone": "(757) 555-0141", "a1_phone": "(757) 555-0142"})
     res = client.post(f"/book/{on_sale['public_id']}/friend", data=data)
     assert res.status_code == 303, text_of(res)
     friends = q("""SELECT r.* FROM registrations r JOIN orders o ON o.id = r.order_id
@@ -94,20 +98,23 @@ def book_friend(client, q, on_sale, email, phone="(757) 555-0150"):
         "a0_phone": phone})
 
 
-def test_a_friend_gives_their_birth_date_when_choosing_their_password(app, fake, on_sale, client, q, setting,
-                                                                      no_stripe):
+def test_a_friend_gives_their_birth_month_and_year_when_choosing_their_password(app, fake, on_sale, client, q,
+                                                                                setting, no_stripe):
+    """0043: the friend's account asks for birth month and year in the "Choose your password" window."""
     from app import account_setup
-    setting("require_birth_date", True)
     signed_in_as(client, unique_email("host"))
     pal = unique_email("pal")
     res = book_friend(client, q, on_sale, pal)
     assert res.status_code == 303, text_of(res)
+    uid = q("SELECT id FROM user_accounts WHERE email = :e", e=pal)[0]["id"]
     with app.app_context():
-        assert account_setup.needs_birth_date(pal)
-        account_setup.save_birth_date(pal, "1995-07-08")
-        assert not account_setup.needs_birth_date(pal)
-    assert str(q("SELECT attendee_birth_date FROM registrations WHERE attendee_email = :e", e=pal)[0][
-        "attendee_birth_date"]) == "1995-07-08"
+        assert account_setup.needs_birth(uid)
+        with pytest.raises(account_setup.PasswordError):
+            account_setup.read_birth({"birth_month": "13", "birth_year": "1995"})
+        account_setup.save_birth(uid, 1995, 7)
+        assert not account_setup.needs_birth(uid)
+    assert q("SELECT birth_year, birth_month FROM user_accounts WHERE id = :u", u=uid)[0] == {"birth_year": 1995,
+                                                                                         "birth_month": 7}
 
 
 def test_credits_are_paused_for_students(app, fake, on_sale, client, q, no_stripe):

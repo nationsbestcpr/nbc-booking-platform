@@ -67,6 +67,7 @@ def tick() -> dict:
                        ("alerts", alerts.scan),
                        ("cancelled_classes", class_changes.notify_cancelled),
                        ("helper_cutoff", class_changes.co_cutoff),
+                       ("class_change_low_moves", class_changes.low_moves),
                        ("jobs", lambda: {k: v for k, v in outbox.run_due().items() if v}),
                        ("airtable", lambda: airtable_sync.run("schedule") if airtable_due() else None),
                        ("bids", bidding.tick)):

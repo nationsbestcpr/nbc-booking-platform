@@ -128,7 +128,7 @@
             <select id="seats-pick" data-seats-pick data-base="{{ url_for('book.form', public_id=s.public_id) }}">
               {% for n in range(biz_min, biz_max + 1) %}<option value="{{ n }}" {{ 'selected' if n == seats }}>{{ n }} seats</option>{% endfor %}
             </select>
-            <span class="hint">Each person gets their own seat and certificate. Booking 25 or more? Email info@nationsbestcpr.com or call 434-386-7910 for group pricing.</span>
+            <span class="hint">Each person gets their own seat and certificate. Booking more than {{ biz_cap }}? Email info@nationsbestcpr.com or call 434-386-7910 for group pricing.</span>
             {% if tiers %}<p class="small tier-list"><strong>Business rates:</strong> {% for t in tiers %}{{ tier_label(t) }}{{ ' · ' if not loop.last }}{% endfor %}.</p>{% endif %}
           </div>
           {% endif %}
@@ -157,9 +157,9 @@
             <div class="field"><label for="bp">Mobile phone</label><input type="tel" inputmode="tel" id="bp" name="buyer_phone" value="{{ form.buyer_phone or buyer.phone }}" autocomplete="tel" required><span class="hint">For class updates and reminders.</span></div>
           </div>
 
-          <fieldset class="field address" aria-describedby="mail-hint">
+          <fieldset class="field address"{% if virtual %} aria-describedby="mail-hint"{% endif %}>
             <legend>Mailing address</legend>
-            <span class="hint" id="mail-hint">Your laminated certification card is mailed here{% if virtual %}, and your kit ships here{% endif %}.</span>
+            {% if virtual %}<span class="hint" id="mail-hint">Your virtual training kit ships here.</span>{% endif %}
             <div class="field"><label for="mail_line1">Street address</label><input type="text" id="mail_line1" name="mail_line1" value="{{ mail.mail_line1 or '' }}" autocomplete="address-line1" maxlength="120" required></div>
             <div class="field"><label for="mail_line2">Apartment, suite or unit <span class="muted">(optional)</span></label><input type="text" id="mail_line2" name="mail_line2" value="{{ mail.mail_line2 or '' }}" autocomplete="address-line2" maxlength="120"></div>
             <div class="row-city">
@@ -204,7 +204,7 @@
         <section class="step" data-step="3" aria-labelledby="step3-title">
           <h2 id="step3-title">Who's attending</h2>
           <div class="notice email-rule" role="note">
-            <p><strong>Each person needs their own email.</strong> The Red Cross sends each certificate to that person's own email. For anyone you book for, only their name and email are needed now: they add their mobile phone{{ ' and date of birth' if ask_birth_date }} when they first sign in.</p>
+            <p>Each student requires a unique email address.</p>
           </div>
           <p class="alert" role="alert" id="email-clash" hidden></p>
           {% for i in range(seats) %}
@@ -222,14 +222,11 @@
                 <div class="field"><label for="a{{ i }}l">Last name</label><input type="text" id="a{{ i }}l" name="a{{ i }}_last" value="{{ form.get('a%d_last' % i, '') }}" data-required-when-shown data-name-part="last"></div>
               </div>
               <div class="row-2">
-                <div class="field"><label for="a{{ i }}e">Their own email</label><input type="email" id="a{{ i }}e" name="a{{ i }}_email" value="{{ form.get('a%d_email' % i, '') }}" data-required-when-shown></div>
-                <div class="field"><label for="a{{ i }}p">Their mobile phone <span class="muted">(optional)</span></label><input type="tel" inputmode="tel" id="a{{ i }}p" name="a{{ i }}_phone" value="{{ form.get('a%d_phone' % i, '') }}"></div>
+                <div class="field"><label for="a{{ i }}e">Email</label><input type="email" id="a{{ i }}e" name="a{{ i }}_email" value="{{ form.get('a%d_email' % i, '') }}" data-required-when-shown></div>
+                <div class="field"><label for="a{{ i }}p">Phone</label><input type="tel" inputmode="tel" id="a{{ i }}p" name="a{{ i }}_phone" value="{{ form.get('a%d_phone' % i, '') }}" data-required-when-shown></div>
               </div>
               <p class="hint small invite-note">Upon registration, they'll receive their own confirmation email with the class details.</p>
             </div>
-            {% if ask_birth_date %}
-            <div class="field dob-field"><label for="a{{ i }}d">{% if i == 0 %}<span data-dob-mine>Date of birth</span><span data-dob-theirs hidden>Their date of birth <span class="muted">(optional)</span></span>{% else %}Their date of birth <span class="muted">(optional)</span>{% endif %}</label><input type="date" id="a{{ i }}d" name="a{{ i }}_dob" value="{{ form.get('a%d_dob' % i, '') }}" autocomplete="{{ 'bday' if i == 0 else 'off' }}" {{ 'required data-dob-me' if i == 0 }}></div>
-            {% endif %}
             {% if i > 0 and questions.attendee %}
             <div class="questions seat-questions">
               <p class="small"><strong>Their registration questions</strong> <span class="muted">(optional: they can answer later)</span></p>
@@ -260,7 +257,12 @@
           </div>
           {% endif %}
           {% if not addons.seat and not addons.booking and not virtual %}<p class="muted">No extras for this class.</p>{% endif %}
-          {% if virtual %}{% for i in range(seats) %}{{ bf.kit_section(i, seats > 1, 'Seat %d' % (i + 1)) }}{% endfor %}{% endif %}
+          {% if virtual %}
+          <div class="notice ship-to" role="note" data-ship-to>
+            <p><strong>Your kit ships to:</strong> <span data-ship-address>the mailing address in step 2</span>. <button type="button" class="link-btn" data-goto="2">Change it</button></p>
+            <p class="small">Check it now: a kit that arrives late means you can't take the class.</p>
+          </div>
+          {% for i in range(seats) %}{{ bf.kit_section(i, seats > 1, 'Seat %d' % (i + 1)) }}{% endfor %}{% endif %}
 
           <div class="field credit-field">
             <label for="credit_code">Promo code <span class="muted">(optional)</span></label>
@@ -448,11 +450,6 @@
             var me = form.querySelector('input[name="buyer_attends"]:checked');
             var first = form.querySelector('.first-seat .someone-fields');
             if (first) first.hidden = !me || me.value === 'yes';
-            // Seat 1's date of birth is required only when it's the booker's own seat (12/30).
-            var mine = !me || me.value === 'yes', dob = form.querySelector('[data-dob-me]');
-            if (dob) dob.required = mine;
-            form.querySelectorAll('[data-dob-mine]').forEach(function (el) { el.hidden = !mine; });
-            form.querySelectorAll('[data-dob-theirs]').forEach(function (el) { el.hidden = mine; });
           }
 
           // ---- names of the people, for the extras and review steps ----
@@ -466,8 +463,15 @@
           function names() { form.querySelectorAll('[data-seat-name]').forEach(function (el) { el.textContent = personName(Number(el.dataset.seatName)); }); }
 
           // ---- the running total ----
+          function shipTo() {
+            var box = form.querySelector('[data-ship-address]'); if (!box) return;
+            var v = function (n) { return ((form.querySelector('[name="' + n + '"]') || {}).value || '').trim(); };
+            var line = [v('mail_line1'), v('mail_line2'), v('mail_city'), (v('mail_state') + ' ' + v('mail_zip')).trim()]
+              .filter(Boolean).join(', ');
+            box.textContent = line || 'the mailing address in step 2';
+          }
           function update() {
-            toggles(); names();
+            toggles(); names(); shipTo();
             var p = form.querySelector('input[name="product_id"]:checked');
             if (!p || !total) return;
             var seats = parseInt(total.dataset.seats, 10), sum = seats * parseInt(p.dataset.price, 10);

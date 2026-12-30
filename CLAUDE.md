@@ -55,7 +55,7 @@ and `docs/database-architecture.md` before changing data or integrations.
   A customer account is a `student` from the start (the database also makes a
   role-less account a student when a seat is paid for); instructor and
   Superadmin roles only by an admin; an instructor or Superadmin books with a
-  separate student account. Helper / co-instructor is never an account role:
+  separate student account. A co-instructor is never an account role:
   it is per class (`assignments.role`). `signup_intent` grants nothing.
 - Passwords: werkzeug scrypt hashes only, one generic error for any failed
   sign-in, lockout after repeated failures. Every POST form includes
@@ -67,8 +67,9 @@ and `docs/database-architecture.md` before changing data or integrations.
   buttons with the arrow circle, "| label |" eyebrows, two-tone headings.
 
 ## Copy
-- Customer- and staff-facing text is plain English: "helper instructor", not
-  "co-instructor" in the UI; "city", not "metro"; no tool names (GHL, Airtable)
+- Customer- and staff-facing text is plain English: "co-instructor" for an
+  assignment's second instructor (12/30 meeting; "helper" is a separate,
+  non-certified role); "city", not "metro"; no tool names (GHL, Airtable)
   on customer pages.
 
 ## Checks before a PR

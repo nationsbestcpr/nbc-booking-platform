@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 from sqlalchemy import text
 
-from .. import areas, auth, booking_setup, classes, db, history, invites, selfservice
+from .. import account_setup, areas, auth, booking_setup, classes, db, history, invites, selfservice
 from ..filters import money
 from ..integrations.outbox import enqueue
 
@@ -58,7 +58,8 @@ def home():
                            community_url=community, company=company,
                            more_past=len(mine["past"]) > 10, waiting=waiting, found=found,
                            others=booked_for_others, invite_status=invite_status,
-                           friend=booking_setup.bring_a_friend(), tabs=areas.tabs_for(user))
+                           friend=booking_setup.bring_a_friend(), needs_birth=account_setup.needs_birth(user.id),
+                           tabs=areas.tabs_for(user))
 
 
 @bp.post("/my/invites/<reg_public_id>/resend")

@@ -184,23 +184,25 @@ def test_the_mailing_address_is_kept_on_the_booking_and_required(on_sale, client
     assert res.status_code == 400 and "mailing address" in text_of(res).lower()
 
 
-def test_someone_elses_phone_and_birth_date_wait_for_their_first_sign_in(on_sale, client, q, no_stripe, app):
-    """12/30: booking for someone else needs only their name and email; they give their mobile (and date of birth)
-    in the "Choose your password" window."""
-    from app import account_setup, booking_setup
+def test_someone_elses_phone_is_required_and_birth_comes_from_their_account(on_sale, client, q, no_stripe, app):
+    """12/30 meeting (0043): every attendee needs a phone number; nobody gives a date of birth on the booking form,
+    each student gives their birth month and year once, on their account."""
+    from app import account_setup
     buyer, staff = unique_email("boss"), unique_email("crew")
     signed_in_as(client, buyer)
-    res = booking_form(client, on_sale, attends="no", others=[("Sam", staff)], extra={"a0_phone": "", "a0_dob": ""})
+    res = booking_form(client, on_sale, attends="no", others=[("Sam", staff)], extra={"a0_phone": ""})
+    assert res.status_code == 400 and "the attendee's phone number" in text_of(res)
+    page = text_of(client.get(f"/book/{on_sale['public_id']}"))
+    assert 'name="a0_dob"' not in page and "Date of birth" not in page
+    res = booking_form(client, on_sale, attends="no", others=[("Sam", staff)])
     assert res.status_code == 303, text_of(res)
-    seat = q("SELECT attendee_phone_e164, attendee_birth_date FROM registrations WHERE lower(attendee_email) = :e",
-             e=staff)[0]
-    assert seat["attendee_phone_e164"] is None
-    with app.test_request_context():
-        assert account_setup.needs_phone(staff)
-        account_setup.save_phone(staff, "(757) 555-0199")
-        assert not account_setup.needs_phone(staff)
     assert q("SELECT attendee_phone_e164 FROM registrations WHERE lower(attendee_email) = :e",
-             e=staff)[0]["attendee_phone_e164"] == "+17575550199"
+             e=staff)[0]["attendee_phone_e164"] == "+17575550111"
+    uid = q("SELECT id FROM user_accounts WHERE lower(email) = :e", e=staff)[0]["id"]
+    with app.test_request_context():
+        assert account_setup.needs_birth(uid)
+        account_setup.save_birth(uid, *account_setup.read_birth({"birth_month": "7", "birth_year": "1995"}))
+        assert not account_setup.needs_birth(uid)
 
 
 def test_signing_up_with_an_email_booked_by_someone_else_sends_a_password_link(on_sale, client, q, no_stripe):

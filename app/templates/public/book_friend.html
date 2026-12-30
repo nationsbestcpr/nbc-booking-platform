@@ -57,7 +57,7 @@
         <input type="hidden" name="product_id" value="{{ s.offers[0].id }}">
         {% endif %}
 
-        <p class="notice email-rule" role="note"><strong>Each friend needs their own email.</strong> They add their mobile phone and date of birth when they first sign in. The Red Cross emails each certificate to the person's own address.</p>
+        <p class="notice email-rule" role="note">Each student requires a unique email address.</p>
         {% for k in range(room) %}
         <fieldset class="field attendee friend-block" data-friend="{{ k + 1 }}">
           <legend>Friend {{ k + 1 }}</legend>
@@ -66,15 +66,9 @@
             <div class="field"><label for="a{{ k }}l">Last name</label><input type="text" id="a{{ k }}l" name="a{{ k }}_last" value="{{ form.get('a%d_last' % k, '') }}" autocomplete="off" required></div>
           </div>
           <div class="row-2">
-            <div class="field"><label for="a{{ k }}e">Their own email</label><input type="email" id="a{{ k }}e" name="a{{ k }}_email" value="{{ form.get('a%d_email' % k, '') }}" autocomplete="off" required></div>
-            <div class="field"><label for="a{{ k }}p">Their mobile phone <span class="muted">(optional)</span></label><input type="tel" inputmode="tel" id="a{{ k }}p" name="a{{ k }}_phone" value="{{ form.get('a%d_phone' % k, '') }}" autocomplete="off"></div>
+            <div class="field"><label for="a{{ k }}e">Email</label><input type="email" id="a{{ k }}e" name="a{{ k }}_email" value="{{ form.get('a%d_email' % k, '') }}" autocomplete="off" required></div>
+            <div class="field"><label for="a{{ k }}p">Phone</label><input type="tel" inputmode="tel" id="a{{ k }}p" name="a{{ k }}_phone" value="{{ form.get('a%d_phone' % k, '') }}" autocomplete="off" required></div>
           </div>
-          {% if questions.attendee %}
-          <div class="questions seat-questions">
-            <p class="small"><strong>Their registration questions</strong></p>
-            {% for q in questions.attendee %}{{ bf.question(q, 'a%d' % k, form) }}{% endfor %}
-          </div>
-          {% endif %}
           {% if addons.seat %}
           <div class="addons" role="group" aria-label="Add-ons for friend {{ k + 1 }}">
             <span class="label">Add-ons</span>

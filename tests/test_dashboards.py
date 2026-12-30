@@ -118,12 +118,13 @@ def test_new_user_dashboard_has_no_bookings_yet(client, new_account, sign_in):
     assert "No upcoming classes yet" in page and "Book another class" in page
 
 
-def test_instructor_dashboard_shows_lead_and_helper_classes(client, sign_in):
+def test_instructor_dashboard_shows_lead_and_co_classes(client, sign_in):
+    """12/30 meeting: one list of upcoming classes, each marked Lead or Co; "helper" is a different role."""
     sign_in("marcus.hale@example.test")
-    page = text_of(client.get("/teach"))
-    assert "Helper instructor" in page and "Lead instructor" in page
+    page = text_of(client.get("/teach?tab=assignments"))
+    assert "Lead" in page and "Co" in page and "Upcoming classes" in page
     assert "Red Cross BLS instructor" in page
-    assert "co-instructor" not in page.lower()
+    assert "helper instructor" not in page.lower() and "Your Teaching" not in page
 
 
 # --- Profile and settings --------------------------------------------------------------
@@ -499,8 +500,8 @@ def test_business_settings_need_their_permission(client, sign_in):
 def test_staff_pages_use_plain_words(client, sign_in):
     sign_in("admin@example.test")
     page = text_of(client.get("/admin/settings")).lower()
-    assert "co-instructor" not in page and "co instructor" not in page and "metro" not in page
-    assert "helper instructor pay" in page
+    assert "helper instructor" not in page and "co instructor" not in page and "metro" not in page
+    assert "co-instructor pay" in page
 
 
 # --- Preset superadmin from the secrets ----------------------------------------------------

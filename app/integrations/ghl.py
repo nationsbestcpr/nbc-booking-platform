@@ -1117,7 +1117,10 @@ def instructor_confirm_reminder(job: dict) -> None:
                                "Retry.", retry=False)
     contact_id, _ = upsert_contact(person["first_name"], person["last_name"], person["email"], person["phone_e164"])
     link = _portal_link().replace("/open-classes", f"/classes/{a['public_id']}")
-    values = {"contact_confirm_class": class_line(dict(a))}
+    line = class_line(dict(a))
+    if job["payload"].get("urgent"):          # 12/30 meeting: the 3-day reminders are urgent
+        line = "URGENT, please confirm today: " + line
+    values = {"contact_confirm_class": line}
     if ids.get("contact_confirm_link"):
         values["contact_confirm_link"] = link
     set_contact_fields(contact_id, values)
