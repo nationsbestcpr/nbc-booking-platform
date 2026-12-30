@@ -316,17 +316,24 @@ def class_today(user_id: int, instructor_email: str) -> dict:
     if not picks:
         raise TestDataError("That instructor has no upcoming class they lead (from Airtable) to move to today.")
     why = ""
-    for s in picks:
+    # The top of the current hour first; if its room is busy then, an hour or two earlier or later, still today.
+    tries = [(s, h) for s in picks for h in (0, -1, 1, -2, 2, -3)]
+    for s, h in tries:
         try:
             with db.transaction() as conn:
                 row = conn.execute(text("""
                     UPDATE sessions s
-                       SET starts_at = date_trunc('hour', now() AT TIME ZONE s.time_zone) AT TIME ZONE s.time_zone,
-                           ends_at = (date_trunc('hour', now() AT TIME ZONE s.time_zone) AT TIME ZONE s.time_zone)
-                                     + (s.ends_at - s.starts_at)
+                       SET starts_at = (date_trunc('hour', now() AT TIME ZONE s.time_zone) + make_interval(hours => :h))
+                                       AT TIME ZONE s.time_zone,
+                           ends_at = ((date_trunc('hour', now() AT TIME ZONE s.time_zone) + make_interval(hours => :h))
+                                      AT TIME ZONE s.time_zone) + (s.ends_at - s.starts_at)
                      WHERE s.id = :s
+                       AND (date_trunc('hour', now() AT TIME ZONE s.time_zone) + make_interval(hours => :h))::date
+                           = (now() AT TIME ZONE s.time_zone)::date
                  RETURNING s.starts_at, s.ends_at, (s.starts_at AT TIME ZONE s.time_zone) AS local_start"""),
-                                   {"s": s["id"]}).mappings().first()
+                                   {"s": s["id"], "h": h}).mappings().first()
+                if row is None:
+                    continue
                 conn.execute(text("UPDATE assignments SET confirmed_at = COALESCE(confirmed_at, now()) WHERE id = :a"),
                              {"a": s["assignment_id"]})
                 fields = {"date": row["local_start"].date().isoformat(),
