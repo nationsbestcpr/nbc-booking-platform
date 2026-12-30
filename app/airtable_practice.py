@@ -92,6 +92,8 @@ def changes() -> list[dict]:
             said.append("moved to " + " ".join(x for x in (f.get("date"), f.get("start_time")) if x))
         if f.get("location_name"):
             said.append("moved to " + f["location_name"])
+        if f.get("lead_instructor"):
+            said.append("taught by " + f["lead_instructor"] + " (test instructor)")
         r["what"] = ", ".join(said) or "changed"
     return rows
 
@@ -354,3 +356,93 @@ def class_today(user_id: int, instructor_email: str) -> dict:
         except Exception as exc:  # noqa: BLE001 - the room or the instructor is busy today: try their next class
             why = str(getattr(exc, "orig", exc)).splitlines()[0][:200]
     raise TestDataError(f"None of their classes could move to today ({why}).")
+
+
+# 12/31: who Enrollware has teaching its online classes (read there, 12/31): their test accounts come first.
+ONLINE_INSTRUCTORS = ("recita mitchell", "simone douglas", "amberley boyd", "julie walters")
+
+
+def online_class(user_id: int) -> dict:
+    """12/31: a testing instructor with an online (Zoom) class, so the class's Zoom link can be tried: they paste it
+    on the class page and the class's students see it on their booking and in their confirmation. The next online
+    class nobody leads gets a test instructor as its lead, kept as a pretend Airtable edit (ASSIGN INSTRUCTOR), so
+    syncs keep it and "Undo" on this page takes it off again; then practice students are put in it. Instructors
+    Enrollware has on its online classes are picked first. Nothing is written to Airtable or Enrollware."""
+    _guard()
+    from .demo import _fill_instructor
+    from .integrations import airtable_sync
+    from .testdata import INSTRUCTOR_DOMAIN
+    domain = "%@" + INSTRUCTOR_DOMAIN
+    have = db.fetch_one("""
+        SELECT s.id, s.public_id, s.starts_at, s.time_zone, a.email, i.id AS instructor_id, i.full_name
+          FROM assignments x JOIN sessions s ON s.id = x.session_id
+          JOIN instructors i ON i.id = x.instructor_id JOIN user_accounts a ON a.id = i.user_account_id
+         WHERE s.delivery_mode = 'virtual' AND s.status = 'scheduled' AND s.starts_at > now()
+           AND x.role = 'lead' AND x.status = 'assigned' AND a.email LIKE :d AND a.status = 'active'
+           AND EXISTS (SELECT 1 FROM airtable_practice_changes c WHERE c.session_id = s.id
+                        AND c.fields ? 'lead_instructor')
+         ORDER BY s.starts_at LIMIT 1""", d=domain)
+    if have:
+        _fill_instructor(user_id, have["instructor_id"])
+        return {**_online_result(have), "already": True}
+    classes = db.fetch_all("""
+        SELECT s.id, s.public_id, s.starts_at, s.ends_at, s.time_zone FROM sessions s
+         WHERE s.delivery_mode = 'virtual' AND s.status = 'scheduled' AND s.is_published
+           AND s.starts_at > now() + interval '1 day'
+           AND EXISTS (SELECT 1 FROM session_airtable_records sar WHERE sar.session_id = s.id)
+           AND NOT EXISTS (SELECT 1 FROM airtable_practice_changes c WHERE c.session_id = s.id)
+           AND NOT EXISTS (SELECT 1 FROM assignments x WHERE x.session_id = s.id AND x.role = 'lead'
+                            AND x.status = 'assigned')
+         ORDER BY s.starts_at LIMIT 3""")
+    if not classes:
+        raise TestDataError("There's no upcoming online class without an instructor to give a test instructor.")
+    people = db.fetch_all("""
+        SELECT i.id, i.full_name, a.email FROM instructors i JOIN user_accounts a ON a.id = i.user_account_id
+         WHERE a.email LIKE :d AND a.status = 'active' AND i.source_deleted_at IS NULL
+           AND coalesce(trim(i.full_name), '') <> ''
+           AND (SELECT count(*) FROM instructors o WHERE lower(o.full_name) = lower(i.full_name)
+                   AND o.source_deleted_at IS NULL) = 1
+         ORDER BY array_position(CAST(:pref AS text[]), lower(i.full_name)) NULLS LAST, i.id
+         LIMIT 12""", d=domain, pref=list(ONLINE_INSTRUCTORS))
+    tries = 0
+    for c in classes:
+        for p in people:
+            busy = db.fetch_value("""
+                SELECT EXISTS (SELECT 1 FROM assignments x JOIN sessions s ON s.id = x.session_id
+                                WHERE x.instructor_id = :i AND x.status = 'assigned' AND s.status = 'scheduled'
+                                  AND tstzrange(s.starts_at, s.ends_at) && tstzrange(:a, :b))""",
+                                  i=p["id"], a=c["starts_at"], b=c["ends_at"])
+            if busy:
+                continue
+            if tries >= 3:
+                break
+            tries += 1
+            fields = {"lead_instructor": p["full_name"], "instructor_assigned": True}
+            with db.transaction() as conn:
+                records = _records(conn, c["id"])
+                for rid in records:
+                    conn.execute(text("""
+                        INSERT INTO airtable_practice_changes (airtable_record_id, session_id, fields, made_by_user_id)
+                        VALUES (:r, :s, CAST(:f AS jsonb), :u)
+                        ON CONFLICT (airtable_record_id) DO UPDATE
+                           SET fields = airtable_practice_changes.fields || EXCLUDED.fields, made_by_user_id = :u,
+                               updated_at = now()"""), {"r": rid, "s": c["id"], "f": json.dumps(fields), "u": user_id})
+                audit.record(conn, "test_data.online_class", "session", c["id"],
+                             after={"instructor": p["email"], "fields": fields, "records": records})
+            airtable_sync.run("manual", user_id=user_id, record_id=records[0])
+            if db.fetch_value("""SELECT EXISTS (SELECT 1 FROM assignments WHERE session_id = :s AND instructor_id = :i
+                                    AND role = 'lead' AND status = 'assigned')""", s=c["id"], i=p["id"]):
+                _fill_instructor(user_id, p["id"])
+                return {**_online_result({**c, "email": p["email"], "full_name": p["full_name"]}), "already": False}
+            with db.transaction() as conn:            # the engine didn't take it: put the class back
+                conn.execute(text("DELETE FROM airtable_practice_changes WHERE session_id = :s"), {"s": c["id"]})
+            airtable_sync.run("manual", user_id=user_id, record_id=records[0])
+    raise TestDataError("No test instructor could be given an online class (each was busy then, or the sync didn't "
+                        "take it). Bring the test instructor accounts up to date and try again.")
+
+
+def _online_result(row: dict) -> dict:
+    students = db.fetch_value("SELECT count(*) FROM registrations WHERE session_id = :s AND status = 'confirmed'",
+                              s=row["id"]) or 0
+    return {"public_id": str(row["public_id"]), "starts_at": row["starts_at"], "time_zone": row["time_zone"],
+            "email": row["email"], "name": row["full_name"], "students": int(students)}

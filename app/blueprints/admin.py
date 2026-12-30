@@ -954,6 +954,15 @@ def test_data_post():
                   f"{local_dt(r['starts_at'], r['time_zone']):%-I:%M %p} to {local_dt(r['ends_at'], r['time_zone']):%-I:%M %p} "
                   f"today (was {local_dt(r['was'], r['time_zone']):%a %b %-d}). Open it as the instructor: "
                   f"/teach/classes/{r['public_id']}. Undo it under Try an Airtable change.", "ok")
+        elif do == "online_class":
+            from .. import airtable_practice
+            from ..filters import local_dt
+            r = airtable_practice.online_class(user.id)
+            flash(("Already set up: " if r["already"] else "Ready: ")
+                  + f"{r['name']} ({r['email']}) leads the online class on "
+                  f"{local_dt(r['starts_at'], r['time_zone']):%a %b %-d, %-I:%M %p} ({r['students']} practice students). "
+                  f"Sign in as them (same password) or use View as, and open /teach/classes/{r['public_id']} to add the "
+                  "Zoom link. Undo it under Try an Airtable change.", "ok")
         elif do in ("airtable_change", "airtable_undo", "airtable_reset"):
             from .. import airtable_practice
             from ..filters import local_dt

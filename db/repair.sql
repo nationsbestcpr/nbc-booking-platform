@@ -1660,3 +1660,9 @@ DO $$ BEGIN
       CHECK (follow_up IS NULL OR (follow_up = 'contact' AND kind = 'yes_no'));
   END IF;
 END $$;
+
+-- 0042: NBC's shared Zoom room for online classes.
+INSERT INTO app_settings (key, value, description) VALUES
+  ('virtual_join_url', '""',
+   'Online classes: the Zoom link students get when their class has no link of its own (NBC''s shared Zoom room, as Enrollware sent it). Blank: they get the how-to-join text until the instructor adds a link.')
+ON CONFLICT (key) DO NOTHING;

@@ -24,11 +24,13 @@
   <div class="panel-head"><h2 id="join-title">Zoom link for your students</h2>
     {% if join.url %}<a class="btn-small primary" href="{{ join.url }}" target="_blank" rel="noopener">Open Zoom</a>{% endif %}</div>
   <form method="post" action="{{ url_for('teach.class_join', public_id=s.public_id) }}" class="toolbar">{{ csrf_input() }}
-    <div class="field" style="flex:2"><label for="join_url">Zoom link</label><input type="url" id="join_url" name="join_url" value="{{ join.url or '' }}" placeholder="https://zoom.us/j/…"></div>
-    <div class="field" style="flex:2"><label for="join_notes">Note for students <span class="muted">(optional)</span></label><input type="text" id="join_notes" name="join_notes" value="{{ join.notes if join.url else '' }}" maxlength="500" placeholder="Passcode, or what to have ready"></div>
+    <div class="field" style="flex:2"><label for="join_url">Zoom link</label><input type="url" id="join_url" name="join_url" value="{{ join.own or '' }}" placeholder="https://zoom.us/j/…"></div>
+    <div class="field" style="flex:2"><label for="join_notes">Note for students <span class="muted">(optional)</span></label><input type="text" id="join_notes" name="join_notes" value="{{ join.notes if join.own else '' }}" maxlength="500" placeholder="Passcode, or what to have ready"></div>
     <button class="btn-small" type="submit">Save</button>
   </form>
-  {% if not join.url %}<p class="small muted">Until you add it, students see: “{{ join.notes }}”</p>{% endif %}
+  {% if join.own %}<p class="small muted">Students get this link on their booking and in their confirmation. Empty the box and save to go back to {{ "NBC's Zoom room" if join.room else "the standard instructions" }}.</p>
+  {% elif join.room %}<p class="small muted">Until you add your own, students get NBC's Zoom room: <a href="{{ join.room }}" target="_blank" rel="noopener">{{ join.room }}</a>. Start it from NBC's Zoom account (Meetings, then Personal Room) so they can join.</p>
+  {% else %}<p class="small muted">Until you add it, students see: “{{ join.notes }}”</p>{% endif %}
 </section>
 {% endif %}
 

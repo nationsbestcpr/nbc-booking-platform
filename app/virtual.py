@@ -10,8 +10,10 @@ assignment, pay, close-out, rosters and certificates work as for any class; stud
   Shipping  a bought kit is an order add-on with a shipment (addon_shipments): the Ops Hub's shipping desk reads
             them (GET /api/v1/shipments) and adds tracking (POST /shipments/<id>/shipped); the student's booking
             shows the tracking.
-  Joining   the class's Zoom link (session_private_details.join_url, set from the hub or the class page), or the
-            virtual_join_default text until it has one: in the confirmation and on the booking.
+  Joining   the class's Zoom link (session_private_details.join_url, set from the hub or the class page); else NBC's
+            shared Zoom room (virtual_join_url, 12/31: Enrollware's online confirmation sends every student the
+            same room, and the instructor starts it from NBC's Zoom account); else the virtual_join_default text.
+            In the confirmation and on the booking.
 """
 
 from __future__ import annotations
@@ -179,8 +181,14 @@ def set_join(conn, session_id: int, url: str, notes: str) -> dict:
 
 
 def join_info(session_id: int) -> dict:
-    """How to join: {url, notes}. The class's own Zoom link, or the default instructions until it has one."""
+    """How to join: {url, notes, own, room}. The class's own Zoom link; else NBC's shared Zoom room; else the default
+    instructions. own is the class's own link (None when it uses the room), room the shared room (or "")."""
     row = db.fetch_one("SELECT join_url, join_notes FROM session_private_details WHERE session_id = :s",
                        s=session_id) or {}
-    default = db.fetch_value("SELECT value #>> '{}' FROM app_settings WHERE key = 'virtual_join_default'") or ""
-    return {"url": row.get("join_url"), "notes": row.get("join_notes") or ("" if row.get("join_url") else default)}
+    settings = {r["key"]: r["v"] for r in db.fetch_all(
+        "SELECT key, value #>> '{}' AS v FROM app_settings WHERE key IN ('virtual_join_default', 'virtual_join_url')")}
+    room = (settings.get("virtual_join_url") or "").strip()
+    own = row.get("join_url")
+    url = own or room or None
+    notes = row.get("join_notes") or ("" if url else settings.get("virtual_join_default") or "")
+    return {"url": url, "notes": notes, "own": own, "room": room}

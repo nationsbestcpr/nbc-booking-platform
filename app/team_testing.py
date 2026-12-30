@@ -407,7 +407,8 @@ def _changes(user_id: int, key: str, first: str, hashed: str, cancelled: dict | 
 
 
 def instructor_picks() -> list[tuple[str, str]]:
-    """Demo instructors the team signs in as: classes and requests; a class to confirm within 5 days; a helper."""
+    """Demo instructors the team signs in as: classes and requests; a class to confirm within 5 days; a helper; an online
+    class (12/31)."""
     from .demo import _lead_instructor
     picks = []
     lead = _lead_instructor()
@@ -429,6 +430,14 @@ def instructor_picks() -> list[tuple[str, str]]:
          ORDER BY s.starts_at LIMIT 1""", d="%@" + INSTRUCTOR_DOMAIN)
     if helper:
         picks.append(("Helper instructor", helper["email"]))
+    online = db.fetch_one("""
+        SELECT a.email FROM assignments x JOIN instructors i ON i.id = x.instructor_id
+          JOIN user_accounts a ON a.id = i.user_account_id JOIN sessions s ON s.id = x.session_id
+         WHERE a.email LIKE :d AND a.status = 'active' AND x.role = 'lead' AND x.status = 'assigned'
+           AND s.delivery_mode = 'virtual' AND s.status = 'scheduled' AND s.starts_at > now()
+         ORDER BY s.starts_at LIMIT 1""", d="%@" + INSTRUCTOR_DOMAIN)
+    if online and all(online["email"] != e for _, e in picks):
+        picks.append(("Instructor with an online class", online["email"]))
     return picks
 
 

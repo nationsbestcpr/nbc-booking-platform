@@ -1433,5 +1433,9 @@ SELECT pg_temp.check((SELECT value::text FROM app_settings WHERE key = 'business
 SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'discount_codes' AND column_name = 'stripe_promotion_code_id'),
   'a discount code keeps its Stripe promotion code');
 
+-- 0042: NBC's shared Zoom room.
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM app_settings WHERE key = 'virtual_join_url'),
+  'online classes can fall back to NBC''s Zoom room');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

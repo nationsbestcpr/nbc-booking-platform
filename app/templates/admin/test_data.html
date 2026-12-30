@@ -45,6 +45,11 @@
     <button class="pill plain" type="submit">Move it to today</button>
   </form>
   {% endif %}
+  <form method="post" class="inline-form">{{ csrf_input() }}<input type="hidden" name="do" value="online_class">
+    <label class="small">Online class: give a test instructor the next online (Zoom) class nobody teaches, with practice
+      students, to try the Zoom link</label>
+    <button class="pill plain" type="submit">Make an online-class instructor</button>
+  </form>
 </section>
 
 {% if not refused %}

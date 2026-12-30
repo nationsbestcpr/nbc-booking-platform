@@ -328,7 +328,7 @@ LOCKED_SETTINGS = {"environment", "airtable_writeback_enabled"}
 # Settings that may be left empty (a decision not made yet).
 NULLABLE_SETTINGS = {"large_refund_threshold_cents", "bring_a_friend_discount_cents", "bring_a_friend_price_cents"}
 # Web addresses edited here (https only; empty switches the feature off) (0026).
-URL_SETTINGS = {"google_review_url", "class_survey_url"}
+URL_SETTINGS = {"google_review_url", "class_survey_url", "virtual_join_url"}
 # Settings edited as a list of names -> ids (JSON object of text), with the names allowed: the
 # names the GHL code itself uses, so a new field or tag can't be missing here.
 from ..integrations.ghl import CONTACT_FIELD_KEYS, DEFAULT_TAGS, FIELD_KEYS  # noqa: E402
@@ -439,7 +439,7 @@ SETTING_GROUPS = [
     ("Instructors and helpers", ("co_instructor", "certified_helper", "confirm_", "unconfirmed_", "attendance_",
                                  "instructor_drop", "roster_", "bids_", "hub_first", "coverage_", "rule_a", "cert_cost")),
     ("Messages and links", ("community_url", "google_review", "class_survey", "customer_service_contact", "red_cross_support",
-                            "ghl_", "business_hours")),
+                            "ghl_", "business_hours", "virtual_join")),
     ("Recruiting", ("vendor_", "recruiting_", "associate_")),
     ("System", ("environment", "airtable_", "enrollware_", "retention_", "engine_")),
     ("Other", ()),
