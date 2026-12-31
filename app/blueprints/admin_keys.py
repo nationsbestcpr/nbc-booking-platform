@@ -25,7 +25,9 @@ DESK_PERMISSIONS = [
     "pay.view_all", "booking.credit", "certificate.record",          # credit codes, certificate links (0024)
     "alerts.view", "history.view",                                    # team alerts, Enrollware history (0025)
     "student.edit", "alerts.settings", "class.change", "corporate.manage",  # desk messages, alert settings,
-]                                                                     # class changes (0026), company codes (0027)
+                                                                      # class changes (0026), company codes (0027)
+    "promo_code.manage",                                              # the hub's Promo Codes desk (0040, 12/31)
+]
 
 
 def _page(new_key: str | None = None, error: str | None = None, form: dict | None = None, code: int = 200):

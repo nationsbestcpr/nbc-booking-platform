@@ -67,16 +67,29 @@ def ensure(password: str | None = None) -> dict:
         dbname = conn.execute(text("SELECT current_database()")).scalar_one()
         exists = conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :n"), {"n": name}).first()
         if exists:
-            _exec(conn, sql.SQL("ALTER ROLE {} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD {}")
-                  .format(role, sql.Literal(password)))
+            # 12/31: only LOGIN and the password. Naming NOSUPERUSER (even to keep it off) is refused to a login that
+            # isn't a superuser ("Only roles with the SUPERUSER attribute may change the SUPERUSER attribute"), and
+            # that one refusal stopped every grant below, on the button and on each start. A role this app created
+            # never had those attributes: CREATE ROLE below leaves them off.
+            _exec(conn, sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD {}").format(role, sql.Literal(password)))
         else:
             _exec(conn, sql.SQL("CREATE ROLE {} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD {}")
                   .format(role, sql.Literal(password)))
-        # Read-only at every level, with limits so a heavy report can't slow the booking pages.
-        _exec(conn, sql.SQL("ALTER ROLE {} CONNECTION LIMIT 10").format(role))
-        _exec(conn, sql.SQL("ALTER ROLE {} SET default_transaction_read_only = on").format(role))
-        _exec(conn, sql.SQL("ALTER ROLE {} SET statement_timeout = '60s'").format(role))
-        _exec(conn, sql.SQL("ALTER ROLE {} SET idle_in_transaction_session_timeout = '60s'").format(role))
+        # Read-only at every level, with limits so a heavy report can't slow the booking pages. Each is its own step:
+        # one the database refuses is reported and the table grants still go ahead.
+        notes = {}
+        for label, stmt in (
+                ("connection limit", sql.SQL("ALTER ROLE {} CONNECTION LIMIT 10").format(role)),
+                ("read-only", sql.SQL("ALTER ROLE {} SET default_transaction_read_only = on").format(role)),
+                ("statement timeout", sql.SQL("ALTER ROLE {} SET statement_timeout = '60s'").format(role)),
+                ("idle timeout", sql.SQL("ALTER ROLE {} SET idle_in_transaction_session_timeout = '60s'").format(role))):
+            sp = conn.begin_nested()
+            try:
+                _exec(conn, stmt)
+                sp.commit()
+            except Exception as exc:                               # noqa: BLE001 - reported, the grants go on
+                sp.rollback()
+                notes[label] = str(getattr(exc, "orig", exc)).splitlines()[0][:200]
         _exec(conn, sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(sql.Identifier(dbname), role))
         _exec(conn, sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(role))
         tables = conn.execute(text("""
@@ -107,7 +120,7 @@ def ensure(password: str | None = None) -> dict:
             else:
                 granted += 1
     return {"done": True, "role": name, "database": dbname, "tables": granted, "some_columns": partial,
-            "hidden": sorted(HIDDEN_TABLES), "failed": failed}
+            "hidden": sorted(HIDDEN_TABLES), "failed": failed, "role_notes": notes}
 
 
 def _grant_one(conn, t: str, role) -> None:

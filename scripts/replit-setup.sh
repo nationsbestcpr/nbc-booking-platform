@@ -21,4 +21,6 @@ fi
 .venv/bin/python -m pip install --quiet -r requirements/app.txt
 echo "Python packages ready in .venv"
 # Which commit this copy is, for /healthz and error pages (the published copy may have no .git).
-git rev-parse --short HEAD > .version 2>/dev/null || true
+# 12/31: the newest GitHub commit in this build, not the Repl's own HEAD. Pulling in the Repl makes a merge commit
+# and each publish adds "Published your App"; neither ever reaches GitHub, so their ids can't be looked up there.
+(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD) | cut -c1-7 > .version 2>/dev/null || true

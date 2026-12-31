@@ -105,3 +105,34 @@ def test_the_integrations_page_shows_the_hub_login_and_opens_tables(app, client,
         assert "now reads every table" in res.get_data(as_text=True)
     finally:
         _drop(app)
+
+
+def test_a_login_that_isnt_a_superuser_can_still_open_the_tables(app, monkeypatch):
+    """12/31 on the test site: the database refused "ALTER ROLE … NOSUPERUSER" (only a superuser may name that
+    attribute), so the button gave an error page and every start stopped before opening any table (19 closed).
+    Updating an existing login now only sets LOGIN and the password, and a refused limit doesn't stop the grants."""
+    monkeypatch.setenv("OPSHUB_DB_READER_USER", ROLE)
+    real = db_reader._exec
+    seen = []
+
+    def like_the_test_site(conn, statement):
+        s = statement.as_string(conn.connection.driver_connection)
+        seen.append(s)
+        if s.startswith("ALTER ROLE") and "SUPERUSER" in s:
+            raise RuntimeError("permission denied to alter role")
+        if "CONNECTION LIMIT" in s:
+            raise RuntimeError("permission denied to set the connection limit")
+        return real(conn, statement)
+
+    with app.app_context():
+        try:
+            db_reader.ensure(password=PASSWORD)                         # creates the login
+            monkeypatch.setattr(db_reader, "_exec", like_the_test_site)
+            r = db_reader.ensure(password=PASSWORD)                     # the login exists: the case that broke
+            assert r["done"] and not r["failed"] and r["tables"] > 50, r
+            assert "connection limit" in r["role_notes"] and "read-only" not in r["role_notes"]
+            assert any(s.startswith("ALTER ROLE") and "PASSWORD" in s for s in seen)
+            assert db_reader.status()["closed"] == []
+        finally:
+            monkeypatch.setattr(db_reader, "_exec", real)
+            _drop(app)

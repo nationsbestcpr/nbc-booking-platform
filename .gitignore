@@ -225,3 +225,13 @@ __marimo__/
 
 # Commit of this copy, written by scripts/replit-setup.sh
 .version
+
+# Scratch files from the Repl shell (12/31): checks written there so they can be read back, never committed.
+.scratch/
+pulled.txt
+class_today.txt
+out_*.txt
+gitstate.txt
+gitdiff.txt
+hup.txt
+pmd5.txt

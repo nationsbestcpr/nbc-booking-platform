@@ -759,6 +759,9 @@ def integrations_reader():
     except db_reader.ReaderError as exc:
         flash(str(exc), "error")
         return redirect(url_for("admin.integrations") + "#reader-title")
+    except Exception as exc:                                       # noqa: BLE001 - say what the database refused
+        flash("The database refused: " + str(getattr(exc, "orig", exc)).splitlines()[0][:300], "error")
+        return redirect(url_for("admin.integrations") + "#reader-title")
     if not r["done"]:
         flash(f"Nothing was opened: {r['reason']}. Add it to the published app's Secrets, then republish.", "error")
     elif r.get("failed"):
@@ -767,6 +770,8 @@ def integrations_reader():
     else:
         flash(f"The Ops Hub's login now reads every table ({r['tables']} in full, "
               f"{len(r['some_columns'])} without their secret columns).", "ok")
+    if r.get("role_notes"):
+        flash("Login limits not set: " + "; ".join(f"{k} ({v})" for k, v in sorted(r["role_notes"].items())), "error")
     with db.transaction() as conn:
         audit.record(conn, "system.reader_grants", "system", None, after={"failed": sorted(r.get("failed", {}))})
     return redirect(url_for("admin.integrations") + "#reader-title")

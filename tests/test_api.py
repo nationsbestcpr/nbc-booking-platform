@@ -112,7 +112,7 @@ def test_a_working_key_is_brought_up_to_date_without_changing_it(client, sign_in
     with client.session_transaction() as sess:
         sess.clear()
     me = api("GET", "/me", key, who="admin@example.test").json["data"]          # the same key keeps working
-    assert {"corporate.manage", "student.view", "refund.issue"} <= set(me["key"]["permissions"])
+    assert {"corporate.manage", "promo_code.manage", "student.view", "refund.issue"} <= set(me["key"]["permissions"])
     log = q("SELECT action FROM audit_log WHERE entity_type = 'api_key' AND entity_id = :k", k=kid)
     assert "api_key.permissions_added" in {r["action"] for r in log}
 

@@ -1,4 +1,4 @@
-modules = ["python-3.12", "web", "bash"]
+modules = ["python-3.12", "web", "bash", "postgresql-16"]
 # Packages live in the project's .venv (scripts/replit-setup.sh): Replit's own
 # Python is read-only and its pip wrapper forces --user installs, which fail.
 # Run also brings the workspace database up to date with our migrations (so
