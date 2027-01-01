@@ -314,9 +314,9 @@ def seats_for_credit(q: str) -> list[dict]:
                 OR (r.attendee_first_name || ' ' || r.attendee_last_name) ILIKE :like
                 OR (o.buyer_first_name || ' ' || o.buyer_last_name) ILIKE :like
                 -- 12/30 meeting: or the phone (any 7+ digits of it)
-                OR (length(:digits) >= 7 AND (right(regexp_replace(coalesce(r.attendee_phone_e164, ''), '\D', '', 'g'), 10)
+                OR (length(:digits) >= 7 AND (right(regexp_replace(coalesce(r.attendee_phone_e164, ''), '[^0-9]', '', 'g'), 10)
                                                 LIKE '%' || :digits || '%'
-                                              OR right(regexp_replace(coalesce(o.buyer_phone_e164, ''), '\D', '', 'g'), 10)
+                                              OR right(regexp_replace(coalesce(o.buyer_phone_e164, ''), '[^0-9]', '', 'g'), 10)
                                                 LIKE '%' || :digits || '%')))
          ORDER BY s.starts_at DESC LIMIT 40""", like=f"%{q}%", digits=re.sub(r"\D", "", q)[-10:])
     user = auth.current_user()
