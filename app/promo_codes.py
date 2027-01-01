@@ -24,7 +24,7 @@ from sqlalchemy.exc import DBAPIError
 
 from . import audit, auth, db
 
-KINDS = {"SC": "Student credit", "BC": "Business", "DC": "Discount"}
+KINDS = {"SC": "Student credit", "BC": "Bulk credit", "DC": "Discount"}   # 12/30 meeting: "Bulk credit" for BC-
 NAME_RE = re.compile(r"^[A-Z0-9]{3,24}$")
 
 
@@ -156,24 +156,34 @@ _LIST_SQL = """
                   ELSE '$' || to_char(d.amount_off_cents / 100.0, 'FM999990.00') || ' off' END AS value,
              (SELECT count(*) FROM discount_code_uses u WHERE u.discount_code_id = d.id AND u.reversed_at IS NULL)
                || CASE WHEN d.max_uses IS NULL THEN ' used' ELSE ' of ' || d.max_uses || ' used' END AS used,
-             d.expires_at, d.status, d.red_cross_match, d.created_at, d.livemode
+             d.expires_at, d.status, d.red_cross_match, d.created_at, d.livemode,
+             concat_ws(' ', d.code, d.reason, d.proof) AS search
         FROM discount_codes d
       UNION ALL
       SELECT 'SC', c.code, c.issued_to_first_name || ' (' || c.issued_to_email || ')',
              '$' || to_char(c.balance_cents / 100.0, 'FM999990.00') || ' left of $'
                || to_char(c.amount_cents / 100.0, 'FM999990.00'),
              CASE WHEN c.balance_cents < c.amount_cents THEN 'partly used' ELSE 'not used' END,
-             c.expires_at, c.status, false, c.created_at, c.livemode
+             c.expires_at, c.status, false, c.created_at, c.livemode,
+             -- 12/30 meeting: found by the payer's or the student's name or email
+             concat_ws(' ', c.code, c.issued_to_first_name, c.issued_to_email, c.gift_email,
+                       (SELECT concat_ws(' ', r.attendee_first_name, r.attendee_last_name, r.attendee_email,
+                                         o.buyer_first_name, o.buyer_last_name, o.buyer_email)
+                          FROM registrations r JOIN orders o ON o.id = r.order_id
+                         WHERE r.id = c.source_registration_id))
         FROM credit_codes c
       UNION ALL
       SELECT 'BC', b.code, b.company_name, b.seats_total || ' seats',
              (SELECT count(*) FROM corporate_code_uses u WHERE u.corporate_code_id = b.id AND u.reversed_at IS NULL)
                || ' of ' || b.seats_total || ' used',
-             b.expires_at, b.status, false, b.created_at, b.livemode
+             b.expires_at, b.status, false, b.created_at, b.livemode,
+             -- 12/30 meeting: found by the company or its contact's name or email
+             concat_ws(' ', b.code, b.company_name, b.note,
+                       (SELECT concat_ws(' ', u.display_name, u.email) FROM user_accounts u WHERE u.id = b.poc_user_id))
         FROM corporate_codes b
     ) x
     WHERE (:kind = '' OR x.kind = :kind)
-      AND (:q = '' OR x.code ILIKE '%' || :q || '%' OR x.who ILIKE '%' || :q || '%')
+      AND (:q = '' OR x.search ILIKE '%' || :q || '%' OR x.who ILIKE '%' || :q || '%')
     ORDER BY x.created_at DESC LIMIT 300"""
 
 
@@ -302,8 +312,13 @@ def seats_for_credit(q: str) -> list[dict]:
            AND NOT EXISTS (SELECT 1 FROM credit_codes c WHERE c.source_registration_id = r.id)
            AND (r.attendee_email ILIKE :like OR o.buyer_email ILIKE :like
                 OR (r.attendee_first_name || ' ' || r.attendee_last_name) ILIKE :like
-                OR (o.buyer_first_name || ' ' || o.buyer_last_name) ILIKE :like)
-         ORDER BY s.starts_at DESC LIMIT 40""", like=f"%{q}%")
+                OR (o.buyer_first_name || ' ' || o.buyer_last_name) ILIKE :like
+                -- 12/30 meeting: or the phone (any 7+ digits of it)
+                OR (length(:digits) >= 7 AND (right(regexp_replace(coalesce(r.attendee_phone_e164, ''), '\D', '', 'g'), 10)
+                                                LIKE '%' || :digits || '%'
+                                              OR right(regexp_replace(coalesce(o.buyer_phone_e164, ''), '\D', '', 'g'), 10)
+                                                LIKE '%' || :digits || '%')))
+         ORDER BY s.starts_at DESC LIMIT 40""", like=f"%{q}%", digits=re.sub(r"\D", "", q)[-10:])
     user = auth.current_user()
     return [r for r in rows if r["worth_cents"] > 0 and user.can("booking.credit", r["metro_id"])]
 

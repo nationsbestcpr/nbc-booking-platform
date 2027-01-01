@@ -41,7 +41,9 @@ def _usable(f: dict) -> bool:
 
 def links() -> list[dict]:
     """[{name, url}] of the links students may be sent (Airtable read, kept 10 minutes)."""
-    if time.monotonic() - _cache["at"] < 600:
+    # at == 0.0 means never read: on a machine up less than 10 minutes the clock itself is under 600, so an unread
+    # cache looked fresh and every confirmation said the link would follow (found 1/2/2027).
+    if _cache["at"] and time.monotonic() - _cache["at"] < 600:
         return _cache["links"]
     from .integrations import airtable
     try:

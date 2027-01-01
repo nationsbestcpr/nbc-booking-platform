@@ -150,12 +150,24 @@ def test_student_credit_is_found_by_the_students_name_and_goes_to_the_payer(on_s
     assert got.status_code == 200, got.json
     seats = got.json["data"]
     assert len(seats) == 1 and seats[0]["worth_cents"] == 5000 and seats[0]["payer_email"] == email
+    # 12/31: the phone finds it too (the last digits are enough), and a short number doesn't match everyone.
+    phone = q("SELECT buyer_phone_e164 FROM orders WHERE id = :o", o=order["id"])[0]["buyer_phone_e164"]
+    if phone:
+        digits = "".join(ch for ch in phone if ch.isdigit())[-10:]
+        by_phone = client.get(f"/api/v1/promo-codes/student-credit/seats?q=({digits[:3]}) {digits[3:6]}-{digits[6:]}",
+                              headers=h).json["data"]
+        assert seats[0]["registration_id"] in [x["registration_id"] for x in by_phone]
     res = client.post("/api/v1/promo-codes/student-credit", headers=h,
                       json={"registration_id": seats[0]["registration_id"], "reason": "Sick, called 12/30"})
     assert res.status_code == 201 and res.json["data"]["code"].startswith("SC-")
     made = q("""SELECT c.amount_cents, c.issued_to_email FROM credit_codes c JOIN registrations r
                   ON r.id = c.source_registration_id WHERE r.order_id = :o""", o=order["id"])[0]
     assert made["amount_cents"] == 5000 and made["issued_to_email"] == email
+    # The code list finds it by part of the payer's email, and calls BC- codes "Bulk credit" (12/30 meeting).
+    listed = client.get(f"/api/v1/promo-codes?q={email.split('@')[0][2:]}&kind=SC", headers=h).json["data"]
+    assert res.json["data"]["code"] in [x["code"] for x in listed]
+    from app.promo_codes import KINDS
+    assert KINDS["BC"] == "Bulk credit"
 
 
 def test_the_hub_lists_companies_to_generate_business_seats_for(on_sale, client, sign_in, q, no_stripe):
