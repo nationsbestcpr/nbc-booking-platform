@@ -678,7 +678,7 @@ def class_page(public_id: str):
     """, s=s["id"]) if user.can("waitlist.view", s["metro_id"]) else None
     from .. import class_changes
     changes = class_changes.changes_for(user, public_id) if user.can("class.view", s["metro_id"]) else []
-    return render_template("console/class.html", s=s, can=can, students=attendance.roster(s["id"]),
+    return render_template("console/class.html", s=s, can=can, students=attendance.roster(s["id"]), note_options=attendance.note_options(),
                            marks=attendance.MARKS, moves=moves, waiting=waiting, changes=changes, **_ctx())
 
 
@@ -688,6 +688,33 @@ def class_mark(public_id: str):
     s = _class_or_404(public_id)
     try:
         attendance.mark(s, request.form.get("seat", ""), request.form.get("mark", ""))
+    except attendance.AttendanceError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("console.class_page", public_id=public_id) + "#roster")
+
+
+@bp.post("/classes/<public_id>/roster-note")
+@auth.any_permission_required("booking.attendance", "own.attendance")
+def class_roster_note(public_id: str):
+    s = _class_or_404(public_id)
+    try:
+        done = attendance.set_note(s, request.form.get("seat", ""), request.form.get("note", ""),
+                                   request.form.get("detail", ""))
+        flash("Note saved: this student's certificate is held until the note is resolved." if done["note"]
+              else "Note removed.", "ok")
+    except attendance.AttendanceError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("console.class_page", public_id=public_id) + "#roster")
+
+
+@bp.post("/classes/<public_id>/roster-note/resolve")
+@auth.permission_required("booking.attendance")
+def class_roster_note_resolve(public_id: str):
+    """The office checked a noted student: their certificate is processed with the rest."""
+    s = _class_or_404(public_id)
+    try:
+        attendance.resolve_note(s, request.form.get("seat", ""))
+        flash("Resolved: this student is back in the Red Cross class list.", "ok")
     except attendance.AttendanceError as exc:
         flash(str(exc), "error")
     return redirect(url_for("console.class_page", public_id=public_id) + "#roster")

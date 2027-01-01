@@ -439,7 +439,8 @@ INSERT INTO alert_routes (kind, group_code, urgent, email) VALUES
   ('instructor_drop_after_hours', 'class_processing', true, true),
   ('class_cancelled_location', 'customer_service', false, true),
   ('co_instructor_released', 'vendor_relations', false, true),
-  ('class_change_low_moves', 'customer_service', false, true);
+  ('class_change_low_moves', 'customer_service', false, true),
+  ('roster_note', 'class_processing', false, true);
 
 -- 0027: corporate codes
 INSERT INTO permissions (code, area, description, own_records_only) VALUES
@@ -549,6 +550,11 @@ INSERT INTO app_settings (key, value, description) VALUES
    'The promo code shown on the instructor dashboard for renewing their base certification (Enrollware''s NBCVNDR: 40% off for active NBC vendors and 1099 instructors). Empty: not shown.'),
   ('business_price_tiers', '[]',
    'Business booking price tiers: a list of {"min_seats": n, "percent_off": p} or {"min_seats": n, "off_cents": c}, the discount per seat once a business books at least n seats. Empty: business seats cost the same as individual ones.')
+ON CONFLICT (key) DO NOTHING;
+INSERT INTO app_settings (key, value, description) VALUES
+  ('roster_note_options',
+   '["Left early: count as a no show", "Stayed and wants Pediatric added", "Left early: wants Adult only", "Other (explain in the details)"]',
+   'Roster: the notes an instructor can pick for a student, one per line. A student with a note is held from certificate processing until the office resolves it. Starter list from the 12/30 meeting examples; Bre''s final list replaces it.')
 ON CONFLICT (key) DO NOTHING;
 
 -- 0042: NBC's shared Zoom room for online classes.

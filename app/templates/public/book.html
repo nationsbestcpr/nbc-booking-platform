@@ -129,6 +129,7 @@
               {% for n in range(biz_min, biz_max + 1) %}<option value="{{ n }}" {{ 'selected' if n == seats }}>{{ n }} seats</option>{% endfor %}
             </select>
             <span class="hint">Each person gets their own seat and certificate. Booking more than {{ biz_cap }}? Email info@nationsbestcpr.com or call 434-386-7910 for group pricing.</span>
+            <p class="small bulk-note">Need 25 or more seats? Email <a href="mailto:grouptraining@nationsbestcpr.com">grouptraining@nationsbestcpr.com</a> for bulk pricing.</p>
             {% if tiers %}<p class="small tier-list"><strong>Business rates:</strong> {% for t in tiers %}{{ tier_label(t) }}{{ ' · ' if not loop.last }}{% endfor %}.</p>{% endif %}
           </div>
           {% endif %}

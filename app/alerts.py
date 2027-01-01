@@ -19,6 +19,7 @@ Kinds (and the group each goes to by default):
     instructor_cant_teach        vendor_relations  an instructor said they can't teach an assigned class
     paid_without_seat            customer_service  a payment came in after the seat was gone (refunded automatically)
     certificate_late             class_processing  no certificate link certificate_delay_hours after class
+    roster_note                  class_processing  an instructor noted a student on the roster (0044): held until resolved
     waitlist_skipped             customer_service  a waiting-list place was skipped (the 18-month same-course rule)
     roster_missing               class_processing  a class still not finished roster_missing_hours after it ended
     instructor_drop_after_hours  class_processing  an instructor dropped a class outside business hours
@@ -53,6 +54,7 @@ KINDS = {
     "class_cancelled_location": ("customer_service", "Class cancelled: tell the location"),
     "co_instructor_released": ("vendor_relations", "Co-instructor released"),
     "class_change_low_moves": ("customer_service", "Too few students moved: cancel the new class"),
+    "roster_note": ("class_processing", "Roster note: certificate held for a check"),
 }
 
 
@@ -144,6 +146,7 @@ def scan() -> int:
               JOIN course_families cf ON cf.id = s.course_family_id
               JOIN sites si ON si.id = s.site_id
              WHERE r.status = 'completed' AND r.certificate_url IS NULL
+               AND (r.roster_note IS NULL OR r.roster_note_resolved_at IS NOT NULL)   -- 0044: held ones have their own alert
                AND s.ends_at < now() - make_interval(hours => :h)
                AND s.ends_at > now() - interval '14 days'
                AND NOT EXISTS (SELECT 1 FROM team_alerts t WHERE t.dedupe_key = 'certificate_late:' || r.id)

@@ -762,3 +762,10 @@ a.kind-card:hover { border-color: var(--navy, #2c2c60); }
 .promo-card .code-chip { display: inline-block; padding: 2px 10px; border-radius: 8px; background: var(--mist); font-family: ui-monospace, monospace; letter-spacing: .5px; }
 .hours-table select { min-width: 110px; }
 .check-inline { display: inline-flex; gap: 6px; align-items: center; font-weight: 400; }
+
+/* 0044: the per-student roster note */
+.roster-note-cell { min-width: 16rem; }
+.roster-note-cell form.note-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.roster-note-cell form.note-row select, .roster-note-cell form.note-row input[type=text] { font-size: .85rem; padding: 5px 8px; border-radius: 10px; border: 1.5px solid var(--line); max-width: 100%; }
+.roster-note-cell form.inline { display: inline; margin-left: 6px; }
+.roster-held { margin: 0 0 10px; }

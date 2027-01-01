@@ -79,6 +79,7 @@ def test_booking_for_others_links_everyone_in_ghl_and_invites_them(fake, on_sale
     signed_in_as(client, buyer)
     page = text_of(client.get(f"/book/{on_sale['public_id']}?seats=2&as=business"))
     assert "Each student requires a unique email address." in page and "Your business" in page
+    assert "Need 25 or more seats? Email <a href=\"mailto:grouptraining@nationsbestcpr.com\">" in page   # 12/31 ask
     assert "they'll receive their own confirmation email with the class details" in page
     res = booking_form(client, on_sale, seats=2, attends="no", others=[("Sam", staff1), ("Lee", staff2)])
     assert res.status_code == 303

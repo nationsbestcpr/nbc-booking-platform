@@ -1111,7 +1111,8 @@ INSERT INTO alert_routes (kind, group_code, urgent, email) VALUES
   ('instructor_drop_after_hours', 'class_processing', true, true),
   ('class_cancelled_location', 'customer_service', false, true),
   ('co_instructor_released', 'vendor_relations', false, true),
-  ('class_change_low_moves', 'customer_service', false, true)
+  ('class_change_low_moves', 'customer_service', false, true),
+  ('roster_note', 'class_processing', false, true)
 ON CONFLICT DO NOTHING;
 
 
@@ -1119,7 +1120,7 @@ ALTER TABLE team_alerts DROP CONSTRAINT IF EXISTS team_alerts_kind_check;
 ALTER TABLE team_alerts ADD CONSTRAINT team_alerts_kind_check CHECK (kind IN (
   'instructor_unconfirmed', 'instructor_cant_teach', 'paid_without_seat', 'certificate_late', 'waitlist_skipped',
   'roster_missing', 'instructor_drop_after_hours', 'class_cancelled_location', 'co_instructor_released',
-  'class_change_low_moves'));
+  'class_change_low_moves', 'roster_note'));
 ALTER TABLE team_alerts DROP CONSTRAINT IF EXISTS team_alerts_desk_check;
 ALTER TABLE team_alerts ADD CONSTRAINT team_alerts_desk_check CHECK (desk IN (
   'vendor_relations', 'customer_service', 'va_manager', 'class_processing'));
@@ -1691,4 +1692,29 @@ ON CONFLICT (key) DO NOTHING;
 INSERT INTO app_settings (key, value, description) VALUES
   ('class_change_min_students', '3',
    'A class changed to a new date or time: when fewer than this many of its students move to the new class (or the course''s own minimum, if higher), the team is told to cancel the new class.')
+ON CONFLICT (key) DO NOTHING;
+
+-- 0044: the per-student roster note (held from certificate processing until resolved) and its list of options.
+ALTER TABLE registrations ADD COLUMN IF NOT EXISTS roster_note text;
+ALTER TABLE registrations ADD COLUMN IF NOT EXISTS roster_note_detail text;
+ALTER TABLE registrations ADD COLUMN IF NOT EXISTS roster_note_at timestamptz;
+ALTER TABLE registrations ADD COLUMN IF NOT EXISTS roster_note_by_user_id bigint REFERENCES user_accounts (id);
+ALTER TABLE registrations ADD COLUMN IF NOT EXISTS roster_note_resolved_at timestamptz;
+ALTER TABLE registrations ADD COLUMN IF NOT EXISTS roster_note_resolved_by_user_id bigint REFERENCES user_accounts (id);
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'registrations_roster_note_shape') THEN
+    ALTER TABLE registrations ADD CONSTRAINT registrations_roster_note_shape CHECK (
+      (roster_note IS NULL OR length(trim(roster_note)) BETWEEN 1 AND 200)
+      AND (roster_note_detail IS NULL OR (roster_note IS NOT NULL AND length(roster_note_detail) <= 1000))
+      AND ((roster_note IS NULL) = (roster_note_at IS NULL))
+      AND ((roster_note_resolved_at IS NULL) = (roster_note_resolved_by_user_id IS NULL))
+      AND (roster_note_resolved_at IS NULL OR roster_note IS NOT NULL));
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS registrations_roster_note_held_idx ON registrations (session_id)
+  WHERE roster_note IS NOT NULL AND roster_note_resolved_at IS NULL;
+INSERT INTO app_settings (key, value, description) VALUES
+  ('roster_note_options',
+   '["Left early: count as a no show", "Stayed and wants Pediatric added", "Left early: wants Adult only", "Other (explain in the details)"]',
+   'Roster: the notes an instructor can pick for a student, one per line. A student with a note is held from certificate processing until the office resolves it. Starter list from the 12/30 meeting examples; Bre''s final list replaces it.')
 ON CONFLICT (key) DO NOTHING;

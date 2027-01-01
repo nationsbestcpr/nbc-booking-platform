@@ -43,7 +43,7 @@
 </section>
 {% endif %}
 
-{{ rl.roster(s, students, can, 'console.class_mark', show_contacts=can.contacts, link_bookings=true) }}
+{{ rl.roster(s, students, can, 'console.class_mark', show_contacts=can.contacts, link_bookings=true, note_endpoint='console.class_roster_note', resolve_endpoint='console.class_roster_note_resolve' if can.office else none, note_options=note_options) }}
 
 {% if s.status != 'cancelled' %}
 <div class="cols">

@@ -329,6 +329,8 @@ LOCKED_SETTINGS = {"environment", "airtable_writeback_enabled"}
 NULLABLE_SETTINGS = {"large_refund_threshold_cents", "bring_a_friend_discount_cents", "bring_a_friend_price_cents"}
 # Web addresses edited here (https only; empty switches the feature off) (0026).
 URL_SETTINGS = {"google_review_url", "class_survey_url", "virtual_join_url"}
+# Lists edited one item per line (0044: the roster note options).
+LINES_SETTINGS = {"roster_note_options"}
 # Settings edited as a list of names -> ids (JSON object of text), with the names allowed: the
 # names the GHL code itself uses, so a new field or tag can't be missing here.
 from ..integrations.ghl import CONTACT_FIELD_KEYS, DEFAULT_TAGS, FIELD_KEYS  # noqa: E402
@@ -348,6 +350,8 @@ def _setting_kind(key: str, value) -> str:
         return "fixed"
     if key in URL_SETTINGS:
         return "url"
+    if key in LINES_SETTINGS:
+        return "lines"
     if key in ID_MAP_SETTINGS:
         return "idmap"
     if isinstance(value, bool):
@@ -381,6 +385,15 @@ def settings():
             except ValueError:
                 flash("Use the form {\"name\": \"id\", ...} with these names: "
                       + ", ".join(sorted(ID_MAP_SETTINGS[key])) + ". Nothing was changed.", "error")
+                return redirect(url_for("admin.settings") + f"#s-{key}")
+        elif kind == "lines":
+            new = []
+            for line in request.form.get("value", "").splitlines():
+                line = line.strip()[:200]
+                if line and line not in new:
+                    new.append(line)
+            if len(new) > 20:
+                flash("Use 20 lines or fewer. Nothing was changed.", "error")
                 return redirect(url_for("admin.settings") + f"#s-{key}")
         elif kind == "url":
             new = request.form.get("value", "").strip()[:500]
@@ -425,6 +438,7 @@ def settings():
         r["json"] = json.dumps(r["value"], indent=1) if r["kind"] in ("fixed", "idmap") else None
         r["long"] = bool(r["json"]) and (len(r["json"]) > 160 or r["json"].count("\n") > 4)
         r["names"] = sorted(ID_MAP_SETTINGS.get(r["key"], ()))
+        r["lines"] = "\n".join(r["value"]) if r["kind"] == "lines" and isinstance(r["value"], list) else None
         groups[_setting_group(r["key"])].append(r)
     return render_template("admin/settings.html", rows=rows, groups=[(t, g) for t, g in groups.items() if g],
                            locked=LOCKED_SETTINGS, **_ctx())

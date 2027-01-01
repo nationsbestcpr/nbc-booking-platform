@@ -1056,6 +1056,19 @@ CREATE TABLE registrations (
     CHECK (attendee_birth_date IS NULL OR attendee_birth_date BETWEEN DATE '1900-01-01' AND DATE '2100-01-01'),
   -- 0033: a seat in a virtual class: the kit was bought with it, or the student has their own.
   virtual_kit             text CHECK (virtual_kit IN ('bought', 'own')),
+  -- 0044: the note an instructor picked on the roster; held from certificate processing until resolved.
+  roster_note                     text,
+  roster_note_detail              text,
+  roster_note_at                  timestamptz,
+  roster_note_by_user_id          bigint REFERENCES user_accounts (id),
+  roster_note_resolved_at         timestamptz,
+  roster_note_resolved_by_user_id bigint REFERENCES user_accounts (id),
+  CONSTRAINT registrations_roster_note_shape CHECK (
+    (roster_note IS NULL OR length(trim(roster_note)) BETWEEN 1 AND 200)
+    AND (roster_note_detail IS NULL OR (roster_note IS NOT NULL AND length(roster_note_detail) <= 1000))
+    AND ((roster_note IS NULL) = (roster_note_at IS NULL))
+    AND ((roster_note_resolved_at IS NULL) = (roster_note_resolved_by_user_id IS NULL))
+    AND (roster_note_resolved_at IS NULL OR roster_note IS NOT NULL)),
   FOREIGN KEY (session_id, product_id) REFERENCES session_products (session_id, product_id),
   -- Each named attendee needs their own email, or GHL would merge them into one contact.
   UNIQUE (order_id, attendee_email),
@@ -1068,6 +1081,9 @@ CREATE TABLE registrations (
 );
 CREATE INDEX registrations_session_idx ON registrations (session_id, status);
 CREATE INDEX registrations_order_idx ON registrations (order_id);
+CREATE INDEX registrations_roster_note_held_idx ON registrations (session_id)
+  WHERE roster_note IS NOT NULL AND roster_note_resolved_at IS NULL;
+COMMENT ON COLUMN registrations.roster_note IS 'The note an instructor picked on the roster (from app_settings roster_note_options); held from certificate processing until roster_note_resolved_at (0044).';
 CREATE INDEX registrations_person_idx ON registrations (person_id);
 CREATE INDEX registrations_hold_idx ON registrations (seat_hold_id);
 CREATE INDEX registrations_email_idx ON registrations (attendee_email);
@@ -3423,7 +3439,8 @@ CREATE TABLE team_alerts (
                         'instructor_unconfirmed', 'instructor_cant_teach', 'paid_without_seat', 'certificate_late',
                         'waitlist_skipped', 'roster_missing', 'instructor_drop_after_hours',
                         'class_cancelled_location', 'co_instructor_released',          -- 0026: the last four
-                        'class_change_low_moves')),                                       -- 0043
+                        'class_change_low_moves',                                         -- 0043
+                        'roster_note')),                                                  -- 0044
   desk                text NOT NULL CONSTRAINT team_alerts_desk_check CHECK (desk IN (
                         'vendor_relations', 'customer_service', 'va_manager', 'class_processing')),
   title               text NOT NULL CHECK (length(trim(title)) > 0),

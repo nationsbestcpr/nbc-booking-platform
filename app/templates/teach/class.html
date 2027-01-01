@@ -132,8 +132,8 @@
 
 {% if lead_view %}
 {% if by_course|length > 1 %}{# 12/30 meeting: one roster per certification (certificates are processed by course) #}
-{% for course, group in by_course.items() %}{{ rl.roster(s, group, can, 'teach.class_mark', title='Class list: ' ~ course, anchor='roster-' ~ loop.index) }}{% endfor %}
-{% else %}{{ rl.roster(s, students, can, 'teach.class_mark') }}{% endif %}
+{% for course, group in by_course.items() %}{{ rl.roster(s, group, can, 'teach.class_mark', title='Class list: ' ~ course, anchor='roster-' ~ loop.index, note_endpoint='teach.class_roster_note', note_options=note_options) }}{% endfor %}
+{% else %}{{ rl.roster(s, students, can, 'teach.class_mark', note_endpoint='teach.class_roster_note', note_options=note_options) }}{% endif %}
 
 <section class="panel" aria-labelledby="fin-title">
   <h2 id="fin-title">Help</h2>

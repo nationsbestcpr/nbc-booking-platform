@@ -138,7 +138,7 @@ def class_day(public_id: str):
     by_course = {}
     for r in students:                                   # 12/30 meeting: one roster per certification
         by_course.setdefault(r["product_name"], []).append(r)
-    return render_template("teach/class.html", s=s, can=can, students=students, marks=attendance.MARKS, join=join,
+    return render_template("teach/class.html", s=s, can=can, students=students, note_options=attendance.note_options(), marks=attendance.MARKS, join=join,
                            lead_view=lead_view, by_course=by_course,
                            day=day, trail=history.class_trail(s["id"], "instructor") if can["teaches"] else [],
                            mine=portal.assignment_for(s), window=portal.confirm_days(),
@@ -359,6 +359,21 @@ def class_mark(public_id: str):
     s, _ = _my_class(public_id, teaching=True)
     try:
         attendance.mark(s, request.form.get("seat", ""), request.form.get("mark", ""))
+    except attendance.AttendanceError as exc:
+        flash(str(exc), "error")
+    return redirect(url_for("teach.class_day", public_id=public_id) + "#roster")
+
+
+@bp.post("/classes/<public_id>/roster-note")
+@auth.permission_required("own.attendance")
+def class_roster_note(public_id: str):
+    """12/30 meeting (0044): pick a note for one student; it holds their certificate for the office to check."""
+    s, _ = _my_class(public_id, teaching=True)
+    try:
+        done = attendance.set_note(s, request.form.get("seat", ""), request.form.get("note", ""),
+                                   request.form.get("detail", ""))
+        flash("Note saved. The office checks it before this student's certificate is processed." if done["note"]
+              else "Note removed.", "ok")
     except attendance.AttendanceError as exc:
         flash(str(exc), "error")
     return redirect(url_for("teach.class_day", public_id=public_id) + "#roster")

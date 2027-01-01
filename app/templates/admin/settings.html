@@ -24,6 +24,9 @@
               {% if r.kind == 'idmap' %}
                 <textarea id="v-{{ r.key }}" name="value" rows="4" style="font:400 0.875rem ui-monospace,monospace;padding:9px 12px;border-radius:12px;border:1.5px solid var(--line);width:100%">{{ r.json }}</textarea>
                 <span class="hint">Names: {{ r.names|join(', ') }}</span>
+              {% elif r.kind == 'lines' %}
+                <textarea id="v-{{ r.key }}" name="value" rows="5" style="font:400 0.95rem var(--font);padding:9px 12px;border-radius:12px;border:1.5px solid var(--line);width:100%">{{ r.lines or '' }}</textarea>
+                <span class="hint">One per line.</span>
               {% elif r.kind == 'url' %}
                 <input type="url" id="v-{{ r.key }}" name="value" value="{{ r.value or '' }}" placeholder="https://… (empty: off)" style="font:400 1rem var(--font);padding:9px 12px;border-radius:12px;border:1.5px solid var(--line);width:100%">
               {% elif r.kind == 'yesno' %}

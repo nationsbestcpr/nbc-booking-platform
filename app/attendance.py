@@ -88,6 +88,11 @@ def roster(session_id: int) -> list[dict]:
         SELECT r.id, r.public_id, r.status, r.attendee_first_name, r.attendee_last_name, r.attendee_email,
                r.attendee_phone_e164, r.checked_in_at, r.completed_at, p.short_name AS product_name,
                o.channel, o.status AS order_status,
+               -- 0044: the roster note, and whether it still holds the certificate.
+               r.roster_note, r.roster_note_detail, r.roster_note_at, r.roster_note_resolved_at,
+               (r.roster_note IS NOT NULL AND r.roster_note_resolved_at IS NULL) AS held,
+               (SELECT display_name FROM user_accounts WHERE id = r.roster_note_by_user_id) AS roster_note_by,
+               (SELECT display_name FROM user_accounts WHERE id = r.roster_note_resolved_by_user_id) AS roster_note_resolved_by,
                -- Under 18 on the class date: from the birth month and year on the student's account (0043), or an
                -- older seat's full birth date (0026). Born in the class's month 18 years before counts as 18.
                coalesce((SELECT (EXTRACT(YEAR FROM cd.d) * 12 + EXTRACT(MONTH FROM cd.d))
@@ -307,7 +312,8 @@ def _close(conn, s: dict) -> dict:
 
 
 def export_csv(s: dict) -> str:
-    """The class list for the Red Cross Learning Center: everyone with a result, and what it was."""
+    """The class list for the Red Cross Learning Center: everyone with a result, and what it was. A student with a
+    roster note the office hasn't resolved is left out (held for a person to check, 0044); the rest still process."""
     if not access(s)["can_export"]:
         raise AttendanceError("You can't export this class list.")
     rows = db.fetch_all("""
@@ -315,6 +321,7 @@ def export_csv(s: dict) -> str:
                p.name AS product_name
           FROM registrations r JOIN products p ON p.id = r.product_id
          WHERE r.session_id = :s AND r.status IN ('completed', 'no_show', 'confirmed', 'awaiting_payment')
+           AND (r.roster_note IS NULL OR r.roster_note_resolved_at IS NOT NULL)
          ORDER BY lower(r.attendee_last_name), lower(r.attendee_first_name)
     """, s=s["id"])
     out = io.StringIO()
@@ -330,6 +337,85 @@ def export_csv(s: dict) -> str:
         conn.execute(text("UPDATE sessions SET roster_exported_at = now() WHERE id = :s"), {"s": s["id"]})
         audit.record(conn, "class.roster_export", "session", s["id"], after={"rows": len(rows)})
     return out.getvalue()
+
+
+# --- Roster notes (12/30 meeting, 0044) ----------------------------------------------------------------------------
+
+def note_options() -> list[str]:
+    """The notes an instructor can pick, from Business settings (roster_note_options)."""
+    v = db.fetch_value("SELECT value FROM app_settings WHERE key = 'roster_note_options'")
+    return [str(x).strip() for x in (v if isinstance(v, list) else []) if str(x).strip()]
+
+
+def set_note(s: dict, registration_public_id: str, note: str, detail: str = "") -> dict:
+    """Pick (or clear) a student's roster note. A note holds the student's certificate until the office resolves
+    it, and tells class processing; an empty note clears it (only while it isn't resolved yet)."""
+    can = access(s)
+    if not (can["can_mark"] or can["office"]):
+        raise AttendanceError("You can't add notes to this class's roster.")
+    note, detail = (note or "").strip(), (detail or "").strip()[:1000]
+    if note and note not in note_options():
+        raise AttendanceError("Pick a note from the list.")
+    user = auth.current_user()
+    with db.transaction() as conn:
+        r = conn.execute(text("""
+            SELECT r.id, r.attendee_first_name, r.attendee_last_name, r.roster_note, r.roster_note_detail,
+                   r.roster_note_resolved_at
+              FROM registrations r
+             WHERE r.public_id = CAST(:p AS uuid) AND r.session_id = :s FOR NO KEY UPDATE OF r
+        """), {"p": registration_public_id, "s": s["id"]}).mappings().first()
+        if r is None:
+            raise AttendanceError("That student isn't in this class.")
+        if not note and r["roster_note_resolved_at"] is not None:
+            raise AttendanceError("The office already resolved this note, so it stays on the record.")
+        if (note or None) == r["roster_note"] and (detail or None) == r["roster_note_detail"]:
+            return {"note": r["roster_note"]}
+        conn.execute(text("""
+            UPDATE registrations
+               SET roster_note = nullif(:n, ''), roster_note_detail = CASE WHEN :n = '' THEN NULL ELSE nullif(:d, '') END,
+                   roster_note_at = CASE WHEN :n = '' THEN NULL ELSE now() END,
+                   roster_note_by_user_id = CASE WHEN :n = '' THEN NULL ELSE :u END,
+                   roster_note_resolved_at = NULL, roster_note_resolved_by_user_id = NULL
+             WHERE id = :r
+        """), {"n": note, "d": detail, "u": user.id, "r": r["id"]})
+        if note:
+            from .alerts import raise_alert
+            from .filters import class_date
+            raise_alert(conn, "roster_note", f"roster_note:{r['id']}:{uuid.uuid4().hex[:8]}",
+                        f"Roster note for {r['attendee_first_name']} {r['attendee_last_name']}: {note}",
+                        detail=(f"{s.get('course_name') or 'Class'} · {class_date(s['starts_at'], s['time_zone'])}. "
+                                + (f"Details: {detail}. " if detail else "")
+                                + "The certificate is held until someone checks it and presses Resolve on the class page."),
+                        metro_id=s["metro_id"], session_id=s["id"], registration_id=r["id"],
+                        link_path=f"/console/classes/{s['public_id']}#roster")
+        audit.record(conn, "attendance.roster_note", "registration", r["id"],
+                     before={"note": r["roster_note"], "detail": r["roster_note_detail"]},
+                     after={"note": note or None, "detail": detail or None})
+    return {"note": note or None}
+
+
+def resolve_note(s: dict, registration_public_id: str) -> None:
+    """The office checked a noted student: the certificate is no longer held (the note stays on the record)."""
+    user = auth.current_user()
+    if not user.can("booking.attendance", s["metro_id"]):
+        raise AttendanceError("Only the office can resolve a roster note.")
+    with db.transaction() as conn:
+        r = conn.execute(text("""
+            SELECT id, roster_note, roster_note_resolved_at FROM registrations
+             WHERE public_id = CAST(:p AS uuid) AND session_id = :s FOR NO KEY UPDATE
+        """), {"p": registration_public_id, "s": s["id"]}).mappings().first()
+        if r is None or r["roster_note"] is None:
+            raise AttendanceError("That student has no roster note.")
+        if r["roster_note_resolved_at"] is not None:
+            return
+        conn.execute(text("""
+            UPDATE registrations SET roster_note_resolved_at = now(), roster_note_resolved_by_user_id = :u WHERE id = :r
+        """), {"u": user.id, "r": r["id"]})
+        conn.execute(text("""
+            UPDATE team_alerts SET handled_at = now(), handled_by_user_id = :u, handled_note = 'Roster note resolved'
+             WHERE kind = 'roster_note' AND registration_id = :r AND handled_at IS NULL
+        """), {"u": user.id, "r": r["id"]})
+        audit.record(conn, "attendance.roster_note_resolved", "registration", r["id"], after={"note": r["roster_note"]})
 
 
 def unfinished_for_instructor(instructor_id: int) -> list[dict]:

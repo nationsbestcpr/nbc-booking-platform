@@ -35,6 +35,8 @@ AUDIT = {   # action -> (words, shown to students?)
     "certificate.record": ("Certificate added", True),
     "class.join_link": ("Zoom link updated", False),
     "class.roster_export": ("Red Cross class list downloaded", False),
+    "attendance.roster_note": ("Roster note", False),
+    "attendance.roster_note_resolved": ("Roster note resolved", False),
     "class.red_cross_numbers": ("Red Cross class numbers saved", False),
     "class.capacity_override": ("Seat limit changed", False),
     "class.change": ("Class details changed", False),

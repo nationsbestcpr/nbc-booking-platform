@@ -1443,5 +1443,11 @@ SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE tabl
 SELECT pg_temp.check(EXISTS (SELECT 1 FROM app_settings WHERE key = 'business_booking_max_seats_bls'),
   'business BLS bookings have their own cap');
 
+-- 0044: per-student roster notes hold a student from certificate processing.
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'registrations'
+                               AND column_name = 'roster_note_resolved_at'), 'a roster note is held until resolved');
+SELECT pg_temp.check(jsonb_typeof((SELECT value FROM app_settings WHERE key = 'roster_note_options')) = 'array',
+  'the roster note options are a list');
+
 \echo 'All schema checks passed.'
 ROLLBACK;

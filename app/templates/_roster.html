@@ -1,5 +1,6 @@
 {# The class roster with attendance buttons. mark_endpoint: where a mark is posted (console or teach). #}
-{% macro roster(s, students, can, mark_endpoint, show_contacts=false, link_bookings=false, title='Class list', anchor='roster') %}
+{% macro roster(s, students, can, mark_endpoint, show_contacts=false, link_bookings=false, title='Class list', anchor='roster', note_endpoint=none, resolve_endpoint=none, note_options=[]) %}
+{% set can_note = note_endpoint and note_options and (can.can_mark or can.office) %}
 {% set statuses = {'confirmed': ('wait', 'Booked'), 'awaiting_payment': ('wait', 'Booked (invoice)'),
                    'completed': ('ok', 'Complete'), 'no_show': ('bad', 'No show'), 'displaced': ('bad', 'Needs a new date')} %}
 <section class="panel" id="{{ anchor }}" aria-labelledby="{{ anchor }}-title">
@@ -11,9 +12,11 @@
   {% elif not can.can_mark and s.status != 'cancelled' %}
   <p class="muted small">Attendance is closed for this class{% if s.status == 'completed' %}: it's finished{% endif %}. The office can still correct a mark.</p>
   {% endif %}
+  {% set held = students|selectattr('held')|list %}
+  {% if held %}<p class="notice small roster-held"><strong>{{ held|length }} student{{ 's' if held|length != 1 }} held</strong> from certificate processing for a roster note{% if resolve_endpoint %}: check each one, then press Resolve{% else %}: the office checks {{ 'it' if held|length == 1 else 'them' }}{% endif %}. Everyone else is processed as usual.</p>{% endif %}
   {% if students %}
   <div class="scroll-x"><table class="table roster">
-    <thead><tr><th>Student</th><th>Course</th><th>Status</th>{% if can.can_mark %}<th><span class="sr-only">Attendance</span></th>{% endif %}</tr></thead>
+    <thead><tr><th>Student</th><th>Course</th><th>Status</th>{% if note_endpoint %}<th>Note</th>{% endif %}{% if can.can_mark %}<th><span class="sr-only">Attendance</span></th>{% endif %}</tr></thead>
     <tbody>{% for r in students %}{% set st = statuses.get(r.status, ('off', r.status)) %}
       <tr>
         <td>{% if link_bookings %}<a href="{{ url_for('console.find_booking', public_id=r.public_id) }}">{{ r.attendee_last_name }}, {{ r.attendee_first_name }}</a>{% else %}<strong>{{ r.attendee_last_name }}, {{ r.attendee_first_name }}</strong>{% endif %}{% if r.under_18 %} <span class="status wait">Under 18</span>{% endif %}
@@ -21,6 +24,20 @@
         <td>{{ r.product_name }}</td>
         <td><span class="status {{ st[0] }}">{{ st[1] }}</span>{% if r.checked_in_at %} <span class="status ok">Checked in</span>{% endif %}{% if r.signed %} <span class="status ok" title="Signed {{ r.signed.signed_at|office_time }}">Signed</span>{% endif %}
           {% if r.last_mark %}<br><span class="small muted">{{ r.last_mark.mark|replace('_', ' ')|capitalize }} by {{ r.last_mark.by or 'staff' }}</span>{% endif %}</td>
+        {% if note_endpoint %}<td class="roster-note-cell">
+          {% if r.roster_note %}<span class="status {{ 'wait' if r.held else 'ok' }}">{{ 'Held' if r.held else 'Resolved' }}</span> <strong>{{ r.roster_note }}</strong>{% if r.roster_note_detail %}<br><span class="small">{{ r.roster_note_detail }}</span>{% endif %}
+            <br><span class="small muted">by {{ r.roster_note_by or 'staff' }}{% if r.roster_note_resolved_at %} · resolved by {{ r.roster_note_resolved_by or 'staff' }}{% endif %}</span>
+            {% if r.held and resolve_endpoint %}<form method="post" action="{{ url_for(resolve_endpoint, public_id=s.public_id) }}" class="inline">{{ csrf_input() }}<input type="hidden" name="seat" value="{{ r.public_id }}"><button class="btn-small primary" type="submit">Resolve</button></form>{% endif %}
+          {% endif %}
+          {% if can_note and not r.roster_note_resolved_at %}
+          <form method="post" action="{{ url_for(note_endpoint, public_id=s.public_id) }}" class="note-row">
+            {{ csrf_input() }}<input type="hidden" name="seat" value="{{ r.public_id }}">
+            <label class="sr-only" for="note-{{ r.public_id }}">Note for {{ r.attendee_first_name }}</label>
+            <select id="note-{{ r.public_id }}" name="note"><option value="">{{ 'No note' if not r.roster_note else 'Remove the note' }}</option>{% for o in note_options %}<option value="{{ o }}"{{ ' selected' if o == r.roster_note }}>{{ o }}</option>{% endfor %}</select>
+            <input type="text" name="detail" maxlength="1000" value="{{ r.roster_note_detail or '' }}" placeholder="Details (optional)" aria-label="Details for {{ r.attendee_first_name }}">
+            <button class="btn-small" type="submit">Save note</button>
+          </form>{% endif %}
+        </td>{% endif %}
         {% if can.can_mark %}
         <td>{% if r.status != 'displaced' %}
           <form method="post" action="{{ url_for(mark_endpoint, public_id=s.public_id) }}" class="mark-row">
